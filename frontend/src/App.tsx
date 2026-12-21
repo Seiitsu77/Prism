@@ -1,0 +1,800 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquareText, Undo2, X } from 'lucide-react';
+import type {
+  ActiveFeedbackEvent,
+  ChatRequest,
+  ChatTranscriptEntry,
+  DirectFeedbackAction,
+  Domain,
+  FeedbackRecord,
+  FeedbackRequest,
+  Filters,
+  Item,
+  MockFaultMode,
+  RecommendRequest,
+  ServerFeedbackState,
+  SessionState,
+} from './types/contract';
+import { PrismApiError } from './types/contract';
+import { defaultPrismClient, type PrismApiClient } from './api/client';
+import { createId } from './utils/id';
+import { HeaderBar } from './components/HeaderBar';
+import { DashboardView } from './components/DashboardView';
+import { AssistantPanel } from './components/AssistantPanel';
+
+interface AppProps {
+  client?: PrismApiClient;
+  /** Override dev simulation popover visibility (defaults to true only in mock mode). */
+  showDevTools?: boolean;
+}
+
+type PendingRetryAction =
+  | { kind: 'chat'; payload: ChatRequest }
+  | { kind: 'recommend'; payload: RecommendRequest }
+  | { kind: 'feedback'; payload: FeedbackRequest; itemTitle?: string };
+
+const INITIAL_SESSION: SessionState = {
+  state_version: 0,
+  snapshot_id: null,
+  filters: {
+    domain: 'anime',
+    themes: [],
+  },
+  items: [],
+};
+
+function formatTime(): string {
+  return new Date().toTimeString().slice(0, 5);
+}
+
+function createWelcomeMessage(): ChatTranscriptEntry {
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    text: '你好，我是 Prism 助手。告诉我你想看的主题、集数或片长偏好，也可以在动漫和电影频道间随时切换。',
+    timestamp: formatTime(),
+    domain: 'anime',
+  };
+}
+
+function isRetryableError(err: PrismApiError): boolean {
+  if (err.code === 'IDEMPOTENCY_CONFLICT' || err.code === 'STALE_STATE') {
+    return false;
+  }
+  return (
+    err.status === 503 ||
+    err.status === 0 ||
+    err.code === 'SERVICE_UNAVAILABLE' ||
+    err.code === 'NETWORK_ERROR'
+  );
+}
+
+function isUndoableAction(action: string): action is DirectFeedbackAction {
+  return action === 'save' || action === 'like' || action === 'watched' || action === 'skip';
+}
+
+function sanitizeServerFeedback(raw: ServerFeedbackState): ServerFeedbackState {
+  return {
+    saved_item_keys: Array.from(new Set(raw.saved_item_keys ?? [])),
+    liked_item_keys: Array.from(new Set(raw.liked_item_keys ?? [])),
+    active_events: (raw.active_events ?? []).filter((ev) => isUndoableAction(ev.action)),
+  };
+}
+
+function deriveFallbackState(history: FeedbackRecord[]): {
+  savedKeys: string[];
+  likedKeys: string[];
+  activeEventIds: string[];
+} {
+  const saved = new Set<string>();
+  const liked = new Set<string>();
+  const activeIds: string[] = [];
+
+  for (const record of history) {
+    if (record.undone || record.action === 'undo') {
+      continue;
+    }
+    activeIds.push(record.event_id);
+    if (!record.item_key) continue;
+    if (record.action === 'save') {
+      saved.add(record.item_key);
+    } else if (record.action === 'like') {
+      liked.add(record.item_key);
+    }
+  }
+
+  return {
+    savedKeys: Array.from(saved),
+    likedKeys: Array.from(liked),
+    activeEventIds: activeIds,
+  };
+}
+
+export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
+  const devToolsEnabled = showDevTools ?? client.mode === 'mock';
+
+  const [session, setSession] = useState<SessionState>(INITIAL_SESSION);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<PrismApiError | null>(null);
+  const [faultMode, setFaultMode] = useState<MockFaultMode>('none');
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+
+  const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
+    createWelcomeMessage(),
+  ]);
+  const [serverFeedback, setServerFeedback] = useState<ServerFeedbackState | null>(null);
+  const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
+  const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
+  const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
+  const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
+
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
+  const prevDomainRef = useRef<Domain>(session.filters.domain);
+  const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const fallbackDerived = useMemo(
+    () => deriveFallbackState(feedbackHistory),
+    [feedbackHistory],
+  );
+
+  const savedKeys = serverFeedback ? serverFeedback.saved_item_keys : fallbackDerived.savedKeys;
+  const likedKeys = serverFeedback ? serverFeedback.liked_item_keys : fallbackDerived.likedKeys;
+  const activeEventIds = useMemo(
+    () =>
+      serverFeedback
+        ? serverFeedback.active_events.map((ev) => ev.event_id)
+        : fallbackDerived.activeEventIds,
+    [serverFeedback, fallbackDerived.activeEventIds],
+  );
+
+  const displayedHistory: FeedbackRecord[] = useMemo(() => {
+    if (!serverFeedback) {
+      return feedbackHistory;
+    }
+    return serverFeedback.active_events.map((ev: ActiveFeedbackEvent) => ({
+      event_id: ev.event_id,
+      action: ev.action,
+      item_key: ev.item_key,
+      item_title: ev.title,
+      state_version: ev.state_version,
+      undone: false,
+    }));
+  }, [serverFeedback, feedbackHistory]);
+
+  const showToast = useCallback((text: string, eventId?: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ text, eventId });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 6000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncDevFaultState = useCallback(() => {
+    if (client.mode === 'mock') {
+      setFaultMode(client.getMockFault());
+    }
+  }, [client]);
+
+  const applySessionState = useCallback((next: SessionState) => {
+    setSession((prev) => {
+      if (next.filters.domain !== prev.filters.domain && mainScrollRef.current) {
+        scrollPositionsRef.current[prev.filters.domain] = mainScrollRef.current.scrollTop;
+      }
+      return next;
+    });
+    if (next.feedback) {
+      // Server feedback is authoritative: replace wholesale instead of merging.
+      setServerFeedback(sanitizeServerFeedback(next.feedback));
+    }
+  }, []);
+
+  const recordFeedbackEvent = useCallback((record: FeedbackRecord) => {
+    setFeedbackHistory((prev) => {
+      // Idempotent replay: never duplicate an already-recorded event.
+      if (prev.some((entry) => entry.event_id === record.event_id)) {
+        return prev;
+      }
+      const updated =
+        record.action === 'undo' && record.target_event_id
+          ? prev.map((entry) =>
+              entry.event_id === record.target_event_id
+                ? { ...entry, undone: true }
+                : entry,
+            )
+          : prev;
+      return [...updated, record];
+    });
+  }, []);
+
+  const markEventUnavailable = useCallback((eventId: string) => {
+    setServerFeedback((prev) =>
+      prev
+        ? {
+            ...prev,
+            active_events: prev.active_events.filter((ev) => ev.event_id !== eventId),
+          }
+        : prev,
+    );
+    setFeedbackHistory((prev) =>
+      prev.map((entry) =>
+        entry.event_id === eventId ? { ...entry, undone: true } : entry,
+      ),
+    );
+  }, []);
+
+  // Restore independent scroll position when switching domains
+  useLayoutEffect(() => {
+    const activeDomain = session.filters.domain;
+    if (prevDomainRef.current !== activeDomain) {
+      prevDomainRef.current = activeDomain;
+      const targetTop = scrollPositionsRef.current[activeDomain] ?? 0;
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = targetTop;
+      }
+    }
+  }, [session.filters.domain]);
+
+  const handleMainScroll = useCallback(() => {
+    if (mainScrollRef.current) {
+      scrollPositionsRef.current[session.filters.domain] = mainScrollRef.current.scrollTop;
+    }
+  }, [session.filters.domain]);
+
+  const refreshSession = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await client.getSession();
+      applySessionState(res.data);
+      setPendingRetry(null);
+      syncDevFaultState();
+    } catch (err) {
+      const apiErr =
+        err instanceof PrismApiError
+          ? err
+          : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
+      setError(apiErr);
+      setPendingRetry(null);
+    } finally {
+      setLoading(false);
+      syncDevFaultState();
+    }
+  }, [applySessionState, client, syncDevFaultState]);
+
+  // Hydrate authoritative session on initial mount / page reload
+  useEffect(() => {
+    void refreshSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const executeChat = useCallback(
+    async (payload: ChatRequest, options?: { skipUserBubble?: boolean }) => {
+      setLoading(true);
+      setError(null);
+
+      if (!options?.skipUserBubble) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId(),
+            role: 'user',
+            text: payload.message,
+            timestamp: formatTime(),
+            domain: payload.domain,
+            status: 'sent',
+          },
+        ]);
+      }
+
+      try {
+        const result = await client.chat(payload);
+        setPendingRetry(null);
+
+        if (result.staleIgnored) {
+          showToast('已忽略较旧的响应，保留当前最新列表');
+          return;
+        }
+
+        const data = result.data;
+        applySessionState(data);
+        syncDevFaultState();
+
+        // Only maintain local fallback history when server did not provide authoritative feedback.
+        if (!data.feedback && data.event_id) {
+          recordFeedbackEvent({
+            event_id: data.event_id,
+            action: 'chat_event',
+            state_version: data.state_version,
+            undone: false,
+          });
+        }
+
+        const isUndoableChatEvent =
+          Boolean(data.event_id) &&
+          (data.feedback
+            ? data.feedback.active_events.some(
+                (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
+              )
+            : true);
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId(),
+            role: 'assistant',
+            text: data.reply,
+            timestamp: formatTime(),
+            domain: data.filters.domain,
+            snapshot_id: data.snapshot_id,
+            state_version: data.state_version,
+            event_id: data.event_id,
+            wasUndoable: isUndoableChatEvent,
+          },
+        ]);
+
+        if (data.event_id) {
+          showToast(data.reply, isUndoableChatEvent ? data.event_id : undefined);
+        }
+      } catch (err) {
+        const apiErr =
+          err instanceof PrismApiError
+            ? err
+            : new PrismApiError(0, 'UNKNOWN', '发送消息失败');
+        const retryable = isRetryableError(apiErr);
+        setError(apiErr);
+        setPendingRetry(retryable ? { kind: 'chat', payload } : null);
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId(),
+            role: 'system',
+            text:
+              apiErr.code === 'IDEMPOTENCY_CONFLICT'
+                ? '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。'
+                : apiErr.code === 'STALE_STATE'
+                  ? '列表状态已过期，请刷新当前列表后再继续。'
+                  : apiErr.message,
+            timestamp: formatTime(),
+            domain: payload.domain,
+            status: 'error',
+            retryRequest: retryable ? payload : undefined,
+            errorCode: apiErr.code,
+          },
+        ]);
+      } finally {
+        setLoading(false);
+        syncDevFaultState();
+      }
+    },
+    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState],
+  );
+
+  const handleSendMessage = useCallback(
+    (message: string) => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+      const payload: ChatRequest = {
+        request_id: createId(),
+        state_version: session.state_version,
+        domain: session.filters.domain,
+        message: trimmed,
+        snapshot_id: session.snapshot_id,
+      };
+      void executeChat(payload);
+    },
+    [executeChat, session.filters.domain, session.snapshot_id, session.state_version],
+  );
+
+  const executeRecommend = useCallback(
+    async (payload: RecommendRequest, reasonText?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await client.recommend(payload);
+        setPendingRetry(null);
+
+        if (result.staleIgnored) {
+          showToast('已忽略较旧的推荐响应');
+          return;
+        }
+
+        applySessionState(result.data);
+        syncDevFaultState();
+
+        if (reasonText) {
+          showToast(reasonText);
+        }
+      } catch (err) {
+        const apiErr =
+          err instanceof PrismApiError
+            ? err
+            : new PrismApiError(0, 'UNKNOWN', '更新推荐失败');
+        const retryable = isRetryableError(apiErr);
+        setError(apiErr);
+        setPendingRetry(retryable ? { kind: 'recommend', payload } : null);
+      } finally {
+        setLoading(false);
+        syncDevFaultState();
+      }
+    },
+    [applySessionState, client, showToast, syncDevFaultState],
+  );
+
+  const handleDomainSwitch = useCallback(
+    (nextDomain: Domain) => {
+      if (mainScrollRef.current) {
+        scrollPositionsRef.current[session.filters.domain] = mainScrollRef.current.scrollTop;
+      }
+
+      // Preserve shared themes; strip domain-specific limits cleanly.
+      const nextFilters: Filters = {
+        domain: nextDomain,
+        themes: [...session.filters.themes],
+      };
+
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: session.state_version,
+        filters: nextFilters,
+        limit: 10,
+      };
+
+      // Manual domain switch calls POST /recommend only (never /chat).
+      void executeRecommend(
+        payload,
+        `已切换至${nextDomain === 'anime' ? '动漫' : '电影'}频道`,
+      );
+    },
+    [executeRecommend, session.filters.domain, session.filters.themes, session.state_version],
+  );
+
+  const handleUpdateFilters = useCallback(
+    (nextFilters: Filters) => {
+      const sanitized: Filters = {
+        domain: nextFilters.domain,
+        themes: [...nextFilters.themes],
+      };
+      if (nextFilters.domain === 'anime' && nextFilters.max_episodes != null) {
+        sanitized.max_episodes = nextFilters.max_episodes;
+      }
+      if (nextFilters.domain === 'movie' && nextFilters.max_minutes != null) {
+        sanitized.max_minutes = nextFilters.max_minutes;
+      }
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: session.state_version,
+        filters: sanitized,
+        limit: 10,
+      };
+      void executeRecommend(payload);
+    },
+    [executeRecommend, session.state_version],
+  );
+
+  const executeFeedback = useCallback(
+    async (
+      payload: FeedbackRequest,
+      itemTitle?: string,
+      options?: { isDuplicateProbe?: boolean },
+    ) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await client.feedback(payload);
+        setPendingRetry(null);
+
+        if (result.staleIgnored) {
+          showToast('已忽略较旧的反馈响应');
+          return;
+        }
+
+        const data = result.data;
+        lastFeedbackRef.current = { payload, itemTitle };
+        setHasLastFeedback(true);
+
+        applySessionState(data);
+        syncDevFaultState();
+
+        if (payload.action === 'undo') {
+          if (!data.feedback) {
+            recordFeedbackEvent({
+              event_id: data.event_id,
+              action: 'undo',
+              target_event_id: payload.target_event_id,
+              state_version: data.state_version,
+              undone: false,
+            });
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createId(),
+              role: 'system',
+              text: '已撤销上一步操作，列表已更新。',
+              timestamp: formatTime(),
+              domain: data.filters.domain,
+              state_version: data.state_version,
+            },
+          ]);
+          showToast(options?.isDuplicateProbe ? '重复请求未产生副作用' : '已撤销上一步操作');
+        } else {
+          if (!data.feedback) {
+            recordFeedbackEvent({
+              event_id: data.event_id,
+              action: payload.action,
+              item_key: payload.item_key,
+              item_title: itemTitle,
+              state_version: data.state_version,
+              undone: false,
+            });
+          }
+          const isUndoable = data.feedback
+            ? data.feedback.active_events.some(
+                (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
+              )
+            : true;
+          const actionLabels: Record<DirectFeedbackAction, string> = {
+            watched: '已标记看过',
+            save: '已收藏',
+            like: '已喜欢',
+            skip: '已跳过',
+          };
+          showToast(
+            options?.isDuplicateProbe
+              ? '重复反馈已幂等处理，未影响其他作品'
+              : `${actionLabels[payload.action]}${itemTitle ? `《${itemTitle}》` : ''}`,
+            options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
+          );
+        }
+      } catch (err) {
+        const apiErr =
+          err instanceof PrismApiError
+            ? err
+            : new PrismApiError(0, 'UNKNOWN', '提交反馈失败');
+        const retryable = isRetryableError(apiErr);
+        setError(apiErr);
+        setPendingRetry(retryable ? { kind: 'feedback', payload, itemTitle } : null);
+
+        if (payload.action === 'undo' && apiErr.code === 'EVENT_NOT_FOUND') {
+          markEventUnavailable(payload.target_event_id);
+        }
+      } finally {
+        setLoading(false);
+        syncDevFaultState();
+      }
+    },
+    [applySessionState, client, markEventUnavailable, recordFeedbackEvent, showToast, syncDevFaultState],
+  );
+
+  const handleCardFeedback = useCallback(
+    (action: DirectFeedbackAction, item: Item) => {
+      if (!session.snapshot_id) return;
+      const payload: FeedbackRequest = {
+        event_id: createId(),
+        state_version: session.state_version,
+        action,
+        item_key: item.item_key,
+        snapshot_id: session.snapshot_id,
+      };
+      void executeFeedback(payload, item.title);
+    },
+    [executeFeedback, session.snapshot_id, session.state_version],
+  );
+
+  const handleUndoEvent = useCallback(
+    (targetEventId: string) => {
+      if (!activeEventIds.includes(targetEventId)) {
+        return;
+      }
+      const payload: FeedbackRequest = {
+        event_id: createId(),
+        state_version: session.state_version,
+        action: 'undo',
+        target_event_id: targetEventId,
+      };
+      void executeFeedback(payload);
+    },
+    [activeEventIds, executeFeedback, session.state_version],
+  );
+
+  const handleRetry = useCallback(() => {
+    if (!pendingRetry) return;
+    if (pendingRetry.kind === 'chat') {
+      void executeChat(pendingRetry.payload, { skipUserBubble: true });
+    } else if (pendingRetry.kind === 'recommend') {
+      void executeRecommend(pendingRetry.payload);
+    } else {
+      void executeFeedback(pendingRetry.payload, pendingRetry.itemTitle);
+    }
+  }, [executeChat, executeFeedback, executeRecommend, pendingRetry]);
+
+  const handleRunDuplicateFeedbackTest = useCallback(() => {
+    const last = lastFeedbackRef.current;
+    if (!last) {
+      showToast('请先执行一次卡片反馈或撤销，再测试幂等重发');
+      return;
+    }
+    void executeFeedback(last.payload, last.itemTitle, { isDuplicateProbe: true });
+  }, [executeFeedback, showToast]);
+
+  const handleSetFaultMode = useCallback(
+    (nextMode: MockFaultMode) => {
+      client.setMockFault(nextMode);
+      setFaultMode(nextMode);
+      showToast(
+        nextMode === 'none'
+          ? '已恢复正常模拟响应'
+          : '已设置下一次请求的模拟状态',
+      );
+    },
+    [client, showToast],
+  );
+
+  const handleResetSession = useCallback(() => {
+    const fresh = client.resetMockSession();
+    scrollPositionsRef.current = { anime: 0, movie: 0 };
+    lastFeedbackRef.current = null;
+    setHasLastFeedback(false);
+    setSession(fresh);
+    setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
+    setError(null);
+    setPendingRetry(null);
+    setFeedbackHistory([]);
+    setFaultMode('none');
+    setMessages([createWelcomeMessage()]);
+    showToast('已重置模拟会话');
+  }, [client, showToast]);
+
+  const activeDomain = session.filters.domain;
+
+  return (
+    <div className="prism-shell" data-domain={activeDomain}>
+      {/* Optical Refraction Background Layer */}
+      <div className="prism-backdrop" aria-hidden="true">
+        <div className="prism-caustic-orb prism-caustic-orb--a" />
+        <div className="prism-caustic-orb prism-caustic-orb--b" />
+        <div className="prism-caustic-orb prism-caustic-orb--c" />
+        <div className="prism-refraction-beam" />
+        <div className="prism-grain" />
+      </div>
+
+      <HeaderBar
+        domain={activeDomain}
+        session={session}
+        showDevTools={devToolsEnabled}
+        busy={loading}
+        faultMode={faultMode}
+        assistantOpen={assistantOpen}
+        canDuplicateTest={hasLastFeedback}
+        onDomainSwitch={handleDomainSwitch}
+        onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
+        onSetFaultMode={handleSetFaultMode}
+        onRefreshSession={() => void refreshSession()}
+        onResetSession={handleResetSession}
+        onRunDuplicateFeedbackTest={handleRunDuplicateFeedbackTest}
+        onSendSamplePrompt={handleSendMessage}
+      />
+
+      <div className={`prism-body ${assistantOpen ? '' : 'is-assistant-collapsed'}`}>
+        <main
+          ref={mainScrollRef}
+          className="prism-main"
+          data-testid="dashboard-scroll-container"
+          onScroll={handleMainScroll}
+        >
+          <DashboardView
+            session={session}
+            loading={loading}
+            error={error}
+            canRetry={pendingRetry !== null}
+            savedKeys={savedKeys}
+            likedKeys={likedKeys}
+            feedbackHistory={displayedHistory}
+            activeEventIds={activeEventIds}
+            isServerFeedback={serverFeedback !== null}
+            onUpdateFilters={handleUpdateFilters}
+            onFeedback={handleCardFeedback}
+            onUndoEvent={handleUndoEvent}
+            onRefreshSession={() => void refreshSession()}
+            onRetry={handleRetry}
+            onDismissError={() => setError(null)}
+            onOpenAssistant={() => {
+              setAssistantOpen(true);
+              setMobileDrawerOpen(true);
+            }}
+          />
+        </main>
+
+        <div
+          className={`assistant-mobile-backdrop ${mobileDrawerOpen ? 'is-open' : ''}`}
+          onClick={() => setMobileDrawerOpen(false)}
+          aria-hidden="true"
+        />
+
+        <div className={`prism-assistant-rail ${mobileDrawerOpen ? 'is-mobile-open' : ''}`}>
+          <AssistantPanel
+            session={session}
+            messages={messages}
+            busy={loading}
+            activeEventIds={activeEventIds}
+            onSendMessage={handleSendMessage}
+            onRetryChat={(req) => void executeChat(req, { skipUserBubble: true })}
+            onUndoEvent={handleUndoEvent}
+            onCloseMobile={() => {
+              setMobileDrawerOpen(false);
+              setAssistantOpen(false);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Mobile Floating Assistant Trigger */}
+      <button
+        type="button"
+        className="mobile-assistant-fab"
+        onClick={() => {
+          setAssistantOpen(true);
+          setMobileDrawerOpen(true);
+        }}
+        aria-label="打开 Prism 助手"
+      >
+        <MessageSquareText size={16} style={{ color: 'var(--accent-primary)' }} />
+        <span>Prism 助手</span>
+      </button>
+
+      {/* Floating Feedback / Undo Toast */}
+      {toast && (
+        <div className="prism-toast" role="status" aria-live="polite">
+          <span>{toast.text}</span>
+          {toast.eventId && activeEventIds.includes(toast.eventId) && (
+            <button
+              type="button"
+              className="toast-undo-btn"
+              disabled={loading}
+              onClick={() => {
+                const target = toast.eventId as string;
+                setToast(null);
+                handleUndoEvent(target);
+              }}
+            >
+              <Undo2 size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
+              撤销
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="关闭提示"
+            onClick={() => setToast(null)}
+            style={{
+              background: 'transparent',
+              border: 0,
+              color: 'var(--ink-muted)',
+              display: 'grid',
+              placeItems: 'center',
+              padding: 2,
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
