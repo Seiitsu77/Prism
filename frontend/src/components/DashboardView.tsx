@@ -1,10 +1,8 @@
 import {
   AlertTriangle,
-  CheckCircle2,
-  Code2,
-  Compass,
   Film,
   History,
+  MessageSquareText,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -27,7 +25,6 @@ interface DashboardViewProps {
   loading: boolean;
   error: PrismApiError | null;
   canRetry: boolean;
-  completedFlowIds: string[];
   savedKeys: string[];
   likedKeys: string[];
   feedbackHistory: FeedbackRecord[];
@@ -37,24 +34,66 @@ interface DashboardViewProps {
   onRefreshSession: () => void;
   onRetry: () => void;
   onDismissError: () => void;
-  onStartDemoFlow: () => void;
+  onOpenAssistant: () => void;
 }
 
-const FLOW_TRACK = [
-  { id: 'q1', label: 'q1 动漫检索' },
-  { id: 'q2', label: 'q2 切换电影' },
-  { id: 'q3', label: 'q3 第2部看过' },
-  { id: 'session', label: 'session 恢复' },
-  { id: 'e2', label: 'e2 撤销' },
-  { id: 'q4', label: 'q4 切回动漫' },
-];
+const ACTION_LABELS: Record<FeedbackRecord['action'], string> = {
+  watched: '已标记看过',
+  save: '已收藏',
+  like: '已喜欢',
+  skip: '已跳过',
+  undo: '已撤销操作',
+  chat_event: '已应用对话操作',
+};
+
+function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
+  if (error.code === 'IDEMPOTENCY_CONFLICT') {
+    return {
+      title: '请求标识冲突，已阻止自动重试',
+      tone: 'err',
+      needsRefresh: true,
+    };
+  }
+  if (error.code === 'STALE_STATE') {
+    return {
+      title: '列表已过期，请刷新当前内容',
+      tone: 'warn',
+      needsRefresh: true,
+    };
+  }
+  if (error.status === 404 || error.code === 'SNAPSHOT_NOT_FOUND') {
+    return {
+      title: '当前列表已失效，请重新同步',
+      tone: 'warn',
+      needsRefresh: true,
+    };
+  }
+  if (error.status === 503 || error.code === 'SERVICE_UNAVAILABLE') {
+    return {
+      title: '服务暂时不可用，请稍后重试',
+      tone: 'err',
+      needsRefresh: false,
+    };
+  }
+  if (error.status === 422 || error.code === 'INVALID_PARAMS') {
+    return {
+      title: '筛选或操作参数无效',
+      tone: 'warn',
+      needsRefresh: false,
+    };
+  }
+  return {
+    title: '操作未完成，请稍后重试',
+    tone: 'err',
+    needsRefresh: false,
+  };
+}
 
 export function DashboardView({
   session,
   loading,
   error,
   canRetry,
-  completedFlowIds,
   savedKeys,
   likedKeys,
   feedbackHistory,
@@ -64,7 +103,7 @@ export function DashboardView({
   onRefreshSession,
   onRetry,
   onDismissError,
-  onStartDemoFlow,
+  onOpenAssistant,
 }: DashboardViewProps) {
   const { domain } = session.filters;
   const isAnime = domain === 'anime';
@@ -72,13 +111,15 @@ export function DashboardView({
   const heroTitle = isAnime ? '动漫棱镜空间' : '电影放映空间';
   const heroEyebrow = isAnime ? 'ANIME SPECTRUM · CYAN × IRIS' : 'MOVIE SPECTRUM · AMBER × INDIGO';
   const heroSubtitle = isAnime
-    ? '青蓝与虹紫折射的纵幅画廊布局。按集数筛选作品，跨频道切换时保留共享主题并隔离集数限制。'
-    : '琥珀与靛蓝交织的宽银幕片单布局。按片长筛选作品，不出现集数筛选项，序号严格绑定不可变快照。';
+    ? '青蓝与虹紫折射的纵幅画廊布局。按集数筛选作品，切换至电影时自动保留共享主题。'
+    : '琥珀与靛蓝交织的宽银幕片单布局。按片长挑选影片，跨频道探索无需重复描述偏好。';
 
   const hasFilters =
     session.filters.themes.length > 0 ||
     (isAnime && session.filters.max_episodes != null) ||
     (!isAnime && session.filters.max_minutes != null);
+
+  const errorMeta = error ? describeError(error) : null;
 
   return (
     <div className="prism-main-inner">
@@ -94,40 +135,26 @@ export function DashboardView({
             <p className="domain-subtitle">{heroSubtitle}</p>
           </div>
 
-          <div className="telemetry-strip" aria-label="会话状态快照">
+          <div className="telemetry-strip" aria-label="当前频道摘要">
             <div className="telemetry-cell">
-              <span className="telemetry-label">状态版本</span>
-              <span className="telemetry-value mono-num" data-testid="state-version-badge">
-                v{session.state_version}
+              <span className="telemetry-label">当前推荐</span>
+              <span className="telemetry-value mono-num" data-testid="candidate-count">
+                {session.items.length}
               </span>
             </div>
             <div className="telemetry-cell">
-              <span className="telemetry-label">当前快照</span>
-              <span className="telemetry-value mono-num" data-testid="snapshot-id-badge">
-                {session.snapshot_id ?? 'null'}
+              <span className="telemetry-label">已收藏</span>
+              <span className="telemetry-value mono-num" data-testid="saved-count">
+                {savedKeys.length}
               </span>
             </div>
             <div className="telemetry-cell">
-              <span className="telemetry-label">候选数量</span>
-              <span className="telemetry-value mono-num">{session.items.length}</span>
+              <span className="telemetry-label">已喜欢</span>
+              <span className="telemetry-value mono-num" data-testid="liked-count">
+                {likedKeys.length}
+              </span>
             </div>
           </div>
-        </div>
-
-        <div className="flow-rail" aria-label="contracts/flow.json 演示进度">
-          <span className="flow-rail-label">flow.json 路径：</span>
-          {FLOW_TRACK.map((step) => {
-            const done = completedFlowIds.includes(step.id);
-            return (
-              <span
-                key={step.id}
-                className={`flow-step-chip mono-num ${done ? 'is-done' : ''}`}
-              >
-                {done && <CheckCircle2 size={11} />}
-                {step.label}
-              </span>
-            );
-          })}
         </div>
       </section>
 
@@ -135,11 +162,12 @@ export function DashboardView({
       <FilterBar filters={session.filters} busy={loading} onUpdateFilters={onUpdateFilters} />
 
       {/* Error / Conflict Banner */}
-      {error && (
+      {error && errorMeta && (
         <div
-          className={`alert-banner ${error.status === 409 ? 'alert-banner--warn' : ''}`}
+          className={`alert-banner ${errorMeta.tone === 'warn' ? 'alert-banner--warn' : ''}`}
           role="alert"
           data-testid="error-banner"
+          data-error-code={error.code}
         >
           <div className="alert-banner-content">
             <AlertTriangle
@@ -147,33 +175,19 @@ export function DashboardView({
               style={{
                 flexShrink: 0,
                 marginTop: 2,
-                color: error.status === 409 ? 'var(--status-warn)' : 'var(--status-err)',
+                color: errorMeta.tone === 'warn' ? 'var(--status-warn)' : 'var(--status-err)',
               }}
             />
             <div>
-              <div className="alert-banner-title">
-                <span>
-                  {error.status === 409
-                    ? '列表状态冲突'
-                    : error.status === 503
-                      ? '服务暂时不可用'
-                      : error.status === 404
-                        ? '快照不存在或已失效'
-                        : '请求失败'}
-                </span>
-                <span className="status-pill mono-num" style={{ padding: '2px 8px', fontSize: 10 }}>
-                  {error.status ? `${error.status} · ` : ''}
-                  {error.code}
-                </span>
-              </div>
+              <div className="alert-banner-title">{errorMeta.title}</div>
               <div className="alert-banner-msg">{error.message}</div>
             </div>
           </div>
           <div className="alert-banner-actions">
-            {(error.status === 409 || error.status === 404) && (
+            {errorMeta.needsRefresh && (
               <button type="button" className="accent-btn" onClick={onRefreshSession}>
                 <RefreshCw size={13} />
-                <span>重新读取会话</span>
+                <span>刷新当前列表</span>
               </button>
             )}
             {canRetry && (
@@ -193,16 +207,16 @@ export function DashboardView({
       <div className="section-header">
         <h2 className="section-title">
           <span>{isAnime ? '动漫推荐画廊' : '电影银幕片单'}</span>
-          <span className="status-pill mono-num" style={{ fontSize: 10, padding: '2px 9px' }}>
+          <span className="status-pill" style={{ fontSize: 10, padding: '2px 9px' }}>
             {isAnime ? '纵幅网格' : '宽银幕列表'}
           </span>
         </h2>
         <span className="section-meta">
           {loading
             ? '正在折射匹配结果…'
-            : session.snapshot_id
-              ? `快照 ${session.snapshot_id} · 序号按返回顺序固定`
-              : '尚未生成快照'}
+            : session.items.length > 0
+              ? `共 ${session.items.length} 部符合当前偏好`
+              : '等待筛选或对话指令'}
         </span>
       </div>
 
@@ -246,20 +260,18 @@ export function DashboardView({
             <PrismLogo domain={domain} size={30} />
           </div>
           <h3 className="empty-title">
-            {session.state_version === 0 && !hasFilters
-              ? '光束已就绪，等待你的第一条指令'
-              : '当前条件下暂无匹配结果'}
+            {!hasFilters ? '光束已就绪，开启你的片单探索' : '当前条件下暂无匹配结果'}
           </h3>
           <p className="empty-desc">
-            {session.state_version === 0 && !hasFilters
-              ? '在右侧 Prism 助手发送“想看心理博弈类动漫，最多12集”，或直接使用上方筛选项开启探索。'
-              : '你想放宽哪一条限制？不会编造匹配理由，放宽条件后会重新调用 /recommend。'}
+            {!hasFilters
+              ? '在右侧 Prism 助手描述你想看的主题与时长，或使用上方筛选快速开始。'
+              : '你想放宽哪一条限制？调整主题或时长上限后将立即为你更新推荐。'}
           </p>
           <div className="empty-actions">
-            {session.state_version === 0 && !hasFilters ? (
-              <button type="button" className="accent-btn" onClick={onStartDemoFlow}>
-                <Compass size={14} />
-                <span>运行示例第一步 (q1)</span>
+            {!hasFilters ? (
+              <button type="button" className="accent-btn" onClick={onOpenAssistant}>
+                <MessageSquareText size={14} />
+                <span>打开 Prism 助手</span>
               </button>
             ) : (
               <>
@@ -267,7 +279,9 @@ export function DashboardView({
                   <button
                     type="button"
                     className="accent-btn"
-                    onClick={() => onUpdateFilters({ domain: 'anime', themes: [...session.filters.themes] })}
+                    onClick={() =>
+                      onUpdateFilters({ domain: 'anime', themes: [...session.filters.themes] })
+                    }
                   >
                     放宽集数限制
                   </button>
@@ -276,7 +290,9 @@ export function DashboardView({
                   <button
                     type="button"
                     className="accent-btn"
-                    onClick={() => onUpdateFilters({ domain: 'movie', themes: [...session.filters.themes] })}
+                    onClick={() =>
+                      onUpdateFilters({ domain: 'movie', themes: [...session.filters.themes] })
+                    }
                   >
                     放宽片长限制
                   </button>
@@ -328,41 +344,43 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Session Event History & Contract Payload Inspector */}
-      <section className="inspector-grid" aria-label="会话事件与契约快照">
+      {/* User-friendly Recent Actions Panel (no raw IDs or JSON dumps) */}
+      <section className="inspector-grid" aria-label="近期操作与频道说明">
         <div className="inspector-card">
           <h3 className="inspector-title">
             <History size={13} />
-            <span>反馈事件轨迹（可撤销）</span>
+            <span>近期操作记录</span>
           </h3>
           {feedbackHistory.length === 0 ? (
             <p className="mock-popover-sub">
-              暂无写入事件。标记“看过 / 收藏 / 喜欢 / 跳过”后会记录 event_id，仅有效事件支持 undo。
+              你对作品的「看过」「收藏」「喜欢」「跳过」操作会出现在这里，支持随时撤销。
             </p>
           ) : (
             <div className="event-list">
               {feedbackHistory.map((ev) => (
-                <div key={ev.event_id} className={`event-row ${ev.undone ? 'is-undone' : ''}`}>
-                  <div>
-                    <span className="mono-num" style={{ color: 'var(--accent-primary)', fontWeight: 700 }}>
-                      {ev.event_id}
-                    </span>{' '}
-                    <span>{ev.action}</span>{' '}
-                    <span style={{ color: 'var(--ink-muted)' }}>
-                      {ev.item_title ?? ev.item_key ?? (ev.target_event_id ? `→ ${ev.target_event_id}` : '')}
-                    </span>
-                  </div>
-                  {!ev.undone && ev.action !== 'undo' && (
-                    <button
-                      type="button"
-                      className="msg-inline-action"
-                      disabled={loading}
-                      onClick={() => onUndoEvent(ev.event_id)}
-                    >
-                      <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                      撤销
-                    </button>
-                  )}
+                <div
+                  key={ev.event_id}
+                  className={`event-row ${ev.undone ? 'is-undone' : ''}`}
+                  data-testid={`activity-row-${ev.event_id}`}
+                >
+                  <span>
+                    {ACTION_LABELS[ev.action]}
+                    {ev.item_title ? `《${ev.item_title}》` : ''}
+                  </span>
+                  {ev.action !== 'undo' &&
+                    (!ev.undone ? (
+                      <button
+                        type="button"
+                        className="msg-inline-action"
+                        disabled={loading}
+                        onClick={() => onUndoEvent(ev.event_id)}
+                      >
+                        <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                        撤销
+                      </button>
+                    ) : (
+                      <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>已撤销</span>
+                    ))}
                 </div>
               ))}
             </div>
@@ -371,24 +389,14 @@ export function DashboardView({
 
         <div className="inspector-card">
           <h3 className="inspector-title">
-            <Code2 size={13} />
-            <span>当前状态契约预览 (SessionState)</span>
+            <Sparkles size={13} />
+            <span>跨频道推荐原则</span>
           </h3>
-          <pre className="code-preview">
-            {JSON.stringify(
-              {
-                state_version: session.state_version,
-                snapshot_id: session.snapshot_id,
-                filters: session.filters,
-                item_keys: session.items.map((it) => it.item_key),
-              },
-              null,
-              2,
-            )}
-          </pre>
-          <p className="mock-popover-sub">
-            说明：已看与收藏不代表喜欢；跳过仅作为当前会话短期意图。跨频道同 ID 条目（如{' '}
-            <code className="mono-num">movie:demo:2</code> 与 <code className="mono-num">anime:demo:2</code>）相互隔离。
+          <p className="mock-popover-sub" style={{ lineHeight: 1.65 }}>
+            切换动漫与电影频道时会自动保留当前主题偏好，并移除另一频道的集数或片长限制。
+          </p>
+          <p className="mock-popover-sub" style={{ lineHeight: 1.65 }}>
+            已看与收藏不等同于喜欢；跳过仅用于当前会话过滤。不同频道中的作品记录相互独立，互不影响。
           </p>
         </div>
       </section>

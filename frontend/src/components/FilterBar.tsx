@@ -1,6 +1,6 @@
-import { Clock, Layers, SlidersHorizontal, Tag, X } from 'lucide-react';
+import { Clock, Layers, Tag, X } from 'lucide-react';
 import type { Filters } from '../types/contract';
-import { AVAILABLE_THEMES } from '../mocks/flowData';
+import { AVAILABLE_THEMES } from '../constants/catalog';
 
 interface FilterBarProps {
   filters: Filters;
@@ -68,7 +68,7 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
       <div className="filter-group">
         <span className="filter-label">
           <Tag size={12} />
-          共享主题
+          主题
         </span>
         {AVAILABLE_THEMES.map((theme) => {
           const selected = filters.themes.includes(theme);
@@ -137,12 +137,8 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
         )}
       </div>
 
-      <div className="filter-group">
-        <span className="filter-label" style={{ opacity: 0.85 }}>
-          <SlidersHorizontal size={12} />
-          手动切换仅调用 /recommend
-        </span>
-        {hasActiveFilters && (
+      {hasActiveFilters && (
+        <div className="filter-group">
           <button
             type="button"
             disabled={busy}
@@ -150,10 +146,10 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
             onClick={() => onUpdateFilters({ domain: filters.domain, themes: [] })}
           >
             <X size={12} />
-            清空
+            清空筛选
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   CopyCheck,
   Film,
   FlaskConical,
@@ -9,12 +10,14 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import type { Domain, MockFaultMode } from '../types/contract';
+import type { Domain, MockFaultMode, SessionState } from '../types/contract';
+import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
   domain: Domain;
-  mode: 'mock' | 'http';
+  session: SessionState;
+  showDevTools: boolean;
   busy: boolean;
   faultMode: MockFaultMode;
   assistantOpen: boolean;
@@ -25,20 +28,23 @@ interface HeaderBarProps {
   onRefreshSession: () => void;
   onResetSession: () => void;
   onRunDuplicateFeedbackTest: () => void;
+  onSendSamplePrompt: (message: string) => void;
 }
 
 const FAULT_OPTIONS: Array<{ value: MockFaultMode; label: string }> = [
   { value: 'none', label: '正常响应' },
   { value: 'slow', label: '加载延迟' },
   { value: 'empty', label: '空结果' },
-  { value: 'stale_409', label: '409 版本冲突' },
-  { value: 'unavailable_503', label: '503 服务不可用' },
-  { value: 'not_found_404', label: '404 快照失效' },
+  { value: 'stale_409', label: '状态过期 (409)' },
+  { value: 'idempotency_conflict_409', label: '标识冲突 (409)' },
+  { value: 'unavailable_503', label: '服务不可用 (503)' },
+  { value: 'not_found_404', label: '快照失效 (404)' },
 ];
 
 export function HeaderBar({
   domain,
-  mode,
+  session,
+  showDevTools,
   busy,
   faultMode,
   assistantOpen,
@@ -49,6 +55,7 @@ export function HeaderBar({
   onRefreshSession,
   onResetSession,
   onRunDuplicateFeedbackTest,
+  onSendSamplePrompt,
 }: HeaderBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -105,58 +112,74 @@ export function HeaderBar({
       </nav>
 
       <div className="prism-header-actions">
-        <span
-          className={`status-pill desktop-only ${
-            mode === 'mock' ? 'status-pill--mock' : 'status-pill--live'
-          }`}
-          title={
-            mode === 'mock'
-              ? '当前使用浏览器内置模拟（基准：contracts/flow.json），未连接真实后端'
-              : '已连接同源 /api/v2 真实服务'
-          }
-        >
-          <span className="status-pill--dot" aria-hidden="true" />
-          {mode === 'mock' ? '模拟模式 · flow.json' : '实时联调 · /api/v2'}
-        </span>
-
-        {mode === 'mock' && (
+        {showDevTools && (
           <div className="mock-menu-anchor" ref={menuRef}>
             <button
               type="button"
               className={`icon-btn ${menuOpen || faultMode !== 'none' ? 'is-active' : ''}`}
               aria-expanded={menuOpen}
-              aria-label="模拟场景控制台"
+              aria-label="开发模拟工具"
+              data-testid="dev-tools-toggle"
               onClick={() => setMenuOpen((prev) => !prev)}
             >
               <FlaskConical size={14} />
               <span className="desktop-only">
-                {faultMode === 'none' ? '模拟场景' : '已注入异常'}
+                {faultMode === 'none' ? '模拟工具' : '已设异常'}
               </span>
             </button>
 
             {menuOpen && (
-              <div className="mock-popover" role="dialog" aria-label="模拟场景与异常注入">
+              <div className="mock-popover" role="dialog" aria-label="开发模拟控制台">
                 <div className="mock-popover-title">
-                  <span>模拟异常注入（单次生效）</span>
+                  <span>开发模拟控制台</span>
                   <span className="mono-num" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                    /api/v2 mock
+                    v{session.state_version} · {session.snapshot_id ?? 'null'}
                   </span>
                 </div>
-                <p className="mock-popover-sub">
-                  选择下一次请求返回的状态，用于验证加载骨架、空结果放宽、409 刷新与 503 幂等重试。
-                </p>
-                <div className="fault-grid">
-                  {FAULT_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={`fault-chip ${faultMode === opt.value ? 'is-active' : ''}`}
-                      onClick={() => onSetFaultMode(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+
+                <div>
+                  <div className="mock-popover-sub" style={{ marginBottom: 6 }}>
+                    快捷演示指令（使用随机 UUID 请求标识）
+                  </div>
+                  <div className="prompt-chip-list">
+                    {GUIDED_FLOW_PROMPTS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="prompt-chip"
+                        disabled={busy}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onSendSamplePrompt(item.message);
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.message}
+                        </span>
+                        <ArrowRight size={11} style={{ flexShrink: 0, opacity: 0.7 }} />
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                <div>
+                  <div className="mock-popover-sub" style={{ marginBottom: 6 }}>
+                    异常注入（单次生效）
+                  </div>
+                  <div className="fault-grid">
+                    {FAULT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`fault-chip ${faultMode === opt.value ? 'is-active' : ''}`}
+                        onClick={() => onSetFaultMode(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="mock-popover-actions">
                   <button
                     type="button"
@@ -195,9 +218,22 @@ export function HeaderBar({
                     }}
                   >
                     <RotateCcw size={13} />
-                    <span>重置 v0</span>
+                    <span>重置会话</span>
                   </button>
                 </div>
+
+                <pre className="code-preview" style={{ maxHeight: 130, fontSize: 10 }}>
+                  {JSON.stringify(
+                    {
+                      state_version: session.state_version,
+                      snapshot_id: session.snapshot_id,
+                      filters: session.filters,
+                      items: session.items.map((it) => it.item_key),
+                    },
+                    null,
+                    2,
+                  )}
+                </pre>
               </div>
             )}
           </div>

@@ -221,27 +221,18 @@ export const AVAILABLE_THEMES: readonly string[] = ['心理博弈'];
 
 export const GUIDED_FLOW_PROMPTS = [
   {
-    id: 'flow-q1',
-    step: 1,
-    request_id: 'q1',
+    id: 'sample-anime',
     label: '心理博弈动漫 · ≤12集',
     message: '想看心理博弈类动漫，最多12集',
-    expectedDomain: 'anime' as const,
   },
   {
-    id: 'flow-q2',
-    step: 2,
-    request_id: 'q2',
+    id: 'sample-movie',
     label: '换成电影 · 两小时以内',
     message: '换成电影，两小时以内',
-    expectedDomain: 'movie' as const,
   },
   {
-    id: 'flow-q3',
-    step: 3,
-    request_id: 'q3',
+    id: 'sample-watched',
     label: '第二个看过了',
     message: '第二个看过了',
-    expectedDomain: 'movie' as const,
   },
 ] as const;

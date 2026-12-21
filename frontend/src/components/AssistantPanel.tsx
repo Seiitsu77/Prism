@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight,
   RotateCcw,
   Send,
   Sparkles,
@@ -8,15 +7,13 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatRequest, ChatTranscriptEntry, SessionState } from '../types/contract';
-import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 
 interface AssistantPanelProps {
   session: SessionState;
   messages: ChatTranscriptEntry[];
   busy: boolean;
   undoneEventIds: string[];
-  mode: 'mock' | 'http';
-  onSendMessage: (message: string, presetRequestId?: string) => void;
+  onSendMessage: (message: string) => void;
   onRetryChat: (request: ChatRequest) => void;
   onUndoEvent: (eventId: string) => void;
   onCloseMobile: () => void;
@@ -27,7 +24,6 @@ export function AssistantPanel({
   messages,
   busy,
   undoneEventIds,
-  mode,
   onSendMessage,
   onRetryChat,
   onUndoEvent,
@@ -48,10 +44,6 @@ export function AssistantPanel({
     onSendMessage(trimmed);
   };
 
-  // Highlight next logical step in contracts/flow.json
-  const suggestedStepIndex =
-    session.state_version === 0 ? 0 : session.state_version === 1 ? 1 : session.state_version === 2 ? 2 : -1;
-
   return (
     <aside className="assistant-panel" aria-label="Prism 常驻对话助手" data-testid="assistant-panel">
       <div className="assistant-head">
@@ -62,9 +54,7 @@ export function AssistantPanel({
             </div>
             <div>
               <div className="assistant-name">Prism 助手</div>
-              <div className="assistant-sub">
-                {mode === 'mock' ? '模拟回放 · 不做本地 NLP' : '同源 /api/v2 意图协调'}
-              </div>
+              <div className="assistant-sub">跨频道推荐对话</div>
             </div>
           </div>
 
@@ -81,12 +71,14 @@ export function AssistantPanel({
 
         <div className="assistant-context-pills">
           <span className="ctx-chip ctx-chip--accent">
-            {session.filters.domain === 'anime' ? '动漫' : '电影'}
+            {session.filters.domain === 'anime' ? '动漫频道' : '电影频道'}
           </span>
-          <span className="ctx-chip mono-num">v{session.state_version}</span>
-          <span className="ctx-chip mono-num">
-            {session.snapshot_id ? `快照 ${session.snapshot_id}` : '无快照'}
-          </span>
+          {session.filters.domain === 'anime' && session.filters.max_episodes != null && (
+            <span className="ctx-chip">≤ {session.filters.max_episodes} 集</span>
+          )}
+          {session.filters.domain === 'movie' && session.filters.max_minutes != null && (
+            <span className="ctx-chip">≤ {session.filters.max_minutes} 分钟</span>
+          )}
           {session.filters.themes.map((theme) => (
             <span key={theme} className="ctx-chip">
               #{theme}
@@ -107,14 +99,6 @@ export function AssistantPanel({
               <div className="msg-bubble">{msg.text}</div>
               <div className="msg-meta">
                 <span className="mono-num">{msg.timestamp}</span>
-                {msg.state_version != null && (
-                  <span className="mono-num">v{msg.state_version}</span>
-                )}
-                {msg.event_id && (
-                  <span className="mono-num" style={{ color: 'var(--accent-primary)' }}>
-                    {msg.event_id}
-                  </span>
-                )}
                 {canUndo && msg.event_id && (
                   <button
                     type="button"
@@ -126,6 +110,11 @@ export function AssistantPanel({
                     撤销
                   </button>
                 )}
+                {msg.role === 'assistant' &&
+                  Boolean(msg.event_id) &&
+                  undoneEventIds.includes(msg.event_id as string) && (
+                    <span style={{ color: 'var(--ink-faint)' }}>已撤销</span>
+                  )}
                 {msg.status === 'error' && msg.retryRequest && (
                   <button
                     type="button"
@@ -154,37 +143,11 @@ export function AssistantPanel({
         <div ref={bottomRef} />
       </div>
 
-      <div className="assistant-prompts">
-        <div className="prompts-label">
-          <span>FLOW.JSON 快捷指令</span>
-          <span className="mono-num">q1 → q3</span>
-        </div>
-        <div className="prompt-chip-list">
-          {GUIDED_FLOW_PROMPTS.map((item, idx) => (
-            <button
-              key={item.id}
-              type="button"
-              disabled={busy}
-              className={`prompt-chip ${idx === suggestedStepIndex ? 'is-suggested' : ''}`}
-              onClick={() => onSendMessage(item.message, item.request_id)}
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <span className="prompt-step-num">0{item.step}</span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {item.message}
-                </span>
-              </span>
-              <ArrowRight size={12} style={{ flexShrink: 0, opacity: 0.7 }} />
-            </button>
-          ))}
-        </div>
-      </div>
-
       <form className="assistant-composer" onSubmit={handleSubmit}>
         <input
           type="text"
           className="composer-input"
-          placeholder="输入消息（通过 /api/v2/chat 提交）…"
+          placeholder="说说你想看的主题、集数或片长…"
           aria-label="发送给 Prism 助手的消息"
           value={draft}
           onChange={(ev) => setDraft(ev.target.value)}

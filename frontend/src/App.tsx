@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquareText, Undo2, X } from 'lucide-react';
 import type {
   ChatRequest,
@@ -15,13 +15,15 @@ import type {
 } from './types/contract';
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
-import { GUIDED_FLOW_PROMPTS } from './mocks/flowData';
+import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
 import { DashboardView } from './components/DashboardView';
 import { AssistantPanel } from './components/AssistantPanel';
 
 interface AppProps {
   client?: PrismApiClient;
+  /** Override dev simulation popover visibility (defaults to true only in mock mode). */
+  showDevTools?: boolean;
 }
 
 type PendingRetryAction =
@@ -40,24 +42,63 @@ const INITIAL_SESSION: SessionState = {
 };
 
 function formatTime(): string {
-  const now = new Date();
-  return now.toTimeString().slice(0, 5);
+  return new Date().toTimeString().slice(0, 5);
 }
 
-function createWelcomeMessage(mode: 'mock' | 'http'): ChatTranscriptEntry {
+function createWelcomeMessage(): ChatTranscriptEntry {
   return {
-    id: 'sys-welcome',
+    id: 'welcome',
     role: 'assistant',
-    text:
-      mode === 'mock'
-        ? '欢迎来到 Prism。当前运行在模拟模式（以 contracts/flow.json 为唯一基准），所有自然语言消息仅转发给模拟后端，不会在前端本地解析。'
-        : '欢迎来到 Prism。已连接同源 /api/v2 服务端会话。',
+    text: '你好，我是 Prism 助手。告诉我你想看的主题、集数或片长偏好，也可以在动漫和电影频道间随时切换。',
     timestamp: formatTime(),
     domain: 'anime',
   };
 }
 
-export function App({ client = defaultPrismClient }: AppProps) {
+function isRetryableError(err: PrismApiError): boolean {
+  if (err.code === 'IDEMPOTENCY_CONFLICT' || err.code === 'STALE_STATE') {
+    return false;
+  }
+  return (
+    err.status === 503 ||
+    err.status === 0 ||
+    err.code === 'SERVICE_UNAVAILABLE' ||
+    err.code === 'NETWORK_ERROR'
+  );
+}
+
+function deriveActiveKeys(history: FeedbackRecord[]): {
+  savedKeys: string[];
+  likedKeys: string[];
+  undoneEventIds: string[];
+} {
+  const saved = new Set<string>();
+  const liked = new Set<string>();
+  const undoneIds: string[] = [];
+
+  for (const record of history) {
+    if (record.undone) {
+      undoneIds.push(record.event_id);
+      continue;
+    }
+    if (!record.item_key) continue;
+    if (record.action === 'save') {
+      saved.add(record.item_key);
+    } else if (record.action === 'like') {
+      liked.add(record.item_key);
+    }
+  }
+
+  return {
+    savedKeys: Array.from(saved),
+    likedKeys: Array.from(liked),
+    undoneEventIds: undoneIds,
+  };
+}
+
+export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
+  const devToolsEnabled = showDevTools ?? client.mode === 'mock';
+
   const [session, setSession] = useState<SessionState>(INITIAL_SESSION);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<PrismApiError | null>(null);
@@ -66,12 +107,9 @@ export function App({ client = defaultPrismClient }: AppProps) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
 
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
-    createWelcomeMessage(client.mode),
+    createWelcomeMessage(),
   ]);
-  const [completedFlowIds, setCompletedFlowIds] = useState<string[]>([]);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
-  const [savedKeys, setSavedKeys] = useState<string[]>([]);
-  const [likedKeys, setLikedKeys] = useState<string[]>([]);
   const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
@@ -79,10 +117,13 @@ export function App({ client = defaultPrismClient }: AppProps) {
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
-  const reqCounterRef = useRef<number>(10);
-  const evtCounterRef = useRef<number>(10);
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const { savedKeys, likedKeys, undoneEventIds } = useMemo(
+    () => deriveActiveKeys(feedbackHistory),
+    [feedbackHistory],
+  );
 
   const showToast = useCallback((text: string, eventId?: string) => {
     if (toastTimerRef.current !== null) {
@@ -103,50 +144,55 @@ export function App({ client = defaultPrismClient }: AppProps) {
     };
   }, []);
 
-  const markFlowStep = useCallback((stepId: string) => {
-    setCompletedFlowIds((prev) => (prev.includes(stepId) ? prev : [...prev, stepId]));
-  }, []);
-
-  const syncMockMetadata = useCallback(() => {
-    if (client.mode !== 'mock') return;
-    const mock = client.getMockServer();
-    setSavedKeys(mock.getSavedKeys());
-    setLikedKeys(mock.getLikedKeys());
-    setFaultMode(client.getMockFault());
-    const storedEvents = mock.getActiveEvents();
-    setFeedbackHistory(
-      storedEvents.map((ev) => ({
-        event_id: ev.event_id,
-        action: ev.action,
-        item_key: ev.item_key,
-        target_event_id: ev.target_event_id,
-        state_version: ev.state_version,
-        undone: ev.undone,
-      })),
-    );
+  const syncDevFaultState = useCallback(() => {
+    if (client.mode === 'mock') {
+      setFaultMode(client.getMockFault());
+    }
   }, [client]);
 
-  const applySessionState = useCallback(
-    (next: SessionState) => {
-      setSession((prev) => {
-        if (next.filters.domain !== prev.filters.domain && mainScrollRef.current) {
-          scrollPositionsRef.current[prev.filters.domain] = mainScrollRef.current.scrollTop;
-        }
-        return next;
-      });
-    },
-    [],
-  );
+  const applySessionState = useCallback((next: SessionState) => {
+    setSession((prev) => {
+      if (next.filters.domain !== prev.filters.domain && mainScrollRef.current) {
+        scrollPositionsRef.current[prev.filters.domain] = mainScrollRef.current.scrollTop;
+      }
+      return next;
+    });
+  }, []);
 
-  // Restore scroll position cleanly when switching domains
+  const recordFeedbackEvent = useCallback((record: FeedbackRecord) => {
+    setFeedbackHistory((prev) => {
+      // Idempotent replay: never duplicate an already-recorded event.
+      if (prev.some((entry) => entry.event_id === record.event_id)) {
+        return prev;
+      }
+      const updated =
+        record.action === 'undo' && record.target_event_id
+          ? prev.map((entry) =>
+              entry.event_id === record.target_event_id
+                ? { ...entry, undone: true }
+                : entry,
+            )
+          : prev;
+      return [...updated, record];
+    });
+  }, []);
+
+  const markEventUnavailable = useCallback((eventId: string) => {
+    setFeedbackHistory((prev) =>
+      prev.map((entry) =>
+        entry.event_id === eventId ? { ...entry, undone: true } : entry,
+      ),
+    );
+  }, []);
+
+  // Restore independent scroll position when switching domains
   useLayoutEffect(() => {
     const activeDomain = session.filters.domain;
     if (prevDomainRef.current !== activeDomain) {
       prevDomainRef.current = activeDomain;
       const targetTop = scrollPositionsRef.current[activeDomain] ?? 0;
-      const el = mainScrollRef.current;
-      if (el) {
-        el.scrollTop = targetTop;
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = targetTop;
       }
     }
   }, [session.filters.domain]);
@@ -157,51 +203,32 @@ export function App({ client = defaultPrismClient }: AppProps) {
     }
   }, [session.filters.domain]);
 
-  const refreshSession = useCallback(
-    async (options?: { markFlow?: boolean }) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await client.getSession();
-        applySessionState(res.data);
-        setPendingRetry(null);
-        syncMockMetadata();
-        if (options?.markFlow && res.data.state_version === 3) {
-          markFlowStep('session');
-        }
-      } catch (err) {
-        const apiErr =
-          err instanceof PrismApiError
-            ? err
-            : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
-        setError(apiErr);
-      } finally {
-        setLoading(false);
-        if (client.mode === 'mock') {
-          setFaultMode(client.getMockFault());
-        }
-      }
-    },
-    [applySessionState, client, markFlowStep, syncMockMetadata],
-  );
+  const refreshSession = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await client.getSession();
+      applySessionState(res.data);
+      setPendingRetry(null);
+      syncDevFaultState();
+    } catch (err) {
+      const apiErr =
+        err instanceof PrismApiError
+          ? err
+          : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
+      setError(apiErr);
+      setPendingRetry(null);
+    } finally {
+      setLoading(false);
+      syncDevFaultState();
+    }
+  }, [applySessionState, client, syncDevFaultState]);
 
-  // Initial session hydration from server/mock session on mount
+  // Hydrate authoritative session on initial mount / page reload
   useEffect(() => {
-    void refreshSession({ markFlow: true });
+    void refreshSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const allocateRequestId = (preset?: string): string => {
-    if (preset) return preset;
-    reqCounterRef.current += 1;
-    return `r${reqCounterRef.current}`;
-  };
-
-  const allocateEventId = (preset?: string): string => {
-    if (preset) return preset;
-    evtCounterRef.current += 1;
-    return `e${evtCounterRef.current}`;
-  };
 
   const executeChat = useCallback(
     async (payload: ChatRequest, options?: { skipUserBubble?: boolean }) => {
@@ -212,7 +239,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
         setMessages((prev) => [
           ...prev,
           {
-            id: `u-${payload.request_id}-${Date.now()}`,
+            id: createId(),
             role: 'user',
             text: payload.message,
             timestamp: formatTime(),
@@ -227,22 +254,27 @@ export function App({ client = defaultPrismClient }: AppProps) {
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的响应快照，保持当前最新状态');
+          showToast('已忽略较旧的响应，保留当前最新列表');
           return;
         }
 
         const data = result.data;
         applySessionState(data);
-        syncMockMetadata();
+        syncDevFaultState();
 
-        if (payload.request_id === 'q1') markFlowStep('q1');
-        if (payload.request_id === 'q2') markFlowStep('q2');
-        if (payload.request_id === 'q3' || data.event_id === 'e1') markFlowStep('q3');
+        if (data.event_id) {
+          recordFeedbackEvent({
+            event_id: data.event_id,
+            action: 'chat_event',
+            state_version: data.state_version,
+            undone: false,
+          });
+        }
 
         setMessages((prev) => [
           ...prev,
           {
-            id: `a-${payload.request_id}-${Date.now()}`,
+            id: createId(),
             role: 'assistant',
             text: data.reply,
             timestamp: formatTime(),
@@ -254,60 +286,57 @@ export function App({ client = defaultPrismClient }: AppProps) {
         ]);
 
         if (data.event_id) {
-          showToast(`${data.reply}（${data.event_id}）`, data.event_id);
+          showToast(data.reply, data.event_id);
         }
       } catch (err) {
         const apiErr =
           err instanceof PrismApiError
             ? err
             : new PrismApiError(0, 'UNKNOWN', '发送消息失败');
+        const retryable = isRetryableError(apiErr);
         setError(apiErr);
-        setPendingRetry({ kind: 'chat', payload });
+        setPendingRetry(retryable ? { kind: 'chat', payload } : null);
+
         setMessages((prev) => [
           ...prev,
           {
-            id: `err-${payload.request_id}-${Date.now()}`,
+            id: createId(),
             role: 'system',
-            text: `请求失败 (${apiErr.status} ${apiErr.code})：${apiErr.message}`,
+            text:
+              apiErr.code === 'IDEMPOTENCY_CONFLICT'
+                ? '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。'
+                : apiErr.code === 'STALE_STATE'
+                  ? '列表状态已过期，请刷新当前列表后再继续。'
+                  : apiErr.message,
             timestamp: formatTime(),
             domain: payload.domain,
             status: 'error',
-            retryRequest: payload,
+            retryRequest: retryable ? payload : undefined,
             errorCode: apiErr.code,
           },
         ]);
       } finally {
         setLoading(false);
-        if (client.mode === 'mock') {
-          setFaultMode(client.getMockFault());
-        }
+        syncDevFaultState();
       }
     },
-    [applySessionState, client, markFlowStep, showToast, syncMockMetadata],
+    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState],
   );
 
   const handleSendMessage = useCallback(
-    (message: string, presetRequestId?: string) => {
-      const matched =
-        presetRequestId ??
-        GUIDED_FLOW_PROMPTS.find((p) => p.message === message.trim())?.request_id;
-      const reqId =
-        matched &&
-        !completedFlowIds.includes(matched) &&
-        !(matched === 'q1' && session.state_version !== 0)
-          ? matched
-          : allocateRequestId();
-
+    (message: string) => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
       const payload: ChatRequest = {
-        request_id: reqId,
+        request_id: createId(),
         state_version: session.state_version,
         domain: session.filters.domain,
-        message: message.trim(),
+        message: trimmed,
         snapshot_id: session.snapshot_id,
       };
       void executeChat(payload);
     },
-    [completedFlowIds, executeChat, session.filters.domain, session.snapshot_id, session.state_version],
+    [executeChat, session.filters.domain, session.snapshot_id, session.state_version],
   );
 
   const executeRecommend = useCallback(
@@ -324,11 +353,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
         }
 
         applySessionState(result.data);
-        syncMockMetadata();
-
-        if (payload.request_id === 'q4' || (payload.filters.domain === 'anime' && completedFlowIds.includes('e2'))) {
-          markFlowStep('q4');
-        }
+        syncDevFaultState();
 
         if (reasonText) {
           showToast(reasonText);
@@ -338,16 +363,15 @@ export function App({ client = defaultPrismClient }: AppProps) {
           err instanceof PrismApiError
             ? err
             : new PrismApiError(0, 'UNKNOWN', '更新推荐失败');
+        const retryable = isRetryableError(apiErr);
         setError(apiErr);
-        setPendingRetry({ kind: 'recommend', payload });
+        setPendingRetry(retryable ? { kind: 'recommend', payload } : null);
       } finally {
         setLoading(false);
-        if (client.mode === 'mock') {
-          setFaultMode(client.getMockFault());
-        }
+        syncDevFaultState();
       }
     },
-    [applySessionState, client, completedFlowIds, markFlowStep, showToast, syncMockMetadata],
+    [applySessionState, client, showToast, syncDevFaultState],
   );
 
   const handleDomainSwitch = useCallback(
@@ -356,32 +380,23 @@ export function App({ client = defaultPrismClient }: AppProps) {
         scrollPositionsRef.current[session.filters.domain] = mainScrollRef.current.scrollTop;
       }
 
-      // Preserve shared themes, drop domain-specific episode/minute limits cleanly.
+      // Preserve shared themes; strip domain-specific limits cleanly.
       const nextFilters: Filters = {
         domain: nextDomain,
         themes: [...session.filters.themes],
       };
 
-      const isCanonicalQ4 =
-        nextDomain === 'anime' &&
-        session.state_version === 4 &&
-        session.filters.themes.includes('心理博弈');
-
-      if (isCanonicalQ4) {
-        nextFilters.max_episodes = 12;
-      }
-
       const payload: RecommendRequest = {
-        request_id: isCanonicalQ4 ? 'q4' : allocateRequestId(),
+        request_id: createId(),
         state_version: session.state_version,
         filters: nextFilters,
         limit: 10,
       };
 
-      // Manual domain switch calls POST /recommend ONLY (never /chat or model).
+      // Manual domain switch calls POST /recommend only (never /chat).
       void executeRecommend(
         payload,
-        `已切换至${nextDomain === 'anime' ? '动漫' : '电影'}频道（保留共享主题，未触发对话模型）`,
+        `已切换至${nextDomain === 'anime' ? '动漫' : '电影'}频道`,
       );
     },
     [executeRecommend, session.filters.domain, session.filters.themes, session.state_version],
@@ -400,7 +415,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
         sanitized.max_minutes = nextFilters.max_minutes;
       }
       const payload: RecommendRequest = {
-        request_id: allocateRequestId(),
+        request_id: createId(),
         state_version: session.state_version,
         filters: sanitized,
         limit: 10,
@@ -411,7 +426,11 @@ export function App({ client = defaultPrismClient }: AppProps) {
   );
 
   const executeFeedback = useCallback(
-    async (payload: FeedbackRequest, itemTitle?: string) => {
+    async (
+      payload: FeedbackRequest,
+      itemTitle?: string,
+      options?: { isDuplicateProbe?: boolean },
+    ) => {
       setLoading(true);
       setError(null);
       try {
@@ -428,25 +447,37 @@ export function App({ client = defaultPrismClient }: AppProps) {
         setHasLastFeedback(true);
 
         applySessionState(data);
-        syncMockMetadata();
+        syncDevFaultState();
 
         if (payload.action === 'undo') {
-          if (payload.event_id === 'e2') {
-            markFlowStep('e2');
-          }
+          recordFeedbackEvent({
+            event_id: data.event_id,
+            action: 'undo',
+            target_event_id: payload.target_event_id,
+            state_version: data.state_version,
+            undone: false,
+          });
           setMessages((prev) => [
             ...prev,
             {
-              id: `sys-undo-${payload.event_id}-${Date.now()}`,
+              id: createId(),
               role: 'system',
-              text: `已撤销事件 ${payload.target_event_id}（新事件 ${data.event_id}，当前 v${data.state_version}）。`,
+              text: '已撤销上一步操作，列表已更新。',
               timestamp: formatTime(),
               domain: data.filters.domain,
               state_version: data.state_version,
             },
           ]);
-          showToast(`已撤销 ${payload.target_event_id}`);
+          showToast(options?.isDuplicateProbe ? '重复请求未产生副作用' : '已撤销上一步操作');
         } else {
+          recordFeedbackEvent({
+            event_id: data.event_id,
+            action: payload.action,
+            item_key: payload.item_key,
+            item_title: itemTitle,
+            state_version: data.state_version,
+            undone: false,
+          });
           const actionLabels: Record<DirectFeedbackAction, string> = {
             watched: '已标记看过',
             save: '已收藏',
@@ -454,8 +485,10 @@ export function App({ client = defaultPrismClient }: AppProps) {
             skip: '已跳过',
           };
           showToast(
-            `${actionLabels[payload.action]}${itemTitle ? `《${itemTitle}》` : ''}`,
-            data.event_id,
+            options?.isDuplicateProbe
+              ? '重复反馈已幂等处理，未影响其他作品'
+              : `${actionLabels[payload.action]}${itemTitle ? `《${itemTitle}》` : ''}`,
+            options?.isDuplicateProbe ? undefined : data.event_id,
           );
         }
       } catch (err) {
@@ -463,23 +496,26 @@ export function App({ client = defaultPrismClient }: AppProps) {
           err instanceof PrismApiError
             ? err
             : new PrismApiError(0, 'UNKNOWN', '提交反馈失败');
+        const retryable = isRetryableError(apiErr);
         setError(apiErr);
-        setPendingRetry({ kind: 'feedback', payload, itemTitle });
+        setPendingRetry(retryable ? { kind: 'feedback', payload, itemTitle } : null);
+
+        if (payload.action === 'undo' && apiErr.code === 'EVENT_NOT_FOUND') {
+          markEventUnavailable(payload.target_event_id);
+        }
       } finally {
         setLoading(false);
-        if (client.mode === 'mock') {
-          setFaultMode(client.getMockFault());
-        }
+        syncDevFaultState();
       }
     },
-    [applySessionState, client, markFlowStep, showToast, syncMockMetadata],
+    [applySessionState, client, markEventUnavailable, recordFeedbackEvent, showToast, syncDevFaultState],
   );
 
   const handleCardFeedback = useCallback(
     (action: DirectFeedbackAction, item: Item) => {
       if (!session.snapshot_id) return;
       const payload: FeedbackRequest = {
-        event_id: allocateEventId(),
+        event_id: createId(),
         state_version: session.state_version,
         action,
         item_key: item.item_key,
@@ -492,18 +528,18 @@ export function App({ client = defaultPrismClient }: AppProps) {
 
   const handleUndoEvent = useCallback(
     (targetEventId: string) => {
-      const eventId = targetEventId === 'e1' && !feedbackHistory.some((e) => e.event_id === 'e2')
-        ? 'e2'
-        : allocateEventId();
+      if (undoneEventIds.includes(targetEventId)) {
+        return;
+      }
       const payload: FeedbackRequest = {
-        event_id: eventId,
+        event_id: createId(),
         state_version: session.state_version,
         action: 'undo',
         target_event_id: targetEventId,
       };
       void executeFeedback(payload);
     },
-    [executeFeedback, feedbackHistory, session.state_version],
+    [executeFeedback, session.state_version, undoneEventIds],
   );
 
   const handleRetry = useCallback(() => {
@@ -523,9 +559,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
       showToast('请先执行一次卡片反馈或撤销，再测试幂等重发');
       return;
     }
-    void executeFeedback(last.payload, last.itemTitle).then(() => {
-      showToast(`已重发 ${last.payload.event_id}（幂等命中，未影响后续卡片）`);
-    });
+    void executeFeedback(last.payload, last.itemTitle, { isDuplicateProbe: true });
   }, [executeFeedback, showToast]);
 
   const handleSetFaultMode = useCallback(
@@ -535,7 +569,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
       showToast(
         nextMode === 'none'
           ? '已恢复正常模拟响应'
-          : `下次请求已注入：${nextMode}`,
+          : '已设置下一次请求的模拟状态',
       );
     },
     [client, showToast],
@@ -544,25 +578,16 @@ export function App({ client = defaultPrismClient }: AppProps) {
   const handleResetSession = useCallback(() => {
     const fresh = client.resetMockSession();
     scrollPositionsRef.current = { anime: 0, movie: 0 };
-    reqCounterRef.current = 10;
-    evtCounterRef.current = 10;
     lastFeedbackRef.current = null;
     setHasLastFeedback(false);
     setSession(fresh);
     setError(null);
     setPendingRetry(null);
-    setCompletedFlowIds([]);
     setFeedbackHistory([]);
-    setSavedKeys([]);
-    setLikedKeys([]);
     setFaultMode('none');
-    setMessages([createWelcomeMessage(client.mode)]);
-    showToast('已重置至初始空会话 (v0)');
+    setMessages([createWelcomeMessage()]);
+    showToast('已重置模拟会话');
   }, [client, showToast]);
-
-  const undoneEventIds = feedbackHistory
-    .filter((ev) => ev.undone)
-    .map((ev) => ev.event_id);
 
   const activeDomain = session.filters.domain;
 
@@ -579,7 +604,8 @@ export function App({ client = defaultPrismClient }: AppProps) {
 
       <HeaderBar
         domain={activeDomain}
-        mode={client.mode}
+        session={session}
+        showDevTools={devToolsEnabled}
         busy={loading}
         faultMode={faultMode}
         assistantOpen={assistantOpen}
@@ -587,9 +613,10 @@ export function App({ client = defaultPrismClient }: AppProps) {
         onDomainSwitch={handleDomainSwitch}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
         onSetFaultMode={handleSetFaultMode}
-        onRefreshSession={() => void refreshSession({ markFlow: true })}
+        onRefreshSession={() => void refreshSession()}
         onResetSession={handleResetSession}
         onRunDuplicateFeedbackTest={handleRunDuplicateFeedbackTest}
+        onSendSamplePrompt={handleSendMessage}
       />
 
       <div className={`prism-body ${assistantOpen ? '' : 'is-assistant-collapsed'}`}>
@@ -604,19 +631,19 @@ export function App({ client = defaultPrismClient }: AppProps) {
             loading={loading}
             error={error}
             canRetry={pendingRetry !== null}
-            completedFlowIds={completedFlowIds}
             savedKeys={savedKeys}
             likedKeys={likedKeys}
             feedbackHistory={feedbackHistory}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
-            onRefreshSession={() => void refreshSession({ markFlow: true })}
+            onRefreshSession={() => void refreshSession()}
             onRetry={handleRetry}
             onDismissError={() => setError(null)}
-            onStartDemoFlow={() =>
-              handleSendMessage(GUIDED_FLOW_PROMPTS[0].message, GUIDED_FLOW_PROMPTS[0].request_id)
-            }
+            onOpenAssistant={() => {
+              setAssistantOpen(true);
+              setMobileDrawerOpen(true);
+            }}
           />
         </main>
 
@@ -632,7 +659,6 @@ export function App({ client = defaultPrismClient }: AppProps) {
             messages={messages}
             busy={loading}
             undoneEventIds={undoneEventIds}
-            mode={client.mode}
             onSendMessage={handleSendMessage}
             onRetryChat={(req) => void executeChat(req, { skipUserBubble: true })}
             onUndoEvent={handleUndoEvent}
@@ -666,6 +692,7 @@ export function App({ client = defaultPrismClient }: AppProps) {
             <button
               type="button"
               className="toast-undo-btn"
+              disabled={loading}
               onClick={() => {
                 const target = toast.eventId as string;
                 setToast(null);

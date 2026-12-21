@@ -1,69 +1,75 @@
-# Frontend 进展报告 · Phase 1（feature/frontend）
+# Frontend 进展报告 · Phase 1.1（feature/frontend）
 
 - **Branch**：`feature/frontend`
-- **Assigned Scope**：`frontend/`, `docs/frontend/`（已通过 `git diff --name-only origin/main...HEAD` 与 `python scripts/check_scope.py` 验证）
+- **Assigned Scope**：`frontend/`, `docs/frontend/`（已通过 `python scripts/check_scope.py` 验证）
 - **Dev Port**：`5173`（`frontend/vite.config.ts` 中 `strictPort: true`，已配置同源 `/api/v2` 开发代理）
-- **Current Mode**：默认 `mock`（浏览器内置契约模拟，基准严格来自 `contracts/flow.json`；未连接真实后端、外部模型或语音服务）
+- **Current Mode**：默认 `mock`；通过 `VITE_PRISM_API_MODE=http` 切换同源 `/api/v2` HTTP 联调
 
-## 1. Completed features（已完成功能）
-- **棱镜光影折射视觉系统**：基于深色光学玻璃画布、细微光谱边框与环境光斑折射动效，完整支持 `prefers-reduced-motion` 与响应式布局。
-- **双频道差异化仪表盘**：
-  - **动漫频道（`anime`）**：青蓝 × 虹紫 × 玫粉光谱主题，纵幅画廊网格卡片，仅展示**集数上限**筛选。
-  - **电影频道（`movie`）**：琥珀金 × 香槟 × 靛蓝光谱主题，宽银幕横幅片单卡片，仅展示**片长上限**筛选（不出现集数筛选）。
-  - 为 `contracts/flow.json` 中三部合成作品（`纸上迷宫`、`倒数第七步`、`弈局尽头`）提供纯本地 SVG 棱镜海报，零外链依赖。
-- **动态切换与滚动保持**：切换频道独立保存并恢复各自滚动位置（`scrollPositionsRef`）；手动切换频道和筛选仅调用 `POST /recommend`，不触发 `/chat`。
-- **常驻 AI 助手面板**：`AssistantPanel` 在 `AppShell` 中常驻挂载（桌面端可折叠，移动端为响应式抽屉），保留跨频道对话历史，提供 `q1 → q3` 快捷指令、行内 `撤销` 与失败 `重试`。
-- **契约级模拟服务端**：完整重放 `contracts/flow.json` 六步流程（`q1` → `q2` → `q3` → `session` → `e2 undo` → `q4`），支持幂等键校验、不可变快照一基序号解析、跨频道同 ID 隔离、`sessionStorage` 刷新恢复。
-- **完整状态覆盖与模拟控制台**：包含棱镜骨架屏加载态、空结果放宽限制引导、`409 STALE_STATE` 刷新会话、`503 SERVICE_UNAVAILABLE` 原请求幂等重试、`404` 快照失效、`422` 参数校验、撤销 toast；顶栏「模拟场景」支持单次异常注入、**重发上次反馈（幂等验证）**、刷新会话与重置 `v0`。
+## 1. Phase 1.1 修复内容（集成回归修复）
+1. **UUID 请求与事件标识**：新增 `frontend/src/utils/id.ts`（`crypto.randomUUID()`），全面替代顺序计数器 `reqCounterRef` / `evtCounterRef`；仅在可重试的瞬时错误（`503` / `NETWORK_ERROR`）下保留原请求载荷与原 UUID 进行重试。
+2. **移除 `App.tsx` 中的夹具特判逻辑**：删除 `isCanonicalQ4`、硬编码 `max_episodes = 12`、`presetRequestId`、`completedFlowIds` 以及 `q1`/`q2`/`q3`/`q4`/`e1`/`e2` 特殊分支；手动切换频道统一保留 `themes` 并移除另一频道的集数/片长限制。
+3. **统一生产与模拟环境的反馈状态机（修复 HTTP 模式）**：
+   - 在 `App.tsx` 中统一根据服务端/模拟端返回的成功响应更新 `feedbackHistory`、`savedKeys`、`likedKeys` 与 `undoneEventIds`，修复此前 HTTP 模式下收藏/喜欢/撤销状态不更新的问题。
+   - 对 `event_id` 去重，确保幂等重放不会重复记录或产生副作用。
+   - `chat` 返回 `event_id` 时记为 `chat_event`，不臆测具体 `item_key` 或动作类型，不发明后端字段。
+4. **撤销成功后移除/禁用撤销按钮**：操作记录列表、助手消息气泡及浮动 toast 在目标事件已撤销后均立即移除「撤销」按钮并显示「已撤销」状态；请求进行中禁用按钮防止连点；若服务端返回 `404 EVENT_NOT_FOUND` 则同步标记该事件不可撤销。
+5. **明确区分 `IDEMPOTENCY_CONFLICT` 与 `STALE_STATE`**：
+   - `IDEMPOTENCY_CONFLICT`（`409`）：显示「请求标识冲突，已阻止自动重试」，清空 `pendingRetry` 且不在错误横幅或助手消息中显示重试按钮，绝不自动重放冲突写入。
+   - `STALE_STATE`（`409`）：显示「列表已过期，请刷新当前内容」，清空 `pendingRetry` 并引导调用 `GET /session`。
+   - `SERVICE_UNAVAILABLE`（`503`）/ `NETWORK_ERROR`：保留原载荷与原 UUID 供用户点击重试。
+6. **正常产品 UI 移除开发夹具与原始技术标识**：
+   - 在普通产品界面（无论 mock 还是 http）中隐藏 `state_version`、`snapshot_id`、`item_key`、`event_id`、`SessionState` JSON 预览、`flow.json` 路径条及接口路径文案。
+   - 卡片摘要改为面向用户的「动漫精选 / 电影精选」与集数/片长；顶部摘要改为「当前推荐 / 已收藏 / 已喜欢」；近期操作改为自然语言记录。
+   - 开发用快捷指令、单次异常注入（含 `IDEMPOTENCY_CONFLICT 409`）、幂等重发验证、刷新/重置与状态 JSON 预览全部收敛至仅在 `mock` 模式下可见的「模拟工具」弹窗中；`http` 模式下完全不渲染该入口。
+7. **主题常量解耦**：将 `AVAILABLE_THEMES` 移至 `frontend/src/constants/catalog.ts`，避免生产组件依赖 `src/mocks/`。
+8. **隔离环境夹具整理**：`mockServer.ts` 仅在匹配 `/^e(\d+)$/` 时推进 `event_seq`，避免 UUID 尾号影响序列；新增 `idempotency_conflict_409` 单次故障注入用于回归测试。
 
-## 2. Architecture decisions（架构决策）
-- **单一 API 客户端收口**：所有 `/api/v2` 调用仅通过 `frontend/src/api/client.ts`（`PrismApiClient`）发起，通过 `VITE_PRISM_API_MODE=http|mock` 无缝切换模拟与真实联调，组件层不直接调用 `fetch`。
-- **严格遵循契约**：`frontend/src/types/contract.ts` 与 `contracts/README.md`、`contracts/flow.json` 一一对应，不发明服务端字段；响应中 `state_version` 小于客户端已接受版本时标记 `staleIgnored` 并忽略。
-- **不在前端解析自然语言**：`mockServer.ts` 仅匹配 `contracts/flow.json` 脚本语料；其他自由文本统一返回澄清提示且不增加 `state_version`。
-- **无外部运行依赖与零凭据**：使用原生 CSS 自定义属性 + SVG 图标/海报（仅引入 `lucide-react`），无外部 CDN 字体/图片、无模型凭据、无直接 Gemini API 调用。
-- **独立副本避免越界耦合**：`frontend/src/mocks/flowData.ts` 保持 `contracts/flow.json` 的精确合成副本，未修改共享 `contracts/` 文件，也避免 Vite 构建读取 `frontend/` 目录外的路径。
+## 2. 完整刷新恢复所需的 API 扩展说明（不自造字段）
+当前契约 `GET /api/v2/session` 仅返回 `state_version`、`snapshot_id`、`filters`、`items`。因此**页面刷新后**：
+- 可完整恢复当前频道、筛选项与推荐列表；
+- **尚无法从后端恢复**先前已标记的「收藏（`saved`）」「喜欢（`liked`）」状态、近期操作历史、各事件可撤销状态以及历史对话气泡。
 
-## 3. Files changed（变更文件清单）
-全部 29 个文件均位于 `frontend/` 与 `docs/frontend/`：
-- **配置与入口**：`frontend/index.html`, `frontend/package.json`, `frontend/package-lock.json`, `frontend/tsconfig.json`, `frontend/tsconfig.app.json`, `frontend/tsconfig.node.json`, `frontend/vite.config.ts`, `frontend/src/main.tsx`, `frontend/src/vite-env.d.ts`, `frontend/src/App.tsx`
-- **契约类型、客户端与模拟服务**：`frontend/src/types/contract.ts`, `frontend/src/api/client.ts`, `frontend/src/mocks/flowData.ts`, `frontend/src/mocks/mockServer.ts`
-- **UI 组件**：`frontend/src/components/HeaderBar.tsx`, `frontend/src/components/DashboardView.tsx`, `frontend/src/components/FilterBar.tsx`, `frontend/src/components/RecommendationCard.tsx`, `frontend/src/components/AssistantPanel.tsx`, `frontend/src/components/ItemArtwork.tsx`, `frontend/src/components/PrismLogo.tsx`
-- **样式系统**：`frontend/src/styles/tokens.css`, `frontend/src/styles/layout.css`, `frontend/src/styles/components.css`
-- **测试**：`frontend/src/test/setup.ts`, `frontend/src/test/mockServer.test.ts`, `frontend/src/test/client.test.ts`, `frontend/src/test/App.test.tsx`
-- **文档**：`docs/frontend/progress.md`
+**建议后端在 Phase 2 评估的可选只读扩展（非阻塞）**：
+1. 在 `GET /session` 中增加可选只读字段 `saved_item_keys: string[]` 与 `liked_item_keys: string[]`（或统一的当前用户活跃状态摘要），以便刷新后准确高亮卡片收藏/喜欢态。
+2. 如需刷新后保留撤销入口与操作记录，可在 `GET /session`（或独立端点 `GET /session/events`）返回当前会话活跃事件列表：`{ event_id, action, item_key?, target_event_id?, state_version, undone }[]`。
+3. 如需刷新后保留对话气泡，可评估增加可选的 `messages` 只读字段或独立 `GET /session/messages` 端点。
 
-已审计确认：**无凭据/密钥、无私有数据、无模型权重、无 `node_modules/` 或 `dist/` 构建产物被提交**。
+在后端明确契约前，前端严格遵循现有 `contracts/README.md`，不发明或读取任何未约定字段。
+
+## 3. Files changed（本轮变更文件）
+- **新增**：
+  - `frontend/src/utils/id.ts`
+  - `frontend/src/constants/catalog.ts`
+  - `frontend/src/test/httpIntegration.test.tsx`
+- **更新**：
+  - `frontend/src/App.tsx`
+  - `frontend/src/types/contract.ts`
+  - `frontend/src/mocks/flowData.ts`
+  - `frontend/src/mocks/mockServer.ts`
+  - `frontend/src/components/HeaderBar.tsx`
+  - `frontend/src/components/FilterBar.tsx`
+  - `frontend/src/components/RecommendationCard.tsx`
+  - `frontend/src/components/DashboardView.tsx`
+  - `frontend/src/components/AssistantPanel.tsx`
+  - `frontend/src/test/App.test.tsx`
+  - `docs/frontend/progress.md`
 
 ## 4. Test results（测试与验证结果）
-- `npm --prefix frontend test`（Vitest）：**3 passed / 15 passed**
-  - `src/test/mockServer.test.ts`（8 tests）：`flow.json` 逐字回放、跨频道同 ID 隔离、重复 `event_id` 幂等、冲突 `409`、缺失快照 `404`、参数越界 `422`、澄清不升版本、`503` 重试恢复、时长/集数严格过滤
-  - `src/test/client.test.ts`（2 tests）：旧版本响应忽略（`staleIgnored`）、`http` 模式调用 `/api/v2` 与错误体解析
-  - `src/test/App.test.tsx`（5 tests）：完整跨频道交互流与常驻助手、手动切频道仅调用 `/recommend`、双频道独立滚动位置保持、空结果放宽限制、`409` 刷新与 `503` 重试恢复、`sessionStorage` 刷新恢复
-- `npm --prefix frontend run build`（`tsc -b && vite build`）：**通过**（产物：`dist/index.html` 1.24 kB，`dist/assets/index-B8BYKUGT.css` 31.16 kB，`dist/assets/index-D2nd1Rbu.js` 292.43 kB）
-- `python scripts/check_scope.py`：**`Scope OK: feature/frontend`**
-- 浏览器可视化验收（`http://127.0.0.1:5173/`，1440×900）：完成空态 → `q1` → `q2` → `q3` → 撤销 `e1`，0 控制台错误、0 失败请求；并修正了动漫卡片四按钮单行布局、系统撤销消息对比度与 toast 居中定位。
+- **生产代码夹具残留检查**：`git grep` 确认 `frontend/src/`（排除 `mocks/` 与 `test/`）中无 `isCanonicalQ4`、`max_episodes = 12`、`reqCounterRef`、`evtCounterRef`、`q1..q4`、`e1..e2`。
+- **`npm --prefix frontend test`**（Vitest）：**4 passed / 20 passed**
+  - `src/test/mockServer.test.ts`（8 tests）：`contracts/flow.json` 逐字回放、跨频道同 ID 隔离、重复 `event_id` 幂等、冲突 `409`、缺失快照 `404`、参数越界 `422`、澄清不升版本、`503` 重试恢复、时长/集数严格过滤
+  - `src/test/client.test.ts`（2 tests）：旧版本响应忽略、`http` 模式错误解析
+  - `src/test/App.test.tsx`（5 tests）：跨频道完整对话/撤销/手动切换（断言全部使用唯一 UUID 且无硬编码 `max_episodes=12`）、独立滚动保持、空结果放宽、`STALE_STATE` vs `IDEMPOTENCY_CONFLICT` vs `503` 原 UUID 重试、`sessionStorage` 刷新恢复
+  - `src/test/httpIntegration.test.tsx`（5 tests）：HTTP 产品界面隐藏开发工具与技术 ID、`GET /api/v2/session` 页面刷新恢复、HTTP 模式收藏/喜欢/撤销状态同步与撤销按钮移除、UUID 唯一性与 `503` 同 ID 重试、`IDEMPOTENCY_CONFLICT` 阻止自动重放、电影→动漫手动切换不注入 `max_episodes=12`
+- **`npm --prefix frontend run build`**：`tsc -b && vite build` 通过（`dist/index.html` 1.24 kB、`dist/assets/index-B8BYKUGT.css` 31.16 kB、`dist/assets/index-D4IqLLjR.js` 289.71 kB）。
+- **`python scripts/check_scope.py`**：`Scope OK: feature/frontend`。
 
-> **区分说明**：以上测试与演示均为前端 `mock` 模式验证，尚未与真实后端 FastAPI 服务联调。
+## 5. Known issues（已知限制）
+1. HTTP 模式下页面刷新后，受限于当前 `GET /session` 契约范围，收藏/喜欢高亮与可撤销事件记录仅覆盖当前页面生命周期。
+2. 模拟模式下仅内置 `contracts/flow.json` 对应的 3 部合成作品，真实数据量下的分页与虚拟列表待联调阶段评估。
+3. 浏览器自动化端到端测试（Playwright）尚未接入，当前 HTTP 回归通过 Vitest + `fetch` mock 覆盖。
 
-## 5. Known issues（已知限制与待优化项）
-1. **刷新后对话历史不持久化**：当前 `GET /session` 契约仅返回 `state_version`、`snapshot_id`、`filters`、`items`，不包含对话消息列表与事件历史，因此刷新页面会正确恢复服务端会话状态与卡片，但不会恢复先前聊天气泡（不自造服务端字段）。
-2. **仅使用 3 部合成作品**：严格遵守 `contracts/flow.json` 首轮基线，未虚构额外条目，真实大量列表的分页、虚拟滚动和长标题截断效果需联调后再压测。
-3. **自由文本模拟提示**：在 `mock` 模式下输入非 `flow.json` 预设文本只会返回澄清提示，不会进行意图切换。
-4. **开发依赖告警**：`npm install` 报告 `esbuild` 安装脚本提示与间接开发依赖 audit 建议，未在运行时暴露，后续升级 Vitest/Vite 大版本时统一处理。
-5. **移动端与窄屏深测**：桌面 1440×900 已完成浏览器实测，移动端抽屉与触摸滚动建议在真机/联调阶段补充回归。
-
-## 6. Integration requirements（联调需求）
-- **环境配置**：联调时在 `frontend/.env.local` 设置 `VITE_PRISM_API_MODE=http`，后端提供同源 `/api/v2`（或通过 Vite dev proxy `http://127.0.0.1:8000`）。
-- **必需端点与行为**：
-  - `GET /api/v2/session`
-  - `POST /api/v2/chat`（支持 `request_id` 幂等、澄清不升版本、写入附 `event_id`）
-  - `POST /api/v2/recommend`（`limit` 1–50、严格按频道过滤与排除、返回 `snapshot_id`）
-  - `POST /api/v2/feedback`（支持 `watched`/`save`/`like`/`skip`/`undo`，先查幂等重放再查 `state_version`）
-  - 统一错误格式：`{"error":{"code":"...","message":"..."}}`，HTTP 状态码 `404` / `409` / `422` / `503`。
-- **CORS / 会话 Cookie**：若生产环境与开发代理一致保持同源 `/api/v2` 则无需额外跨域配置；需确保服务端正确维护会话标识以支持刷新恢复。
-- **可选非阻塞契约建议（Phase 2 评估）**：如需刷新页面后同时展示历史对话与可撤销事件列表，建议评估为 `GET /session` 增加可选的只读字段（如 `events` 或 `messages`）。当前首轮无阻塞性契约变更请求。
-
-## 7. Suggested next steps（建议下一步）
-1. **去掉默认 mock 联调验收**：待 `feature/recommendation` 与 `feature/agent-backend` 合入 `main` 并完成真实引擎对接后，在 `VITE_PRISM_API_MODE=http` 模式下回归完整跨频道流程（含并发操作、`409` 刷新、`503` 超时回退与幂等重复提交）。
-2. **补充 E2E 自动化测试**：引入 Playwright 在真实浏览器中验证桌面端与移动端抽屉交互、滚动位置保持、多标签页 `409 STALE_STATE` 冲突处理与刷新恢复。
-3. **扩展领域与反馈体验**：待 Phase 2 明确契约后支持真实片单分页、更多证据维度展示、已看/收藏/喜欢历史视图，以及后续的按键说话（语音）与游戏/剧集频道。
+## 6. Suggested next steps（建议下一步）
+1. 与后端在真实 `/api/v2` 服务上复跑 HTTP 模式下双频道切换、收藏/喜欢/撤销、`STALE_STATE` 与 `IDEMPOTENCY_CONFLICT` 联调。
+2. 在 Phase 2 契约评审时确认是否扩展 `GET /session` 以支持刷新后恢复收藏/喜欢状态、活跃事件与历史消息。
+3. 补充 Playwright E2E 回归（覆盖真实刷新、多标签页版本冲突与移动端抽屉）。

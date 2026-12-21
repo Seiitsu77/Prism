@@ -300,6 +300,13 @@ export class PrismMockServer {
     if (mode === 'stale_409') {
       throw new PrismApiError(409, 'STALE_STATE', '请刷新当前列表');
     }
+    if (mode === 'idempotency_conflict_409') {
+      throw new PrismApiError(
+        409,
+        'IDEMPOTENCY_CONFLICT',
+        '同一请求标识携带了不同参数，请刷新后重新操作',
+      );
+    }
     if (mode === 'unavailable_503') {
       throw new PrismApiError(503, 'SERVICE_UNAVAILABLE', '模拟服务暂时不可用，请重试');
     }
@@ -672,7 +679,7 @@ export class PrismMockServer {
   }
 
   private parseNumericSuffix(id: string): number {
-    const match = /(\d+)$/.exec(id);
+    const match = /^e(\d+)$/.exec(id);
     return match ? Number(match[1]) : 0;
   }
 }

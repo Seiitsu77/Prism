@@ -107,6 +107,7 @@ export type MockFaultMode =
   | 'slow'
   | 'empty'
   | 'stale_409'
+  | 'idempotency_conflict_409'
   | 'unavailable_503'
   | 'not_found_404'
   | 'invalid_422';
@@ -128,14 +129,14 @@ export interface ChatTranscriptEntry {
   event_id?: string;
   /** UI-only flag for retryable failed user messages */
   status?: 'sent' | 'error' | 'clarification';
-  /** UI-only: original request retained for exact idempotent retry */
+  /** UI-only: original request retained ONLY for retryable transient errors */
   retryRequest?: ChatRequest;
   errorCode?: string;
 }
 
 export interface FeedbackRecord {
   event_id: string;
-  action: FeedbackAction;
+  action: FeedbackAction | 'chat_event';
   item_key?: string;
   item_title?: string;
   target_event_id?: string;

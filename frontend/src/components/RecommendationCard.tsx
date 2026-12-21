@@ -42,9 +42,7 @@ export function RecommendationCard({
       style={{ animationDelay: `${Math.min(rank - 1, 5) * 60}ms` }}
     >
       <div className="rec-artwork">
-        <span className="rec-rank-badge mono-num" title="不可变快照内的一基序号">
-          #{rank}
-        </span>
+        <span className="rec-rank-badge mono-num">#{rank}</span>
 
         {domain === 'anime' && item.episodes != null && (
           <span className="rec-metric-badge mono-num">
@@ -66,7 +64,11 @@ export function RecommendationCard({
         <div className="rec-head">
           <div>
             <h3 className="rec-title">{item.title}</h3>
-            <div className="rec-key mono-num">{item.item_key}</div>
+            <div className="rec-key">
+              {domain === 'anime' ? '动漫精选' : '电影精选'}
+              {item.episodes != null && domain === 'anime' ? ` · 全 ${item.episodes} 集` : ''}
+              {item.minutes != null && domain === 'movie' ? ` · 片长 ${item.minutes} 分钟` : ''}
+            </div>
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0 }}>
             <div className="score-val mono-num">{safeScore.toFixed(2)}</div>
@@ -104,7 +106,7 @@ export function RecommendationCard({
             className="card-action-btn card-action-btn--watched"
             disabled={actionsDisabled}
             onClick={() => onFeedback('watched', item)}
-            title="标记已看并从当前频道列表移除（可撤销）"
+            title="标记已看并从当前列表移除"
           >
             <Check size={13} />
             <span>看过</span>
@@ -113,8 +115,9 @@ export function RecommendationCard({
             type="button"
             className={`card-action-btn ${isSaved ? 'is-active' : ''}`}
             disabled={actionsDisabled}
+            aria-pressed={isSaved}
             onClick={() => onFeedback('save', item)}
-            title="收藏（不代表喜欢）"
+            title="收藏此作品"
           >
             <Bookmark size={13} fill={isSaved ? 'currentColor' : 'none'} />
             <span>{isSaved ? '已收藏' : '收藏'}</span>
@@ -123,8 +126,9 @@ export function RecommendationCard({
             type="button"
             className={`card-action-btn ${isLiked ? 'is-active' : ''}`}
             disabled={actionsDisabled}
+            aria-pressed={isLiked}
             onClick={() => onFeedback('like', item)}
-            title="明确表达喜欢"
+            title="标记喜欢"
           >
             <Heart size={13} fill={isLiked ? 'currentColor' : 'none'} />
             <span>{isLiked ? '已喜欢' : '喜欢'}</span>
@@ -134,7 +138,7 @@ export function RecommendationCard({
             className="card-action-btn"
             disabled={actionsDisabled}
             onClick={() => onFeedback('skip', item)}
-            title="短期跳过（可撤销）"
+            title="暂时跳过"
           >
             <FastForward size={13} />
             <span>跳过</span>
