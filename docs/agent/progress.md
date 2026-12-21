@@ -4,6 +4,16 @@
 
 四个 v2 接口已用假引擎和固定规则解析器跑通，`contracts/flow.json` 的六步响应逐字一致。尚未接入真实推荐引擎、真实 Gemini 和前端，以下结果都是模拟验证。
 
+## 已完成功能
+
+- `POST /chat`、`POST /recommend`、`POST /feedback`、`GET /session`，统一错误格式。
+- 跨频道对话：“换成电影，两小时以内”会保留主题并移除集数上限。
+- 按快照解析“第二个”“最后一个”“这部”和《标题》，指代不清时反问且不写入。
+- 看过、收藏、喜欢、跳过、撤销。电影标记看过后，同编号的动漫仍可见。
+- 请求去重、版本冲突检查、会话隔离，以及失败时不留部分写入。
+- 空结果会说明可以放宽哪一条限制。
+- 可替换的引擎与解析器接口。目前接的是假引擎和固定规则解析器。
+
 ## 运行
 
 在仓库根目录执行，需要 Python 3.10+。
@@ -45,7 +55,22 @@ HTTP 路由 main.py
 - **身份只来自服务端 Cookie。** `prism_session` 为 HttpOnly、SameSite=Lax，路径 `/api/v2`。未知 Cookie 会换发新会话，不会沿用客户端的值。
 - **失败不占用编号。** 409 或 503 之后可以用同一个 `request_id` 重试。
 
-## 测试
+## 变更文件
+
+全部为新增，均在 `docs/ownership.json` 分配给本分支的目录内。没有改动 `contracts/`、`backend/`、`ml/`、`frontend/` 或根目录文件。
+
+| 路径 | 内容 |
+|---|---|
+| `app/main.py`、`app/config.py`、`app/errors.py` | 应用入口与路由、环境变量、错误格式 |
+| `app/schemas.py` | v2 契约的 Pydantic 模型 |
+| `app/service.py`、`app/session.py` | 写入流程、内存会话、快照与事件 |
+| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板 |
+| `app/engine/` | 引擎适配与校验、假引擎 |
+| `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试 |
+| `docs/agent/progress.md` | 本文档 |
+
+## 测试结果
 
 | 范围 | 结果 |
 |---|---|
@@ -58,13 +83,35 @@ HTTP 路由 main.py
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
-## 限制
+## 已知问题
 
 - 规则解析器只认识 18 个主题和常见句式。句子里认不出的部分会被忽略，例如“评分 8 分以上的电影”只会切到电影。
 - 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
 - 模型和引擎调用没有超时。接入 Gemini 前必须补上，否则慢调用会占住该会话的锁和工作线程。
 - 收藏和喜欢只记录，不影响排序。还没有延迟与错误率统计。
 - 匿名会话闲置 24 小时后清除，总数上限 10000，超出时先清最久未用的。没有限流。
+
+## 集成要求
+
+**推荐引擎（feature/recommendation）**
+
+- 提供 `backend.domains.recommend(*, filters, limit, excluded)`，同步函数，返回 `list[dict]`，字段与契约的 `items` 一致。
+- 按分数降序、`item_key` 升序排列，先去重再截断。设了长度上限时不返回时长未知的作品。违反任一条，适配层返回 503。
+- `excluded` 只含当前频道的作品键。
+- 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
+- 请确认：多个主题是满足任一还是全部？假引擎按任一匹配。
+
+**前端（feature/frontend）**
+
+- 浏览器须同源访问 `/api/v2`。开发时由 5173 代理到 8000，后端没有开放 CORS。
+- 启动时先调 `GET /session` 取得 Cookie 和当前状态，再发送其他请求。
+- `chat` 请求必须带 `snapshot_id` 字段，没有列表时传 `null`。多余字段会返回 422。
+- 网络重试须原样重发同一个编号和内容。收到 409 `STALE_STATE` 时先重新读取会话。
+- 手动切换频道调用 `/recommend`，不经过对话。
+
+**部署**
+
+- 从仓库根目录启动，单进程。HTTPS 环境设置 `PRISM_COOKIE_SECURE=1`。
 
 ## 待契约负责人确认
 
@@ -80,9 +127,7 @@ HTTP 路由 main.py
 | 对话推荐的数量 | 沿用上次 `/recommend` 的 `limit`，初始为 10 | 确认默认值 |
 | 未预期错误 | 500 `INTERNAL_ERROR`，格式不变 | 补入状态码列表 |
 
-给 ML：多个主题是满足任一还是全部？假引擎按任一匹配。引擎返回须为 `list`，且与契约的排序、去重和上限规则一致，否则会被适配层拒绝。
-
-## 下一步
+## 建议的下一步
 
 1. ML 引擎合并后，用 `PRISM_ENGINE=domains` 跑集成测试。
 2. 与前端联调 Cookie、代理和 409 处理。
