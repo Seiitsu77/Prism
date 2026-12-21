@@ -12,7 +12,7 @@ interface AssistantPanelProps {
   session: SessionState;
   messages: ChatTranscriptEntry[];
   busy: boolean;
-  undoneEventIds: string[];
+  activeEventIds: string[];
   onSendMessage: (message: string) => void;
   onRetryChat: (request: ChatRequest) => void;
   onUndoEvent: (eventId: string) => void;
@@ -23,7 +23,7 @@ export function AssistantPanel({
   session,
   messages,
   busy,
-  undoneEventIds,
+  activeEventIds,
   onSendMessage,
   onRetryChat,
   onUndoEvent,
@@ -89,10 +89,9 @@ export function AssistantPanel({
 
       <div className="assistant-messages" role="log" aria-live="polite">
         {messages.map((msg) => {
+          const hasEvent = msg.role === 'assistant' && Boolean(msg.event_id);
           const canUndo =
-            msg.role === 'assistant' &&
-            Boolean(msg.event_id) &&
-            !undoneEventIds.includes(msg.event_id as string);
+            hasEvent && activeEventIds.includes(msg.event_id as string);
 
           return (
             <div key={msg.id} className={`msg-row msg-row--${msg.role}`}>
@@ -110,11 +109,9 @@ export function AssistantPanel({
                     撤销
                   </button>
                 )}
-                {msg.role === 'assistant' &&
-                  Boolean(msg.event_id) &&
-                  undoneEventIds.includes(msg.event_id as string) && (
-                    <span style={{ color: 'var(--ink-faint)' }}>已撤销</span>
-                  )}
+                {hasEvent && !canUndo && msg.wasUndoable && (
+                  <span style={{ color: 'var(--ink-faint)' }}>已撤销</span>
+                )}
                 {msg.status === 'error' && msg.retryRequest && (
                   <button
                     type="button"

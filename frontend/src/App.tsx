@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquareText, Undo2, X } from 'lucide-react';
 import type {
+  ActiveFeedbackEvent,
   ChatRequest,
   ChatTranscriptEntry,
   DirectFeedbackAction,
@@ -11,6 +12,7 @@ import type {
   Item,
   MockFaultMode,
   RecommendRequest,
+  ServerFeedbackState,
   SessionState,
 } from './types/contract';
 import { PrismApiError } from './types/contract';
@@ -67,20 +69,32 @@ function isRetryableError(err: PrismApiError): boolean {
   );
 }
 
-function deriveActiveKeys(history: FeedbackRecord[]): {
+function isUndoableAction(action: string): action is DirectFeedbackAction {
+  return action === 'save' || action === 'like' || action === 'watched' || action === 'skip';
+}
+
+function sanitizeServerFeedback(raw: ServerFeedbackState): ServerFeedbackState {
+  return {
+    saved_item_keys: Array.from(new Set(raw.saved_item_keys ?? [])),
+    liked_item_keys: Array.from(new Set(raw.liked_item_keys ?? [])),
+    active_events: (raw.active_events ?? []).filter((ev) => isUndoableAction(ev.action)),
+  };
+}
+
+function deriveFallbackState(history: FeedbackRecord[]): {
   savedKeys: string[];
   likedKeys: string[];
-  undoneEventIds: string[];
+  activeEventIds: string[];
 } {
   const saved = new Set<string>();
   const liked = new Set<string>();
-  const undoneIds: string[] = [];
+  const activeIds: string[] = [];
 
   for (const record of history) {
-    if (record.undone) {
-      undoneIds.push(record.event_id);
+    if (record.undone || record.action === 'undo') {
       continue;
     }
+    activeIds.push(record.event_id);
     if (!record.item_key) continue;
     if (record.action === 'save') {
       saved.add(record.item_key);
@@ -92,7 +106,7 @@ function deriveActiveKeys(history: FeedbackRecord[]): {
   return {
     savedKeys: Array.from(saved),
     likedKeys: Array.from(liked),
-    undoneEventIds: undoneIds,
+    activeEventIds: activeIds,
   };
 }
 
@@ -109,6 +123,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
   ]);
+  const [serverFeedback, setServerFeedback] = useState<ServerFeedbackState | null>(null);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
   const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
@@ -120,10 +135,34 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const { savedKeys, likedKeys, undoneEventIds } = useMemo(
-    () => deriveActiveKeys(feedbackHistory),
+  const fallbackDerived = useMemo(
+    () => deriveFallbackState(feedbackHistory),
     [feedbackHistory],
   );
+
+  const savedKeys = serverFeedback ? serverFeedback.saved_item_keys : fallbackDerived.savedKeys;
+  const likedKeys = serverFeedback ? serverFeedback.liked_item_keys : fallbackDerived.likedKeys;
+  const activeEventIds = useMemo(
+    () =>
+      serverFeedback
+        ? serverFeedback.active_events.map((ev) => ev.event_id)
+        : fallbackDerived.activeEventIds,
+    [serverFeedback, fallbackDerived.activeEventIds],
+  );
+
+  const displayedHistory: FeedbackRecord[] = useMemo(() => {
+    if (!serverFeedback) {
+      return feedbackHistory;
+    }
+    return serverFeedback.active_events.map((ev: ActiveFeedbackEvent) => ({
+      event_id: ev.event_id,
+      action: ev.action,
+      item_key: ev.item_key,
+      item_title: ev.title,
+      state_version: ev.state_version,
+      undone: false,
+    }));
+  }, [serverFeedback, feedbackHistory]);
 
   const showToast = useCallback((text: string, eventId?: string) => {
     if (toastTimerRef.current !== null) {
@@ -157,6 +196,10 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
       }
       return next;
     });
+    if (next.feedback) {
+      // Server feedback is authoritative: replace wholesale instead of merging.
+      setServerFeedback(sanitizeServerFeedback(next.feedback));
+    }
   }, []);
 
   const recordFeedbackEvent = useCallback((record: FeedbackRecord) => {
@@ -178,6 +221,14 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
   }, []);
 
   const markEventUnavailable = useCallback((eventId: string) => {
+    setServerFeedback((prev) =>
+      prev
+        ? {
+            ...prev,
+            active_events: prev.active_events.filter((ev) => ev.event_id !== eventId),
+          }
+        : prev,
+    );
     setFeedbackHistory((prev) =>
       prev.map((entry) =>
         entry.event_id === eventId ? { ...entry, undone: true } : entry,
@@ -262,7 +313,8 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
         applySessionState(data);
         syncDevFaultState();
 
-        if (data.event_id) {
+        // Only maintain local fallback history when server did not provide authoritative feedback.
+        if (!data.feedback && data.event_id) {
           recordFeedbackEvent({
             event_id: data.event_id,
             action: 'chat_event',
@@ -270,6 +322,14 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             undone: false,
           });
         }
+
+        const isUndoableChatEvent =
+          Boolean(data.event_id) &&
+          (data.feedback
+            ? data.feedback.active_events.some(
+                (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
+              )
+            : true);
 
         setMessages((prev) => [
           ...prev,
@@ -282,11 +342,12 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             snapshot_id: data.snapshot_id,
             state_version: data.state_version,
             event_id: data.event_id,
+            wasUndoable: isUndoableChatEvent,
           },
         ]);
 
         if (data.event_id) {
-          showToast(data.reply, data.event_id);
+          showToast(data.reply, isUndoableChatEvent ? data.event_id : undefined);
         }
       } catch (err) {
         const apiErr =
@@ -450,13 +511,15 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
         syncDevFaultState();
 
         if (payload.action === 'undo') {
-          recordFeedbackEvent({
-            event_id: data.event_id,
-            action: 'undo',
-            target_event_id: payload.target_event_id,
-            state_version: data.state_version,
-            undone: false,
-          });
+          if (!data.feedback) {
+            recordFeedbackEvent({
+              event_id: data.event_id,
+              action: 'undo',
+              target_event_id: payload.target_event_id,
+              state_version: data.state_version,
+              undone: false,
+            });
+          }
           setMessages((prev) => [
             ...prev,
             {
@@ -470,14 +533,21 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
           ]);
           showToast(options?.isDuplicateProbe ? '重复请求未产生副作用' : '已撤销上一步操作');
         } else {
-          recordFeedbackEvent({
-            event_id: data.event_id,
-            action: payload.action,
-            item_key: payload.item_key,
-            item_title: itemTitle,
-            state_version: data.state_version,
-            undone: false,
-          });
+          if (!data.feedback) {
+            recordFeedbackEvent({
+              event_id: data.event_id,
+              action: payload.action,
+              item_key: payload.item_key,
+              item_title: itemTitle,
+              state_version: data.state_version,
+              undone: false,
+            });
+          }
+          const isUndoable = data.feedback
+            ? data.feedback.active_events.some(
+                (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
+              )
+            : true;
           const actionLabels: Record<DirectFeedbackAction, string> = {
             watched: '已标记看过',
             save: '已收藏',
@@ -488,7 +558,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             options?.isDuplicateProbe
               ? '重复反馈已幂等处理，未影响其他作品'
               : `${actionLabels[payload.action]}${itemTitle ? `《${itemTitle}》` : ''}`,
-            options?.isDuplicateProbe ? undefined : data.event_id,
+            options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
           );
         }
       } catch (err) {
@@ -528,7 +598,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
 
   const handleUndoEvent = useCallback(
     (targetEventId: string) => {
-      if (undoneEventIds.includes(targetEventId)) {
+      if (!activeEventIds.includes(targetEventId)) {
         return;
       }
       const payload: FeedbackRequest = {
@@ -539,7 +609,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
       };
       void executeFeedback(payload);
     },
-    [executeFeedback, session.state_version, undoneEventIds],
+    [activeEventIds, executeFeedback, session.state_version],
   );
 
   const handleRetry = useCallback(() => {
@@ -581,6 +651,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
     lastFeedbackRef.current = null;
     setHasLastFeedback(false);
     setSession(fresh);
+    setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setError(null);
     setPendingRetry(null);
     setFeedbackHistory([]);
@@ -633,7 +704,9 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             canRetry={pendingRetry !== null}
             savedKeys={savedKeys}
             likedKeys={likedKeys}
-            feedbackHistory={feedbackHistory}
+            feedbackHistory={displayedHistory}
+            activeEventIds={activeEventIds}
+            isServerFeedback={serverFeedback !== null}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
@@ -658,7 +731,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             session={session}
             messages={messages}
             busy={loading}
-            undoneEventIds={undoneEventIds}
+            activeEventIds={activeEventIds}
             onSendMessage={handleSendMessage}
             onRetryChat={(req) => void executeChat(req, { skipUserBubble: true })}
             onUndoEvent={handleUndoEvent}
@@ -688,7 +761,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
       {toast && (
         <div className="prism-toast" role="status" aria-live="polite">
           <span>{toast.text}</span>
-          {toast.eventId && !undoneEventIds.includes(toast.eventId) && (
+          {toast.eventId && activeEventIds.includes(toast.eventId) && (
             <button
               type="button"
               className="toast-undo-btn"

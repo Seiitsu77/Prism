@@ -186,4 +186,72 @@ describe('PrismMockServer contract compliance', () => {
     });
     expect(animeShort.items).toEqual([]);
   });
+
+  it('emits authoritative feedback when includeFeedback is requested and excludes undo events', async () => {
+    const server = new PrismMockServer({ persist: false, delayMs: 0 });
+    const opts = { includeFeedback: true };
+
+    const init = await server.getSession(opts);
+    expect(init.feedback).toEqual({
+      saved_item_keys: [],
+      liked_item_keys: [],
+      active_events: [],
+    });
+
+    await server.postChat(FLOW_STEPS[0].request as ChatRequest, opts);
+    const s2 = await server.postChat(FLOW_STEPS[1].request as ChatRequest, opts);
+
+    const saved = await server.postFeedback(
+      {
+        event_id: 'fb-save-1',
+        state_version: s2.state_version,
+        action: 'save',
+        item_key: 'movie:demo:1',
+        snapshot_id: s2.snapshot_id as string,
+      },
+      opts,
+    );
+    expect(saved.feedback?.saved_item_keys).toEqual(['movie:demo:1']);
+    expect(saved.feedback?.liked_item_keys).toEqual([]);
+    expect(saved.feedback?.active_events).toEqual([
+      {
+        event_id: 'fb-save-1',
+        action: 'save',
+        item_key: 'movie:demo:1',
+        title: '倒数第七步',
+        state_version: saved.state_version,
+      },
+    ]);
+
+    const liked = await server.postFeedback(
+      {
+        event_id: 'fb-like-1',
+        state_version: saved.state_version,
+        action: 'like',
+        item_key: 'movie:demo:2',
+        snapshot_id: saved.snapshot_id as string,
+      },
+      opts,
+    );
+    expect(liked.feedback?.liked_item_keys).toEqual(['movie:demo:2']);
+    expect(liked.feedback?.active_events).toHaveLength(2);
+
+    const undone = await server.postFeedback(
+      {
+        event_id: 'fb-undo-1',
+        state_version: liked.state_version,
+        action: 'undo',
+        target_event_id: 'fb-save-1',
+      },
+      opts,
+    );
+    expect(undone.feedback?.saved_item_keys).toEqual([]);
+    expect(undone.feedback?.liked_item_keys).toEqual(['movie:demo:2']);
+    expect(undone.feedback?.active_events.map((e) => e.event_id)).toEqual(['fb-like-1']);
+    expect(undone.feedback?.active_events.some((e) => e.event_id === 'fb-undo-1')).toBe(false);
+
+    // Without includeFeedback, field is omitted for baseline compatibility
+    const withoutFb = await server.getSession({ includeFeedback: false });
+    expect(withoutFb.feedback).toBeUndefined();
+  });
 });

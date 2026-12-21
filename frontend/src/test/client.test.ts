@@ -44,9 +44,63 @@ describe('PrismApiClient', () => {
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v2/session',
+      '/api/v2/session?include=feedback',
       expect.objectContaining({ method: 'GET' }),
     );
+    fetchSpy.mockRestore();
+  });
+
+  it('appends ?include=feedback to all four endpoints in http mode', async () => {
+    const calledUrls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      calledUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          state_version: 1,
+          snapshot_id: 's1',
+          filters: { domain: 'anime', themes: [] },
+          items: [],
+          reply: 'ok',
+          event_id: 'e1',
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [],
+            active_events: [],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    await client.getSession();
+    await client.chat({
+      request_id: 'r1',
+      state_version: 1,
+      domain: 'anime',
+      message: 'hi',
+      snapshot_id: 's1',
+    });
+    await client.recommend({
+      request_id: 'r2',
+      state_version: 1,
+      filters: { domain: 'anime', themes: [] },
+      limit: 10,
+    });
+    await client.feedback({
+      event_id: 'e1',
+      state_version: 1,
+      action: 'like',
+      item_key: 'anime:demo:2',
+      snapshot_id: 's1',
+    });
+
+    expect(calledUrls).toEqual([
+      '/api/v2/session?include=feedback',
+      '/api/v2/chat?include=feedback',
+      '/api/v2/recommend?include=feedback',
+      '/api/v2/feedback?include=feedback',
+    ]);
     fetchSpy.mockRestore();
   });
 });

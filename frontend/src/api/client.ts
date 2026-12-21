@@ -23,6 +23,8 @@ export interface PrismClientOptions {
   mode?: ClientMode;
   baseUrl?: string;
   mockServer?: PrismMockServer;
+  /** Whether to append ?include=feedback on all four v2 endpoints (defaults to true). */
+  includeFeedback?: boolean;
 }
 
 /**
@@ -31,6 +33,7 @@ export interface PrismClientOptions {
  *
  * Guarantees:
  * - Strictly honors contracts/README.md endpoint paths and payloads.
+ * - Requests ?include=feedback on all four endpoints by default.
  * - Never sends model credentials or direct Gemini requests.
  * - Tracks highest accepted state_version and flags stale responses so callers ignore them.
  */
@@ -38,12 +41,14 @@ export class PrismApiClient {
   readonly mode: ClientMode;
   private readonly baseUrl: string;
   private readonly mockServer: PrismMockServer;
+  private readonly includeFeedback: boolean;
   private lastAcceptedVersion = -1;
 
   constructor(options?: PrismClientOptions) {
     this.mode = options?.mode ?? 'mock';
     this.baseUrl = options?.baseUrl ?? '/api/v2';
     this.mockServer = options?.mockServer ?? new PrismMockServer();
+    this.includeFeedback = options?.includeFeedback ?? true;
   }
 
   getMockServer(): PrismMockServer {
@@ -59,7 +64,7 @@ export class PrismApiClient {
   }
 
   resetMockSession(): SessionState {
-    const fresh = this.mockServer.reset();
+    const fresh = this.mockServer.reset({ includeFeedback: this.includeFeedback });
     this.lastAcceptedVersion = fresh.state_version;
     return fresh;
   }
@@ -70,6 +75,10 @@ export class PrismApiClient {
 
   getLastAcceptedVersion(): number {
     return this.lastAcceptedVersion;
+  }
+
+  private buildPath(path: string, includeFeedback = this.includeFeedback): string {
+    return includeFeedback ? `${path}?include=feedback` : path;
   }
 
   private evaluateFreshness<T extends SessionState>(
@@ -112,42 +121,59 @@ export class PrismApiClient {
     return body as T;
   }
 
-  async getSession(): Promise<ClientCallResult<SessionState>> {
+  async getSession(options?: {
+    includeFeedback?: boolean;
+  }): Promise<ClientCallResult<SessionState>> {
+    const includeFeedback = options?.includeFeedback ?? this.includeFeedback;
     const data =
       this.mode === 'mock'
-        ? await this.mockServer.getSession()
-        : await this.requestJson<SessionState>('/session', { method: 'GET' });
+        ? await this.mockServer.getSession({ includeFeedback })
+        : await this.requestJson<SessionState>(this.buildPath('/session', includeFeedback), {
+            method: 'GET',
+          });
     // GET /session is authoritative refresh; reset floor to server truth.
     return this.evaluateFreshness(data, true);
   }
 
-  async chat(payload: ChatRequest): Promise<ClientCallResult<ChatResponse>> {
+  async chat(
+    payload: ChatRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<ClientCallResult<ChatResponse>> {
+    const includeFeedback = options?.includeFeedback ?? this.includeFeedback;
     const data =
       this.mode === 'mock'
-        ? await this.mockServer.postChat(payload)
-        : await this.requestJson<ChatResponse>('/chat', {
+        ? await this.mockServer.postChat(payload, { includeFeedback })
+        : await this.requestJson<ChatResponse>(this.buildPath('/chat', includeFeedback), {
             method: 'POST',
             body: JSON.stringify(payload),
           });
     return this.evaluateFreshness(data);
   }
 
-  async recommend(payload: RecommendRequest): Promise<ClientCallResult<SessionState>> {
+  async recommend(
+    payload: RecommendRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<ClientCallResult<SessionState>> {
+    const includeFeedback = options?.includeFeedback ?? this.includeFeedback;
     const data =
       this.mode === 'mock'
-        ? await this.mockServer.postRecommend(payload)
-        : await this.requestJson<SessionState>('/recommend', {
+        ? await this.mockServer.postRecommend(payload, { includeFeedback })
+        : await this.requestJson<SessionState>(this.buildPath('/recommend', includeFeedback), {
             method: 'POST',
             body: JSON.stringify(payload),
           });
     return this.evaluateFreshness(data);
   }
 
-  async feedback(payload: FeedbackRequest): Promise<ClientCallResult<FeedbackResponse>> {
+  async feedback(
+    payload: FeedbackRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<ClientCallResult<FeedbackResponse>> {
+    const includeFeedback = options?.includeFeedback ?? this.includeFeedback;
     const data =
       this.mode === 'mock'
-        ? await this.mockServer.postFeedback(payload)
-        : await this.requestJson<FeedbackResponse>('/feedback', {
+        ? await this.mockServer.postFeedback(payload, { includeFeedback })
+        : await this.requestJson<FeedbackResponse>(this.buildPath('/feedback', includeFeedback), {
             method: 'POST',
             body: JSON.stringify(payload),
           });
@@ -158,4 +184,5 @@ export class PrismApiClient {
 export const defaultPrismClient = new PrismApiClient({
   mode: import.meta.env.VITE_PRISM_API_MODE === 'http' ? 'http' : 'mock',
   baseUrl: '/api/v2',
+  includeFeedback: true,
 });

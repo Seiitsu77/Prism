@@ -51,7 +51,7 @@ describe('Prism HTTP-mode integration regressions', () => {
     expect(screen.queryByText(/SessionState/)).not.toBeInTheDocument();
   });
 
-  it('hydrates from GET /api/v2/session on page reload without inventing fields', async () => {
+  it('hydrates from GET /api/v2/session?include=feedback on page reload and restores saved/liked/undo state', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       jsonResponse({
         state_version: 7,
@@ -66,23 +66,273 @@ describe('Prism HTTP-mode integration regressions', () => {
             minutes: 96,
           },
         ],
+        feedback: {
+          saved_item_keys: ['movie:ext:77'],
+          liked_item_keys: ['movie:ext:77'],
+          active_events: [
+            {
+              event_id: 'srv-save-77',
+              action: 'save',
+              item_key: 'movie:ext:77',
+              title: '玻璃回廊',
+              state_version: 6,
+            },
+            {
+              event_id: 'srv-like-77',
+              action: 'like',
+              item_key: 'movie:ext:77',
+              title: '玻璃回廊',
+              state_version: 7,
+            },
+          ],
+        },
       }),
     );
 
     const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
     render(<App client={client} />);
 
-    expect(await screen.findByText('玻璃回廊')).toBeInTheDocument();
-    expect(screen.getByTestId('minute-filter-label')).toBeInTheDocument();
-    expect(screen.queryByTestId('episode-filter-label')).not.toBeInTheDocument();
-    expect(screen.getByTestId('candidate-count')).toHaveTextContent('1');
-    expect(screen.getByTestId('saved-count')).toHaveTextContent('0');
-    expect(screen.getByTestId('liked-count')).toHaveTextContent('0');
+    const card = await screen.findByTestId('rec-card-movie:ext:77');
+    expect(within(card).getByRole('button', { name: '已收藏' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '已喜欢' })).toBeInTheDocument();
+    expect(screen.getByTestId('saved-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('liked-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('activity-row-srv-save-77')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-row-srv-like-77')).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/v2/session',
+      '/api/v2/session?include=feedback',
       expect.objectContaining({ method: 'GET' }),
     );
+  });
+
+  it('syncs card indicators from chat feedback without inferring from reply text and restricts Undo to active_events', async () => {
+    const user = userEvent.setup();
+    const movieItem = {
+      item_key: 'movie:ext:9',
+      title: '无声棋局',
+      score: 0.95,
+      evidence: ['心理博弈'],
+      minutes: 98,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: 1,
+          snapshot_id: 's-chat-1',
+          filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          items: [movieItem],
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [],
+            active_events: [],
+          },
+        });
+      }
+      if (url === '/api/v2/chat?include=feedback') {
+        return jsonResponse({
+          state_version: 2,
+          snapshot_id: 's-chat-2',
+          filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          items: [movieItem],
+          // Deliberately generic reply with NO mention of save/like
+          reply: '处理完成。',
+          event_id: 'srv-chat-ev-1',
+          feedback: {
+            saved_item_keys: ['movie:ext:9'],
+            liked_item_keys: ['movie:ext:9'],
+            active_events: [
+              {
+                event_id: 'srv-chat-ev-1',
+                action: 'save',
+                item_key: 'movie:ext:9',
+                title: '无声棋局',
+                state_version: 2,
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+    await screen.findByTestId('rec-card-movie:ext:9');
+
+    const assistant = screen.getByTestId('assistant-panel');
+    await user.type(
+      within(assistant).getByRole('textbox', { name: '发送给 Prism 助手的消息' }),
+      '帮我记一下这部',
+    );
+    await user.click(within(assistant).getByRole('button', { name: '发送消息' }));
+
+    const updatedCard = await screen.findByTestId('rec-card-movie:ext:9');
+    expect(within(updatedCard).getByRole('button', { name: '已收藏' })).toBeInTheDocument();
+    expect(within(updatedCard).getByRole('button', { name: '已喜欢' })).toBeInTheDocument();
+    expect(within(assistant).getByRole('button', { name: '撤销' })).toBeInTheDocument();
+  });
+
+  it('never renders an Undo button for an undo event not listed in active_events', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: 1,
+          snapshot_id: 's-1',
+          filters: { domain: 'anime', themes: [] },
+          items: [],
+          feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/chat?include=feedback') {
+        return jsonResponse({
+          state_version: 2,
+          snapshot_id: 's-2',
+          filters: { domain: 'anime', themes: [] },
+          items: [],
+          reply: '已撤回刚才的变动。',
+          // Server returns the undo event's event_id, NOT in active_events
+          event_id: 'srv-undo-ev-99',
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [],
+            active_events: [],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+    await screen.findByTestId('empty-state');
+
+    const assistant = screen.getByTestId('assistant-panel');
+    await user.type(
+      within(assistant).getByRole('textbox', { name: '发送给 Prism 助手的消息' }),
+      '撤销刚才的操作',
+    );
+    await user.click(within(assistant).getByRole('button', { name: '发送消息' }));
+
+    expect(await within(assistant).findByText('已撤回刚才的变动。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '撤销' })).not.toBeInTheDocument();
+    expect(within(assistant).queryByText('已撤销')).not.toBeInTheDocument();
+  });
+
+  it('handles 404 EVENT_NOT_FOUND gracefully and drops the stale Undo button', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: 2,
+          snapshot_id: 's-404-ev',
+          filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          items: [],
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [],
+            active_events: [
+              {
+                event_id: 'stale-ev-1',
+                action: 'watched',
+                item_key: 'movie:ext:5',
+                title: '旧记录电影',
+                state_version: 2,
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        return jsonResponse(
+          { error: { code: 'EVENT_NOT_FOUND', message: '找不到可撤销的有效事件' } },
+          404,
+        );
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+
+    const row = await screen.findByTestId('activity-row-stale-ev-1');
+    await user.click(within(row).getByRole('button', { name: '撤销' }));
+
+    const banner = await screen.findByTestId('error-banner');
+    expect(banner).toHaveAttribute('data-error-code', 'EVENT_NOT_FOUND');
+    expect(banner).toHaveTextContent('该操作已撤销或已失效');
+    expect(within(banner).getByRole('button', { name: '刷新当前列表' })).toBeInTheDocument();
+    expect(screen.queryByTestId('activity-row-stale-ev-1')).not.toBeInTheDocument();
+  });
+
+  it('ignores stale responses including their older feedback payload', async () => {
+    const user = userEvent.setup();
+    const movieItem = {
+      item_key: 'movie:ext:3',
+      title: '时钟悖论',
+      score: 0.9,
+      evidence: ['心理博弈'],
+      minutes: 100,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: 5,
+          snapshot_id: 's-5',
+          filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          items: [movieItem],
+          feedback: {
+            saved_item_keys: ['movie:ext:3'],
+            liked_item_keys: [],
+            active_events: [
+              {
+                event_id: 'ev-5',
+                action: 'save',
+                item_key: 'movie:ext:3',
+                title: '时钟悖论',
+                state_version: 5,
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        // Stale v3 response carrying outdated empty feedback
+        return jsonResponse({
+          state_version: 3,
+          snapshot_id: 's-3',
+          filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 90 },
+          items: [],
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [],
+            active_events: [],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+    await screen.findByTestId('rec-card-movie:ext:3');
+    expect(screen.getByTestId('saved-count')).toHaveTextContent('1');
+
+    // Trigger recommend that returns stale v3
+    await user.click(screen.getByRole('button', { name: '≤ 90 分钟' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('rec-card-movie:ext:3')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('saved-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('activity-row-ev-5')).toBeInTheDocument();
   });
 
   it('updates saved, liked, and undo state in HTTP mode and disables/removes Undo after undo', async () => {
@@ -102,7 +352,7 @@ describe('Prism HTTP-mode integration regressions', () => {
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
       sentPayloads.push({ path: url, body });
 
-      if (url === '/api/v2/session') {
+      if (url === '/api/v2/session?include=feedback') {
         return jsonResponse({
           state_version: 1,
           snapshot_id: 's-http-1',
@@ -111,7 +361,7 @@ describe('Prism HTTP-mode integration regressions', () => {
         });
       }
 
-      if (url === '/api/v2/feedback') {
+      if (url === '/api/v2/feedback?include=feedback') {
         const action = body.action;
         if (action === 'save') {
           return jsonResponse({
@@ -161,7 +411,7 @@ describe('Prism HTTP-mode integration regressions', () => {
     expect(screen.getByTestId('liked-count')).toHaveTextContent('1');
 
     // Collect save & like event IDs and verify uniqueness + UUID format
-    const feedbackCalls = sentPayloads.filter((p) => p.path === '/api/v2/feedback');
+    const feedbackCalls = sentPayloads.filter((p) => p.path === '/api/v2/feedback?include=feedback');
     const saveEventId = String(feedbackCalls[0].body.event_id);
     const likeEventId = String(feedbackCalls[1].body.event_id);
     expect(saveEventId).toMatch(UUID_V4_RE);
@@ -200,7 +450,7 @@ describe('Prism HTTP-mode integration regressions', () => {
       const url = String(input);
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
 
-      if (url === '/api/v2/session') {
+      if (url === '/api/v2/session?include=feedback') {
         return jsonResponse({
           state_version: 0,
           snapshot_id: null,
@@ -209,7 +459,7 @@ describe('Prism HTTP-mode integration regressions', () => {
         });
       }
 
-      if (url === '/api/v2/recommend') {
+      if (url === '/api/v2/recommend?include=feedback') {
         callCount += 1;
         recommendIds.push(String(body.request_id));
         if (callCount === 1) {
@@ -272,7 +522,7 @@ describe('Prism HTTP-mode integration regressions', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === '/api/v2/session') {
+      if (url === '/api/v2/session?include=feedback') {
         return jsonResponse({
           state_version: 4,
           snapshot_id: 's-any-4',
@@ -280,7 +530,7 @@ describe('Prism HTTP-mode integration regressions', () => {
           items: [],
         });
       }
-      if (url === '/api/v2/recommend') {
+      if (url === '/api/v2/recommend?include=feedback') {
         const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
         capturedBodies.push(parsed);
         return jsonResponse({

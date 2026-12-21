@@ -1,6 +1,8 @@
 import type {
+  ActiveFeedbackEvent,
   ChatRequest,
   ChatResponse,
+  DirectFeedbackAction,
   Domain,
   FeedbackRequest,
   FeedbackResponse,
@@ -8,6 +10,7 @@ import type {
   Item,
   MockFaultMode,
   RecommendRequest,
+  ServerFeedbackState,
   SessionState,
 } from '../types/contract';
 import { PrismApiError } from '../types/contract';
@@ -246,11 +249,11 @@ export class PrismMockServer {
     this.delayMs = ms;
   }
 
-  reset(): SessionState {
+  reset(options?: { includeFeedback?: boolean }): SessionState {
     this.state = createInitialState();
     this.faultMode = 'none';
     this.saveState();
-    return this.snapshotSessionState();
+    return this.withOptionalFeedback(this.snapshotSessionState(), options?.includeFeedback);
   }
 
   getSavedKeys(): string[] {
@@ -263,6 +266,50 @@ export class PrismMockServer {
 
   getActiveEvents(): StoredEvent[] {
     return Object.values(this.state.events).map((ev) => ({ ...ev }));
+  }
+
+  private resolveItemTitle(itemKey: string): string {
+    const match = SYNTHETIC_CATALOG.find((item) => item.item_key === itemKey);
+    if (match) return match.title;
+    for (const snap of Object.values(this.state.snapshots)) {
+      const snapMatch = snap.find((item) => item.item_key === itemKey);
+      if (snapMatch) return snapMatch.title;
+    }
+    return itemKey;
+  }
+
+  private buildServerFeedback(): ServerFeedbackState {
+    const activeEvents: ActiveFeedbackEvent[] = Object.values(this.state.events)
+      .filter(
+        (ev): ev is StoredEvent & { action: DirectFeedbackAction; item_key: string } =>
+          !ev.undone && ev.action !== 'undo' && Boolean(ev.item_key),
+      )
+      .map((ev) => ({
+        event_id: ev.event_id,
+        action: ev.action,
+        item_key: ev.item_key,
+        title: this.resolveItemTitle(ev.item_key),
+        state_version: ev.state_version,
+      }));
+
+    return {
+      saved_item_keys: [...this.state.savedKeys],
+      liked_item_keys: [...this.state.likedKeys],
+      active_events: activeEvents,
+    };
+  }
+
+  private withOptionalFeedback<T extends SessionState>(
+    response: T,
+    includeFeedback?: boolean,
+  ): T {
+    if (!includeFeedback) {
+      return response;
+    }
+    return {
+      ...response,
+      feedback: this.buildServerFeedback(),
+    };
   }
 
   private snapshotSessionState(): SessionState {
@@ -367,12 +414,15 @@ export class PrismMockServer {
     return `e${this.state.event_seq}`;
   }
 
-  async getSession(): Promise<SessionState> {
+  async getSession(options?: { includeFeedback?: boolean }): Promise<SessionState> {
     await this.applyLatencyAndFault();
-    return this.snapshotSessionState();
+    return this.withOptionalFeedback(this.snapshotSessionState(), options?.includeFeedback);
   }
 
-  async postChat(request: ChatRequest): Promise<ChatResponse> {
+  async postChat(
+    request: ChatRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<ChatResponse> {
     if (!request.request_id || !request.request_id.trim()) {
       throw new PrismApiError(422, 'INVALID_PARAMS', '缺少 request_id');
     }
@@ -384,7 +434,7 @@ export class PrismMockServer {
     const replay = this.checkIdempotency<ChatResponse>(`chat:${request.request_id}`, request);
     if (replay) {
       await this.applyLatencyAndFault();
-      return replay;
+      return this.withOptionalFeedback(replay, options?.includeFeedback);
     }
 
     const faultResult = await this.applyLatencyAndFault({ allowEmpty: true });
@@ -414,7 +464,7 @@ export class PrismMockServer {
       };
       this.recordIdempotency(`chat:${request.request_id}`, request, response);
       this.saveState();
-      return clone(response);
+      return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
     // Match canonical scripted steps from contracts/flow.json
@@ -440,7 +490,7 @@ export class PrismMockServer {
       };
       this.recordIdempotency(`chat:${request.request_id}`, request, response);
       this.saveState();
-      return clone(response);
+      return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
     if (trimmedMsg === (q2.request as ChatRequest).message) {
@@ -466,7 +516,7 @@ export class PrismMockServer {
       };
       this.recordIdempotency(`chat:${request.request_id}`, request, response);
       this.saveState();
-      return clone(response);
+      return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
     if (trimmedMsg === (q3.request as ChatRequest).message) {
@@ -484,7 +534,7 @@ export class PrismMockServer {
         };
         this.recordIdempotency(`chat:${request.request_id}`, request, clarification);
         this.saveState();
-        return clone(clarification);
+        return this.withOptionalFeedback(clone(clarification), options?.includeFeedback);
       }
 
       const eventId = this.allocateEventId((q3.response as ChatResponse).event_id);
@@ -516,7 +566,7 @@ export class PrismMockServer {
       };
       this.recordIdempotency(`chat:${request.request_id}`, request, response);
       this.saveState();
-      return clone(response);
+      return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
     // Clarification fallback: per architecture & kickoff rules,
@@ -528,10 +578,13 @@ export class PrismMockServer {
     };
     this.recordIdempotency(`chat:${request.request_id}`, request, clarification);
     this.saveState();
-    return clone(clarification);
+    return this.withOptionalFeedback(clone(clarification), options?.includeFeedback);
   }
 
-  async postRecommend(request: RecommendRequest): Promise<SessionState> {
+  async postRecommend(
+    request: RecommendRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<SessionState> {
     if (!request.request_id || !request.request_id.trim()) {
       throw new PrismApiError(422, 'INVALID_PARAMS', '缺少 request_id');
     }
@@ -546,7 +599,7 @@ export class PrismMockServer {
     );
     if (replay) {
       await this.applyLatencyAndFault();
-      return replay;
+      return this.withOptionalFeedback(replay, options?.includeFeedback);
     }
 
     const faultResult = await this.applyLatencyAndFault({ allowEmpty: true });
@@ -572,10 +625,13 @@ export class PrismMockServer {
     };
     this.recordIdempotency(`recommend:${request.request_id}`, request, response);
     this.saveState();
-    return clone(response);
+    return this.withOptionalFeedback(clone(response), options?.includeFeedback);
   }
 
-  async postFeedback(request: FeedbackRequest): Promise<FeedbackResponse> {
+  async postFeedback(
+    request: FeedbackRequest,
+    options?: { includeFeedback?: boolean },
+  ): Promise<FeedbackResponse> {
     if (!request.event_id || !request.event_id.trim()) {
       throw new PrismApiError(422, 'INVALID_PARAMS', '缺少 event_id');
     }
@@ -589,7 +645,7 @@ export class PrismMockServer {
     );
     if (replay) {
       await this.applyLatencyAndFault();
-      return replay;
+      return this.withOptionalFeedback(replay, options?.includeFeedback);
     }
 
     await this.applyLatencyAndFault();
@@ -633,7 +689,7 @@ export class PrismMockServer {
       };
       this.recordIdempotency(`feedback:${request.event_id}`, request, response);
       this.saveState();
-      return clone(response);
+      return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
     // Direct item feedback: validate snapshot ownership & item presence in immutable snapshot
@@ -675,7 +731,7 @@ export class PrismMockServer {
     };
     this.recordIdempotency(`feedback:${request.event_id}`, request, response);
     this.saveState();
-    return clone(response);
+    return this.withOptionalFeedback(clone(response), options?.includeFeedback);
   }
 
   private parseNumericSuffix(id: string): number {

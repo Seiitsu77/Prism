@@ -28,6 +28,8 @@ interface DashboardViewProps {
   savedKeys: string[];
   likedKeys: string[];
   feedbackHistory: FeedbackRecord[];
+  activeEventIds: string[];
+  isServerFeedback: boolean;
   onUpdateFilters: (next: Filters) => void;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onUndoEvent: (eventId: string) => void;
@@ -57,6 +59,13 @@ function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'e
   if (error.code === 'STALE_STATE') {
     return {
       title: '列表已过期，请刷新当前内容',
+      tone: 'warn',
+      needsRefresh: true,
+    };
+  }
+  if (error.code === 'EVENT_NOT_FOUND') {
+    return {
+      title: '该操作已撤销或已失效',
       tone: 'warn',
       needsRefresh: true,
     };
@@ -97,6 +106,8 @@ export function DashboardView({
   savedKeys,
   likedKeys,
   feedbackHistory,
+  activeEventIds,
+  isServerFeedback,
   onUpdateFilters,
   onFeedback,
   onUndoEvent,
@@ -357,32 +368,41 @@ export function DashboardView({
             </p>
           ) : (
             <div className="event-list">
-              {feedbackHistory.map((ev) => (
-                <div
-                  key={ev.event_id}
-                  className={`event-row ${ev.undone ? 'is-undone' : ''}`}
-                  data-testid={`activity-row-${ev.event_id}`}
-                >
-                  <span>
-                    {ACTION_LABELS[ev.action]}
-                    {ev.item_title ? `《${ev.item_title}》` : ''}
-                  </span>
-                  {ev.action !== 'undo' &&
-                    (!ev.undone ? (
-                      <button
-                        type="button"
-                        className="msg-inline-action"
-                        disabled={loading}
-                        onClick={() => onUndoEvent(ev.event_id)}
-                      >
-                        <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                        撤销
-                      </button>
-                    ) : (
-                      <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>已撤销</span>
-                    ))}
-                </div>
-              ))}
+              {feedbackHistory.map((ev) => {
+                const canUndo =
+                  ev.action !== 'undo' &&
+                  !ev.undone &&
+                  activeEventIds.includes(ev.event_id);
+
+                return (
+                  <div
+                    key={ev.event_id}
+                    className={`event-row ${ev.undone ? 'is-undone' : ''}`}
+                    data-testid={`activity-row-${ev.event_id}`}
+                  >
+                    <span>
+                      {ACTION_LABELS[ev.action]}
+                      {ev.item_title ? `《${ev.item_title}》` : ''}
+                    </span>
+                    {ev.action !== 'undo' &&
+                      (canUndo ? (
+                        <button
+                          type="button"
+                          className="msg-inline-action"
+                          disabled={loading}
+                          onClick={() => onUndoEvent(ev.event_id)}
+                        >
+                          <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                          撤销
+                        </button>
+                      ) : (
+                        !isServerFeedback && (
+                          <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>已撤销</span>
+                        )
+                      ))}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

@@ -22,11 +22,29 @@ export interface Item {
   minutes?: number | null;
 }
 
+export type DirectFeedbackAction = 'watched' | 'save' | 'like' | 'skip';
+export type FeedbackAction = DirectFeedbackAction | 'undo';
+
+export interface ActiveFeedbackEvent {
+  event_id: string;
+  action: DirectFeedbackAction;
+  item_key: string;
+  title: string;
+  state_version: number;
+}
+
+export interface ServerFeedbackState {
+  saved_item_keys: string[];
+  liked_item_keys: string[];
+  active_events: ActiveFeedbackEvent[];
+}
+
 export interface SessionState {
   state_version: number;
   snapshot_id: string | null;
   filters: Filters;
   items: Item[];
+  feedback?: ServerFeedbackState;
 }
 
 export interface ChatRequest {
@@ -48,9 +66,6 @@ export interface RecommendRequest {
   filters: Filters;
   limit: number;
 }
-
-export type DirectFeedbackAction = 'watched' | 'save' | 'like' | 'skip';
-export type FeedbackAction = DirectFeedbackAction | 'undo';
 
 export interface DirectFeedbackRequest {
   event_id: string;
@@ -127,6 +142,8 @@ export interface ChatTranscriptEntry {
   snapshot_id?: string | null;
   state_version?: number;
   event_id?: string;
+  /** UI-only: true when the server initially marked this event as active/undoable */
+  wasUndoable?: boolean;
   /** UI-only flag for retryable failed user messages */
   status?: 'sent' | 'error' | 'clarification';
   /** UI-only: original request retained ONLY for retryable transient errors */
