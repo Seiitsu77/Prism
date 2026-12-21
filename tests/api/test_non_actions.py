@@ -1,6 +1,7 @@
 """Messages that talk about an action must leave the session exactly as it was."""
 import pytest
 
+from app.agent.rules import NOT_UNDONE
 from app.engine.fake import FakeEngine
 from app.session import SessionStore
 
@@ -80,3 +81,25 @@ def test_undo_that_names_other_feedback_asks(watched):
     assert "收藏" in watched.api.chat("撤销看过").json()["reply"]
     assert watched.everything() == before
     assert "event_id" in watched.api.chat("撤销刚才的收藏").json()
+
+
+def sync_state(watched):
+    state = watched.api.http.get("/api/v2/session?include=feedback").json()
+    return state["state_version"], state["feedback"]["saved_item_keys"], state["feedback"]["active_events"]
+
+
+@pytest.mark.parametrize("message", ["撤销，算了", "撤销，刚才说错了", "撤销，开玩笑的", "撤销，不对"])
+def test_an_undo_taken_back_afterwards_does_nothing(watched, message):
+    before, everything = sync_state(watched), watched.everything()
+    assert before[1] == ["movie:demo:1"] and [e["event_id"] for e in before[2]] == [watched.saved]
+    response = watched.api.chat(message).json()
+    assert response["reply"] == NOT_UNDONE and "event_id" not in response
+    assert sync_state(watched) == before
+    assert watched.everything() == everything
+
+
+@pytest.mark.parametrize("message", ["算了，撤销吧", "撤销", "撤销，点错了"])
+def test_an_undo_that_stands_is_carried_out(watched, message):
+    version, _, _ = sync_state(watched)
+    assert "event_id" in watched.api.chat(message).json()
+    assert sync_state(watched) == (version + 1, [], [])

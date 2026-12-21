@@ -149,8 +149,10 @@ def _undo(text: str) -> UndoIntent | None:
     if _points_at_item(text) or _has_signal(text):
         raise _Ask("我可以撤销最近一次反馈。需要的话，请只说“撤销”。")
     named: set[str] = set()
+    seen_undo = False
     for clause in mood.clauses(text):
         if _UNDO.search(clause):
+            seen_undo = True
             if _ALREADY_UNDONE.search(clause):
                 raise _Ask(NOT_UNDONE)
             rest = _UNDO.sub(" ", clause)
@@ -162,6 +164,8 @@ def _undo(text: str) -> UndoIntent | None:
                 raise _Ask(NOT_UNDONE)
         elif mood.is_question(clause) or mood.refuses_write(clause) or _actions(clause):
             raise _Ask(NOT_UNDONE)
+        elif seen_undo and mood.takes_back(clause):
+            raise _Ask(NOT_UNDONE)  # "撤销，算了" drops the undo. "算了，撤销吧" asks for it.
     if len(named) > 1:
         raise _Ask(NOT_UNDONE)
     return UndoIntent(action=named.pop() if named else None)
