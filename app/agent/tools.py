@@ -1,0 +1,113 @@
+"""The only operations that can change a session. The HTTP routes and the agent share them.
+
+A tool takes resolved, absolute arguments and returns a Proposal. It never writes, so a failure
+anywhere leaves the session untouched.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, ClassVar, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from app.engine import EngineAdapter
+from app.errors import EventNotFound
+from app.schemas import AnimeFilters, FeedbackAction, Filters, Identifier, Limit, MovieFilters
+from app.session import FeedbackEvent, Proposal, Session
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    session: Session
+    # The session's filters, carried over to the domain the user is looking at.
+    filters: AnimeFilters | MovieFilters
+
+
+class _Args(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class RecommendArgs(_Args):
+    filters: Filters
+    limit: Limit
+
+
+class FeedbackArgs(_Args):
+    event_id: Identifier
+    action: FeedbackAction
+    item_key: Identifier
+    title: str
+
+
+class UndoArgs(_Args):
+    event_id: Identifier
+    target_event_id: Identifier
+
+
+class Tool(Protocol):
+    name: ClassVar[str]
+    args: ClassVar[type[BaseModel]]
+
+    def run(self, context: ToolContext, args: Any) -> Proposal: ...
+
+
+class RecommendTool:
+    name = "recommend"
+    args = RecommendArgs
+
+    def __init__(self, engine: EngineAdapter) -> None:
+        self._engine = engine
+
+    def run(self, context: ToolContext, args: RecommendArgs) -> Proposal:
+        excluded = context.session.excluded(args.filters.domain)
+        items = self._engine.recommend(args.filters, args.limit, excluded)
+        return Proposal(args.filters, args.limit, items)
+
+
+class RecordFeedbackTool:
+    name = "record_feedback"
+    args = FeedbackArgs
+
+    def __init__(self, engine: EngineAdapter) -> None:
+        self._engine = engine
+
+    def run(self, context: ToolContext, args: FeedbackArgs) -> Proposal:
+        event = FeedbackEvent(args.event_id, args.action, item_key=args.item_key, title=args.title)
+        return _refresh(self._engine, context, event, [*context.session.active_events(), event])
+
+
+class UndoFeedbackTool:
+    name = "undo_feedback"
+    args = UndoArgs
+
+    def __init__(self, engine: EngineAdapter) -> None:
+        self._engine = engine
+
+    def run(self, context: ToolContext, args: UndoArgs) -> Proposal:
+        active = context.session.active_events()
+        remaining = [e for e in active if e.event_id != args.target_event_id]
+        if len(remaining) == len(active):
+            # Same answer for unknown, already undone and foreign events, so nothing leaks.
+            raise EventNotFound()
+        event = FeedbackEvent(args.event_id, "undo", target_event_id=args.target_event_id)
+        return _refresh(self._engine, context, event, remaining)
+
+
+def _refresh(engine: EngineAdapter, context: ToolContext, event: FeedbackEvent,
+             active: list[FeedbackEvent]) -> Proposal:
+    """Rebuild the current list as if `active` were the session's feedback."""
+    filters, limit = context.filters, context.session.limit
+    items = engine.recommend(filters, limit, context.session.excluded(filters.domain, active))
+    return Proposal(filters, limit, items, event)
+
+
+class Toolbox:
+    """Looks tools up by name and validates their arguments, whoever proposed the call."""
+
+    def __init__(self, engine: EngineAdapter) -> None:
+        tools: tuple[Tool, ...] = (RecommendTool(engine), RecordFeedbackTool(engine), UndoFeedbackTool(engine))
+        self._tools = {tool.name: tool for tool in tools}
+
+    def run(self, name: str, context: ToolContext, **args: Any) -> Proposal:
+        tool = self._tools[name]
+        return tool.run(context, tool.args.model_validate(args))
