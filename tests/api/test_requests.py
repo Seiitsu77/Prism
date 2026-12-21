@@ -1,0 +1,80 @@
+"""Validation, feedback semantics and the error envelope."""
+import pytest
+
+MOVIE = {"domain": "movie", "themes": ["心理博弈"]}
+
+
+@pytest.mark.parametrize("filters", [
+    {"domain": "movie", "themes": [], "max_episodes": 12},
+    {"domain": "anime", "themes": [], "max_minutes": 120},
+    {"domain": "game", "themes": []},
+    {"domain": "movie", "themes": [], "max_minutes": 0},
+    {"domain": "movie", "themes": [], "max_minutes": "120"},
+    {"domain": "movie", "themes": [" "]},
+    {"themes": []},
+])
+def test_bad_filters(api, helpers, filters):
+    assert helpers.error_code(api.recommend(filters)) == (422, "INVALID_REQUEST")
+    assert api.session().json()["state_version"] == 0
+
+
+@pytest.mark.parametrize("limit", [0, 51, "5", True, None])
+def test_bad_limit(api, helpers, limit):
+    assert helpers.error_code(api.recommend(MOVIE, limit=limit)) == (422, "INVALID_REQUEST")
+
+
+@pytest.mark.parametrize("override", [
+    {"message": "   "}, {"message": "长" * 1001}, {"domain": "music"}, {"state_version": -1},
+    {"state_version": "0"}, {"request_id": ""}, {"extra": 1},
+])
+def test_bad_chat(api, helpers, override):
+    message = override.pop("message", "换成电影")
+    assert helpers.error_code(api.chat(message, **override)) == (422, "INVALID_REQUEST")
+
+
+@pytest.mark.parametrize("body", [
+    {"action": "undo"},
+    {"action": "undo", "target_event_id": "e", "item_key": "movie:demo:1"},
+    {"action": "watched", "item_key": "movie:demo:1"},
+    {"action": "watched", "target_event_id": "e"},
+    {"action": "dislike", "item_key": "movie:demo:1", "snapshot_id": "s"},
+])
+def test_bad_feedback(api, helpers, body):
+    assert helpers.error_code(api.post("feedback", {"event_id": "x", "state_version": 0, **body})) == (
+        422, "INVALID_REQUEST")
+
+
+def test_every_error_uses_the_envelope_without_echoing_input(api, helpers):
+    malformed = api.http.post("/api/v2/chat", content="{", headers={"content-type": "application/json"})
+    assert helpers.error_code(malformed) == (422, "INVALID_REQUEST")
+    assert helpers.error_code(api.http.get("/api/v2/nope")) == (404, "NOT_FOUND")
+    assert helpers.error_code(api.http.get("/api/v2/chat")) == (405, "METHOD_NOT_ALLOWED")
+    assert "私密内容" not in api.chat("私密内容" * 400).text
+
+
+def test_saving_and_liking_keep_the_item_and_watching_and_skipping_hide_it(movies, helpers):
+    for action in ("save", "like"):
+        assert helpers.keys(movies.feedback(action, "movie:demo:1")) == ["movie:demo:1", "movie:demo:2"]
+    assert helpers.keys(movies.feedback("skip", "movie:demo:1")) == ["movie:demo:2"]
+    assert helpers.keys(movies.feedback("watched", "movie:demo:2")) == []
+
+
+def test_undo_only_affects_a_live_event_once(movies, helpers):
+    movies.feedback("watched", "movie:demo:1", event_id="w1")
+    assert helpers.keys(movies.undo("w1", event_id="u1")) == ["movie:demo:1", "movie:demo:2"]
+    for target in ("w1", "u1"):
+        assert helpers.error_code(movies.undo(target)) == (422, "INVALID_REQUEST")
+    assert movies.session().json()["state_version"] == 3
+
+
+def test_undoing_one_of_two_marks_keeps_the_item_hidden(movies, helpers):
+    seen = movies.state["snapshot_id"]
+    movies.feedback("watched", "movie:demo:1", event_id="a")
+    movies.feedback("watched", "movie:demo:1", event_id="b", snapshot_id=seen)
+    assert helpers.keys(movies.undo("a")) == ["movie:demo:2"]
+    assert helpers.keys(movies.undo("b")) == ["movie:demo:1", "movie:demo:2"]
+
+
+def test_feedback_backfills_using_the_last_requested_limit(api, helpers):
+    api.recommend(MOVIE, limit=1)
+    assert helpers.keys(api.feedback("watched", "movie:demo:1")) == ["movie:demo:2"]
