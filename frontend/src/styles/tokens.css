@@ -1,0 +1,208 @@
+/* Prism Design System · Optical Refraction Tokens */
+
+:root {
+  color-scheme: dark;
+
+  /* Core obsidian surfaces */
+  --bg-void: #06080e;
+  --bg-canvas: #090c14;
+  --bg-surface: rgba(16, 21, 34, 0.64);
+  --bg-surface-elevated: rgba(21, 28, 45, 0.78);
+  --bg-surface-strong: rgba(24, 32, 52, 0.9);
+  --bg-glass-hover: rgba(34, 44, 69, 0.72);
+  --bg-input: rgba(10, 14, 24, 0.72);
+
+  /* Ink hierarchy */
+  --ink-primary: #f4f6fc;
+  --ink-secondary: #b4bdd1;
+  --ink-muted: #8490a8;
+  --ink-faint: #5e6a82;
+
+  /* Hairlines */
+  --line-subtle: rgba(255, 255, 255, 0.075);
+  --line-medium: rgba(255, 255, 255, 0.13);
+  --line-bright: rgba(255, 255, 255, 0.22);
+
+  /* Status colors */
+  --status-ok: #34d399;
+  --status-ok-bg: rgba(52, 211, 153, 0.12);
+  --status-warn: #fbbf24;
+  --status-warn-bg: rgba(251, 191, 36, 0.12);
+  --status-err: #fb7185;
+  --status-err-bg: rgba(251, 113, 133, 0.12);
+
+  /* Shared neutral spectrum */
+  --prism-beam: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 28%,
+    var(--accent-primary) 54%,
+    var(--accent-secondary) 76%,
+    var(--accent-tertiary) 100%
+  );
+
+  /* Typography */
+  --font-sans: 'Inter', 'SF Pro Display', 'PingFang SC', 'HarmonyOS Sans SC',
+    'Noto Sans SC', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Consolas, monospace;
+
+  /* Radii */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-glass: 0 24px 64px -24px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 18px 44px -20px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-glow: 0 0 0 1px var(--accent-border),
+    0 20px 56px -22px var(--accent-glow);
+
+  /* Motion */
+  --ease-prism: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --dur-fast: 160ms;
+  --dur-base: 300ms;
+  --dur-domain: 560ms;
+
+  /* Layout sizes */
+  --header-h: 66px;
+  --assistant-w: 392px;
+
+  /* Default domain personality: Anime (Cyan · Iris · Rose) */
+  --accent-primary: #38bdf8;
+  --accent-secondary: #a78bfa;
+  --accent-tertiary: #f472b6;
+  --accent-soft: rgba(56, 189, 248, 0.13);
+  --accent-soft-2: rgba(167, 139, 250, 0.12);
+  --accent-border: rgba(56, 189, 248, 0.36);
+  --accent-glow: rgba(56, 189, 248, 0.24);
+  --accent-contrast: #06131f;
+  --accent-gradient: linear-gradient(135deg, #38bdf8 0%, #818cf8 55%, #e879f9 100%);
+  --accent-spectrum: linear-gradient(
+    110deg,
+    rgba(56, 189, 248, 0.72),
+    rgba(167, 139, 250, 0.72),
+    rgba(244, 114, 182, 0.62)
+  );
+  --caustic-1: rgba(56, 189, 248, 0.2);
+  --caustic-2: rgba(167, 139, 250, 0.18);
+  --caustic-3: rgba(244, 114, 182, 0.11);
+  --caustic-beam: linear-gradient(
+    125deg,
+    transparent 18%,
+    rgba(56, 189, 248, 0.09) 42%,
+    rgba(167, 139, 250, 0.08) 56%,
+    transparent 78%
+  );
+}
+
+/* Movie domain personality: Anamorphic Amber · Champagne · Cinema Indigo */
+[data-domain='movie'] {
+  --accent-primary: #f59e0b;
+  --accent-secondary: #fde68a;
+  --accent-tertiary: #818cf8;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-soft-2: rgba(129, 140, 248, 0.13);
+  --accent-border: rgba(245, 158, 11, 0.4);
+  --accent-glow: rgba(245, 158, 11, 0.22);
+  --accent-contrast: #1a1103;
+  --accent-gradient: linear-gradient(135deg, #fde68a 0%, #f59e0b 48%, #818cf8 100%);
+  --accent-spectrum: linear-gradient(
+    110deg,
+    rgba(253, 230, 138, 0.72),
+    rgba(245, 158, 11, 0.76),
+    rgba(129, 140, 248, 0.62)
+  );
+  --caustic-1: rgba(245, 158, 11, 0.18);
+  --caustic-2: rgba(253, 230, 138, 0.1);
+  --caustic-3: rgba(129, 140, 248, 0.16);
+  --caustic-beam: linear-gradient(
+    102deg,
+    transparent 12%,
+    rgba(245, 158, 11, 0.1) 40%,
+    rgba(253, 230, 138, 0.06) 52%,
+    rgba(129, 140, 248, 0.06) 66%,
+    transparent 84%
+  );
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-void);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  line-height: 1.5;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

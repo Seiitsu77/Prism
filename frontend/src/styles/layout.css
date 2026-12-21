@@ -1,0 +1,373 @@
+/* Prism App Shell · Refracted Glass Layout */
+
+.prism-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  background: radial-gradient(
+      1200px 680px at 8% -6%,
+      var(--caustic-1),
+      transparent 60%
+    ),
+    radial-gradient(960px 600px at 82% 8%, var(--caustic-2), transparent 58%),
+    radial-gradient(900px 680px at 48% 108%, var(--caustic-3), transparent 62%),
+    var(--bg-void);
+  transition: background-color var(--dur-domain) var(--ease-prism);
+}
+
+/* Ambient drifting spectral caustic beam */
+.prism-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.prism-caustic-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(86px);
+  opacity: 0.72;
+  transition: background var(--dur-domain) var(--ease-prism),
+    transform var(--dur-domain) var(--ease-prism);
+}
+
+.prism-caustic-orb--a {
+  width: 560px;
+  height: 560px;
+  top: -190px;
+  left: -120px;
+  background: var(--caustic-1);
+  animation: driftA 22s ease-in-out infinite alternate;
+}
+
+.prism-caustic-orb--b {
+  width: 480px;
+  height: 480px;
+  top: 60px;
+  right: 18%;
+  background: var(--caustic-2);
+  animation: driftB 26s ease-in-out infinite alternate;
+}
+
+.prism-caustic-orb--c {
+  width: 520px;
+  height: 520px;
+  bottom: -220px;
+  left: 34%;
+  background: var(--caustic-3);
+  animation: driftC 28s ease-in-out infinite alternate;
+}
+
+.prism-refraction-beam {
+  position: absolute;
+  inset: -20%;
+  background: var(--caustic-beam);
+  transition: background var(--dur-domain) var(--ease-prism);
+}
+
+.prism-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+@keyframes driftA {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(70px, 40px, 0) scale(1.08);
+  }
+}
+
+@keyframes driftB {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(-55px, 65px, 0) scale(0.94);
+  }
+}
+
+@keyframes driftC {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(60px, -45px, 0) scale(1.06);
+  }
+}
+
+/* Header bar */
+.prism-header {
+  position: relative;
+  z-index: 20;
+  height: var(--header-h);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 24px;
+  background: rgba(8, 11, 19, 0.72);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.prism-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--prism-beam);
+  opacity: 0.48;
+  transition: background var(--dur-domain) var(--ease-prism);
+}
+
+.prism-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.prism-logo-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.1),
+    rgba(255, 255, 255, 0.02)
+  );
+  border: 1px solid var(--line-medium);
+  box-shadow: 0 0 24px -8px var(--accent-glow);
+  transition: box-shadow var(--dur-domain) var(--ease-prism);
+}
+
+.prism-brand-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.prism-wordmark {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: linear-gradient(100deg, #ffffff 30%, var(--accent-primary) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.prism-tagline {
+  font-size: 11px;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+
+/* Center domain switcher */
+.domain-switcher {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(12, 16, 28, 0.85);
+  border: 1px solid var(--line-medium);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.domain-switcher-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-primary) 26%, transparent),
+    color-mix(in srgb, var(--accent-secondary) 22%, transparent)
+  );
+  border: 1px solid var(--accent-border);
+  box-shadow: 0 4px 20px -6px var(--accent-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: transform var(--dur-base) var(--ease-prism),
+    border-color var(--dur-domain) var(--ease-prism),
+    box-shadow var(--dur-domain) var(--ease-prism),
+    background var(--dur-domain) var(--ease-prism);
+  pointer-events: none;
+}
+
+.domain-switcher-thumb[data-active='movie'] {
+  transform: translateX(100%);
+}
+
+.domain-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 112px;
+  padding: 7px 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  transition: color var(--dur-fast) ease;
+}
+
+.domain-tab:hover {
+  color: var(--ink-primary);
+}
+
+.domain-tab[aria-selected='true'] {
+  color: var(--ink-primary);
+}
+
+/* Header right utility rail */
+.prism-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Main workspace + persistent assistant split */
+.prism-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--assistant-w);
+  overflow: hidden;
+  transition: grid-template-columns var(--dur-base) var(--ease-prism);
+}
+
+.prism-body.is-assistant-collapsed {
+  grid-template-columns: minmax(0, 1fr) 0px;
+}
+
+/* Main scrollable dashboard viewport */
+.prism-main {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 28px 64px;
+  scroll-behavior: auto;
+}
+
+.prism-main-inner {
+  max-width: 1060px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* Persistent assistant rail */
+.prism-assistant-rail {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--line-subtle);
+  background: rgba(9, 12, 21, 0.72);
+  backdrop-filter: blur(26px) saturate(140%);
+  -webkit-backdrop-filter: blur(26px) saturate(140%);
+  transition: opacity var(--dur-base) ease;
+}
+
+.prism-body.is-assistant-collapsed .prism-assistant-rail {
+  opacity: 0;
+  border-left-color: transparent;
+  pointer-events: none;
+}
+
+/* Mobile backdrop when drawer open */
+.assistant-mobile-backdrop {
+  display: none;
+}
+
+/* Responsive breakpoints */
+@media (max-width: 1040px) {
+  :root {
+    --assistant-w: 356px;
+  }
+
+  .prism-main {
+    padding: 20px 20px 72px;
+  }
+}
+
+@media (max-width: 860px) {
+  .prism-header {
+    padding: 0 14px;
+    gap: 10px;
+  }
+
+  .prism-tagline {
+    display: none;
+  }
+
+  .domain-tab {
+    min-width: 88px;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+
+  .prism-body,
+  .prism-body.is-assistant-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .prism-assistant-rail {
+    position: fixed;
+    top: var(--header-h);
+    right: 0;
+    bottom: 0;
+    width: min(92vw, 390px);
+    height: auto;
+    z-index: 40;
+    transform: translateX(100%);
+    opacity: 1;
+    pointer-events: none;
+    box-shadow: -24px 0 64px rgba(0, 0, 0, 0.65);
+    transition: transform var(--dur-base) var(--ease-prism);
+  }
+
+  .prism-assistant-rail.is-mobile-open {
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+
+  .assistant-mobile-backdrop.is-open {
+    display: block;
+    position: fixed;
+    inset: var(--header-h) 0 0 0;
+    z-index: 35;
+    background: rgba(3, 5, 10, 0.62);
+    backdrop-filter: blur(4px);
+  }
+}

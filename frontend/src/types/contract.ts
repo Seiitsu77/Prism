@@ -1,0 +1,144 @@
+/**
+ * Prism v2 API contract types.
+ * Strictly mirrors contracts/README.md and contracts/flow.json.
+ * Do not add invented server fields here.
+ */
+
+export type Domain = 'anime' | 'movie';
+
+export interface Filters {
+  domain: Domain;
+  themes: string[];
+  max_episodes?: number | null;
+  max_minutes?: number | null;
+}
+
+export interface Item {
+  item_key: string;
+  title: string;
+  score: number;
+  evidence: string[];
+  episodes?: number | null;
+  minutes?: number | null;
+}
+
+export interface SessionState {
+  state_version: number;
+  snapshot_id: string | null;
+  filters: Filters;
+  items: Item[];
+}
+
+export interface ChatRequest {
+  request_id: string;
+  state_version: number;
+  domain: Domain;
+  message: string;
+  snapshot_id: string | null;
+}
+
+export interface ChatResponse extends SessionState {
+  reply: string;
+  event_id?: string;
+}
+
+export interface RecommendRequest {
+  request_id: string;
+  state_version: number;
+  filters: Filters;
+  limit: number;
+}
+
+export type DirectFeedbackAction = 'watched' | 'save' | 'like' | 'skip';
+export type FeedbackAction = DirectFeedbackAction | 'undo';
+
+export interface DirectFeedbackRequest {
+  event_id: string;
+  state_version: number;
+  action: DirectFeedbackAction;
+  item_key: string;
+  snapshot_id: string;
+}
+
+export interface UndoFeedbackRequest {
+  event_id: string;
+  state_version: number;
+  action: 'undo';
+  target_event_id: string;
+}
+
+export type FeedbackRequest = DirectFeedbackRequest | UndoFeedbackRequest;
+
+export interface FeedbackResponse extends SessionState {
+  event_id: string;
+}
+
+export interface ApiErrorBody {
+  error: {
+    code: string;
+    message: string;
+  };
+}
+
+export type ApiErrorCode =
+  | 'STALE_STATE'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'SNAPSHOT_NOT_FOUND'
+  | 'INVALID_PARAMS'
+  | 'SERVICE_UNAVAILABLE'
+  | 'EVENT_NOT_FOUND'
+  | 'NETWORK_ERROR'
+  | string;
+
+export class PrismApiError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+
+  constructor(status: number, code: ApiErrorCode, message: string) {
+    super(message);
+    this.name = 'PrismApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export type MockFaultMode =
+  | 'none'
+  | 'slow'
+  | 'empty'
+  | 'stale_409'
+  | 'unavailable_503'
+  | 'not_found_404'
+  | 'invalid_422';
+
+export interface FlowStep {
+  path: 'chat' | 'recommend' | 'feedback' | 'session';
+  request?: ChatRequest | RecommendRequest | FeedbackRequest;
+  response: SessionState | ChatResponse | FeedbackResponse;
+}
+
+export interface ChatTranscriptEntry {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  timestamp: string;
+  domain: Domain;
+  snapshot_id?: string | null;
+  state_version?: number;
+  event_id?: string;
+  /** UI-only flag for retryable failed user messages */
+  status?: 'sent' | 'error' | 'clarification';
+  /** UI-only: original request retained for exact idempotent retry */
+  retryRequest?: ChatRequest;
+  errorCode?: string;
+}
+
+export interface FeedbackRecord {
+  event_id: string;
+  action: FeedbackAction;
+  item_key?: string;
+  item_title?: string;
+  target_event_id?: string;
+  state_version: number;
+  undone: boolean;
+}
