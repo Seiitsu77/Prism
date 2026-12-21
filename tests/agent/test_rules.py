@@ -1,7 +1,10 @@
+import itertools
+import time
+
 import pytest
 
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.rules import RuleIntentParser, _number
+from app.agent.rules import _HELPER_WORDS, RuleIntentParser, _number
 from app.schemas import make_filters
 
 ANIME = IntentContext(make_filters("anime", ["心理博弈"], 12), ("纸上迷宫",))
@@ -92,9 +95,105 @@ def test_ambiguous_or_unsupported_messages_are_questions(message):
     assert isinstance(parse(message), ClarifyIntent)
 
 
-@pytest.mark.parametrize("message", ["撤销", "撤回刚才的", "点错了"])
+@pytest.mark.parametrize("message", [
+    "撤销", "撤回刚才的", "点错了", "撤销！", "“撤销”", "撤销吧，谢谢", "算了，撤销吧", "帮我撤销一下", "我想撤销",
+    "把刚才的撤销了", "撤销上一次反馈", "不小心点错了", "不好意思，点错了", "搞错了，撤销", "撤销，点错了",
+])
 def test_undo(message):
     assert parse(message) == UndoIntent()
+
+
+def test_undo_may_name_the_feedback_it_expects():
+    assert parse("撤销刚才的收藏") == UndoIntent(action="save")
+    assert parse("标记看过点错了") == UndoIntent(action="watched")
+
+
+# Wrapping an instruction in any of these turns it into something else. Every pair must ask.
+NOT_INSTRUCTIONS = [
+    "怎么{}？", "如何{}", "为什么{}", "什么是{}", "{}是什么意思？", "{}会怎样", "{}有什么用", "我想知道如何{}",
+    "谁{}", "谁让你{}的", "什么时候{}", "有没有办法{}", "{}？", "{}了吗", "{}，对吗", "{}，可以吗？", "要不要{}", "是不是要{}",
+    "别{}", "不要{}", "先别{}", "不用{}", "不需要{}", "千万别{}", "不许{}", "没必要{}", "别擅自{}", "我没让你{}", "我没说要{}",
+    "不是要{}", "别 {}", "怎么 {}",
+    "如果{}", "要是{}呢？", "万一{}怎么办", "如果，{}", "比如{}", "他说{}",
+]
+INSTRUCTIONS = [
+    "撤销", "撤销刚才的反馈", "第二个看过了", "把第二部标成看过", "收藏第一个", "跳过第二个", "《弈局尽头》看过了", "这部很喜欢",
+    "换成动漫", "切换到电影频道", "不限片长", "不限主题", "90分钟以内", "最多12集", "再加点悬疑", "想看悬疑", "推荐科幻动漫",
+]
+
+
+@pytest.mark.parametrize("frame", NOT_INSTRUCTIONS)
+@pytest.mark.parametrize("context", [ANIME, MOVIE], ids=["anime", "movie"])
+def test_talking_about_an_instruction_is_not_giving_it(frame, context):
+    acted = {m: r for m in map(frame.format, INSTRUCTIONS)
+             if not isinstance(r := parse(m, context), ClarifyIntent)}
+    assert acted == {}
+
+
+@pytest.mark.parametrize("command", INSTRUCTIONS)
+def test_the_same_instructions_work_when_given(command):
+    assert not isinstance(parse(command), ClarifyIntent)
+
+
+def test_ways_of_giving_feedback_that_must_keep_working():
+    items = {"第二个": dict(ordinal=2), "第二部": dict(ordinal=2), "最后一个": dict(ordinal=-1),
+             "《弈局尽头》": dict(title="弈局尽头"), "这部": {}}
+    phrases = {
+        "watched": ["{}看过了", "{}我已经看过了", "{}早就看完了", "{}去年看过", "{}三年前看过", "{}看过两遍了",
+                    "{}跟朋友一起看过", "{}在电影院看过", "我看过{}", "把{}标成看过", "麻烦把{}标记为已看",
+                    "嗯，{}看过了", "{}看过了，还有别的吗？", "{}看过了，换一个", "{}看过了，不好看", "{}看过了👍"],
+        "save": ["收藏{}", "帮我收藏{}", "{}收藏一下", "把{}加入片单", "把{}放进收藏夹", "{}稍后看"],
+        "like": ["{}很喜欢", "我特别喜欢{}", "{}真的很喜欢", "给{}点赞"],
+        "skip": ["跳过{}", "{}跳过吧，谢谢", "{}不想看", "我不看{}了", "对{}没兴趣", "{}不感兴趣，换一个"],
+    }
+    for action, templates in phrases.items():
+        for template, (item, reference) in itertools.product(templates, items.items()):
+            result = parse(template.format(item))
+            assert isinstance(result, FeedbackIntent), template.format(item)
+            assert result.model_dump(exclude_none=True, exclude={"kind", "domain"}) == {"action": action, **reference}
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("有没有悬疑动漫？", dict(domain="anime", themes=("悬疑",))),
+    ("可以推荐两小时以内的电影吗？", dict(domain="movie", max_minutes=120)),
+    ("能推荐几部科幻动漫吗", dict(domain="anime", themes=("科幻",))),
+    ("什么悬疑电影好看", dict(domain="movie", themes=("悬疑",))),
+    ("那动漫呢？", dict(domain="anime")),
+])
+def test_asking_for_something_to_watch_is_a_request(message, expected):
+    assert parse(message) == SearchIntent(**expected)
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("为什么都是电影？换成动漫", dict(domain="anime")),
+    ("没什么好看的，换成动漫", dict(domain="anime")),
+    ("没意思，换成科幻", dict(themes=("科幻",))),
+    ("心情不好，来点治愈的", dict(themes=("治愈",))),
+    ("心情不好来点治愈的", dict(themes=("治愈",))),
+    ("如果可以的话，换成动漫", dict(domain="anime")),
+    ("不如换成动漫", dict(domain="anime")),
+    ("电影看腻了，换成动漫", dict(domain="anime")),
+    ("不看电影看动漫", dict(domain="anime")),
+    ("不要心理博弈要科幻", dict(themes=("科幻",))),
+    ("心理博弈看腻了", dict(themes=())),
+    ("换成动漫，不要太长", dict(domain="anime")),
+    ("想看不太长的动漫", dict(domain="anime")),
+    ("推荐点动漫，比如悬疑的", dict(domain="anime", themes=("悬疑",))),
+])
+def test_a_wish_survives_the_complaint_next_to_it(message, expected):
+    assert parse(message) == SearchIntent(**expected)
+
+
+@pytest.mark.parametrize("message", [
+    "不想要悬疑", "别推荐悬疑片", "讨厌恐怖片", "对悬疑不感兴趣", "悬疑就算了", "来部不恐怖的电影", "不要恐怖 悬疑",
+    "不是不想看悬疑", "除了悬疑还想看科幻", "不要90分钟以内的", "别取消片长限制", "不看电影了", "换成动漫，不要同类型的",
+])
+def test_what_is_refused_is_never_searched_for(message):
+    assert isinstance(parse(message), ClarifyIntent)
+
+
+def test_naming_a_work_that_is_not_listed_does_not_mark_the_only_one_that_is():
+    assert isinstance(parse("弈局尽头看过了", ANIME), ClarifyIntent)
 
 
 def test_theme_word_that_is_also_a_title_is_a_theme():
@@ -109,3 +208,13 @@ def test_theme_word_that_is_also_a_title_is_a_theme():
 ])
 def test_number(text, value):
     assert _number(text) == value
+
+
+def test_long_repetitive_messages_stay_cheap():
+    """Nested repetition once made "不切换切换切换…" take seconds at 44 characters."""
+    clashes = [(a, b) for a, b in itertools.permutations(_HELPER_WORDS, 2) if b.startswith(a)]
+    assert clashes == []
+    for prefix, unit in itertools.product(["不", "别", "有"], ["切换", "换成", "需要", "有电影", "第一", "1"]):
+        started = time.perf_counter()
+        parse((prefix + unit * 1000)[:1000])
+        assert time.perf_counter() - started < 1, (prefix, unit)

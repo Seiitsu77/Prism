@@ -40,6 +40,7 @@ class FeedbackIntent(_Intent):
 
 class UndoIntent(_Intent):
     kind: Literal["undo"] = "undo"
+    action: FeedbackAction | None = Field(default=None, description="用户点名要撤销的反馈类型")
 
 
 class ClarifyIntent(_Intent):

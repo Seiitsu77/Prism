@@ -54,7 +54,7 @@ class Agent:
                 return self._search(context, intent)
             if isinstance(intent, FeedbackIntent):
                 return self._record(context, intent, items)
-            return self._undo(context)
+            return self._undo(context, intent)
         except _Clarify as question:
             return Turn(str(question))
 
@@ -77,10 +77,13 @@ class Agent:
                                      action=intent.action, item_key=item.item_key)
         return Turn(replies.recorded(intent.action, proposal.filters, proposal.items), proposal)
 
-    def _undo(self, context: ToolContext) -> Turn:
+    def _undo(self, context: ToolContext, intent: UndoIntent) -> Turn:
         active = context.session.active_events()
         if not active:
             raise _Clarify("还没有可以撤销的反馈。")
+        if intent.action not in (None, active[-1].action):
+            name = replies.ACTION_NAME[active[-1].action]
+            raise _Clarify(f"最近一次反馈是“{name}”。要撤销它的话，请直接说“撤销”。")
         proposal = self._toolbox.run("undo_feedback", context, event_id=self._new_id("e"),
                                      target_event_id=active[-1].event_id)
         return Turn(replies.recorded("undo", proposal.filters, proposal.items), proposal)

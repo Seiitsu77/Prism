@@ -5,6 +5,7 @@ from app.schemas import AnimeFilters, Item, MovieFilters
 
 DOMAIN_NAME = {"anime": "动漫", "movie": "电影"}
 LIMIT_NAME = {"anime": ("集数", "集"), "movie": ("片长", "分钟")}
+ACTION_NAME = {"watched": "看过", "save": "收藏", "like": "喜欢", "skip": "跳过"}
 _DONE = {
     "watched": "已标记看过。", "save": "已收藏。", "like": "已记下你喜欢这部。",
     "skip": "已跳过。", "undo": "已撤销。",
