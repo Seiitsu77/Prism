@@ -1,0 +1,28 @@
+{
+  "claude": {
+    "branch": "feature/agent-backend",
+    "prefixes": [
+      "app/",
+      "tests/api/",
+      "tests/agent/",
+      "tests/integration/",
+      "docs/agent/"
+    ]
+  },
+  "codex": {
+    "branch": "feature/recommendation",
+    "prefixes": [
+      "backend/",
+      "ml/",
+      "tests/ml/",
+      "docs/ml/"
+    ]
+  },
+  "gemini": {
+    "branch": "feature/frontend",
+    "prefixes": [
+      "frontend/",
+      "docs/frontend/"
+    ]
+  }
+}
