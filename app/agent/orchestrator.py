@@ -74,7 +74,7 @@ class Agent:
     def _record(self, context: ToolContext, intent: FeedbackIntent, items: tuple[Item, ...]) -> Turn:
         item = _resolve(intent, items)
         proposal = self._toolbox.run("record_feedback", context, event_id=self._new_id("e"),
-                                     action=intent.action, item_key=item.item_key)
+                                     action=intent.action, item_key=item.item_key, title=item.title)
         return Turn(replies.recorded(intent.action, proposal.filters, proposal.items), proposal)
 
     def _undo(self, context: ToolContext, intent: UndoIntent) -> Turn:

@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, FastAPI, Request
+from fastapi import APIRouter, Body, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.agent.intents import IntentParser
@@ -26,10 +26,13 @@ from app.schemas import (
     StateResponse,
 )
 from app.service import PrismService
-from app.session import Session, SessionStore
+from app.session import Answer, Session, SessionStore
 
 PREFIX = "/api/v2"
 COOKIE = "prism_session"
+
+# Unknown values are ignored, so a newer client still works against this server.
+Include = Annotated[list[str] | None, Query(description="可选。feedback：附带收藏、喜欢与有效反馈")]
 
 logger = logging.getLogger("prism")
 
@@ -56,11 +59,12 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
                                 samesite="lax", secure=settings.cookie_secure)
         return response
 
-    def handle(request: Request, action: Callable[[Session], dict[str, Any]]) -> JSONResponse:
+    def handle(request: Request, include: list[str] | None, action: Callable[[Session], Answer]) -> JSONResponse:
         # An unknown token is never adopted. If `action` fails, a new session is simply dropped.
         known = sessions.find(request.cookies.get(COOKIE))
         session = known or sessions.new()
-        return respond(session, action(session), is_new=known is None)
+        body = action(session).to_wire(include_feedback="feedback" in (include or ()))
+        return respond(session, body, is_new=known is None)
 
     router = APIRouter(prefix=PREFIX)
     errors: dict[int | str, dict[str, Any]] = {
@@ -69,20 +73,20 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
 
     # Plain `def` routes run in the thread pool, so a slow engine does not block the event loop.
     @router.get("/session", response_model=StateResponse)
-    def get_session(request: Request):
-        return handle(request, service.state)
+    def get_session(request: Request, include: Include = None):
+        return handle(request, include, service.state)
 
     @router.post("/chat", response_model=ChatResponse, responses=errors)
-    def chat(request: Request, body: ChatRequest):
-        return handle(request, lambda session: service.chat(session, body))
+    def chat(request: Request, body: ChatRequest, include: Include = None):
+        return handle(request, include, lambda session: service.chat(session, body))
 
     @router.post("/recommend", response_model=StateResponse, responses=errors)
-    def recommend(request: Request, body: RecommendRequest):
-        return handle(request, lambda session: service.recommend(session, body))
+    def recommend(request: Request, body: RecommendRequest, include: Include = None):
+        return handle(request, include, lambda session: service.recommend(session, body))
 
     @router.post("/feedback", response_model=FeedbackResponse, responses=errors)
-    def feedback(request: Request, body: Annotated[FeedbackRequest, Body()]):
-        return handle(request, lambda session: service.feedback(session, body))
+    def feedback(request: Request, body: Annotated[FeedbackRequest, Body()], include: Include = None):
+        return handle(request, include, lambda session: service.feedback(session, body))
 
     app = FastAPI(title="Prism API", version="2")
     app.include_router(router)

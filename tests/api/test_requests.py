@@ -63,7 +63,7 @@ def test_undo_only_affects_a_live_event_once(movies, helpers):
     movies.feedback("watched", "movie:demo:1", event_id="w1")
     assert helpers.keys(movies.undo("w1", event_id="u1")) == ["movie:demo:1", "movie:demo:2"]
     for target in ("w1", "u1"):
-        assert helpers.error_code(movies.undo(target)) == (422, "INVALID_REQUEST")
+        assert helpers.error_code(movies.undo(target)) == (404, "EVENT_NOT_FOUND")
     assert movies.session().json()["state_version"] == 3
 
 

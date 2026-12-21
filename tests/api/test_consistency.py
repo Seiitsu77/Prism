@@ -119,7 +119,7 @@ def test_sessions_are_isolated(app, helpers):
     assert helpers.error_code(bob.feedback("save", "movie:demo:1", snapshot_id=foreign)) == (
         404, "SNAPSHOT_NOT_FOUND")
     foreign_undo, unknown_undo = bob.undo(event), bob.undo("never-existed")
-    assert helpers.error_code(foreign_undo) == (422, "INVALID_REQUEST")
+    assert helpers.error_code(foreign_undo) == (404, "EVENT_NOT_FOUND")
     assert foreign_undo.json() == unknown_undo.json()
     assert helpers.keys(alice.session()) == ["movie:demo:1"]
 

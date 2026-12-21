@@ -33,6 +33,10 @@ class SnapshotNotFound(PrismError):
     status, code, message = 404, "SNAPSHOT_NOT_FOUND", "列表快照不存在"
 
 
+class EventNotFound(PrismError):
+    status, code, message = 404, "EVENT_NOT_FOUND", "该反馈不存在或已撤销"
+
+
 class InvalidRequest(PrismError):
     status, code, message = 422, "INVALID_REQUEST", "参数不合法"
 

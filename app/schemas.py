@@ -125,11 +125,32 @@ FeedbackRequest = Annotated[
 ]
 
 
+class ActiveEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    action: FeedbackAction
+    item_key: str
+    title: str = Field(description="反馈时的标题；看过或跳过的作品已不在 items 中")
+    state_version: int = Field(description="该反馈写入后的版本")
+
+
+class FeedbackState(BaseModel):
+    """The session's complete feedback. Clients replace their copy instead of merging."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    saved_item_keys: list[str]
+    liked_item_keys: list[str]
+    active_events: list[ActiveEvent] = Field(description="仍有效的反馈，从旧到新")
+
+
 class StateResponse(BaseModel):
     state_version: int
     snapshot_id: str | None
     filters: Filters
     items: list[Item]
+    feedback: FeedbackState | None = Field(default=None, description="仅在 include=feedback 时出现")
 
 
 class ChatResponse(StateResponse):

@@ -44,7 +44,8 @@ class Watched:
         self.session = store.find(self.api.http.cookies["prism_session"])
 
     def everything(self):
-        return self.api.session().json(), dict(self.session.events), self.engine_calls
+        return (self.api.session().json(), self.api.http.get("/api/v2/session?include=feedback").json(),
+                dict(self.session.events), self.engine_calls)
 
 
 @pytest.fixture

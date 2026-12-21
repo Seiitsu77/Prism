@@ -1,10 +1,10 @@
 # 契约扩展提案：反馈状态同步
 
-状态：**仅提案，未实现**。提出方 feature/agent-backend，2026-12-21。需契约负责人与前端确认后，才会修改 `contracts/`。
+状态：**已接受，后端已实现**（2026-12-21，feature/agent-backend）。`contracts/` 尚未更新，待契约负责人并入，文字见[文末](#待并入-contractsreadmemd-的文字)。前端尚未接入。
 
 ## 要解决的问题
 
-现有响应只有 `filters` 和 `items`，前端拿不到反馈状态，因此：
+原有响应只有 `filters` 和 `items`，前端拿不到反馈状态，因此：
 
 1. 刷新页面后，收藏和喜欢的高亮、可撤销的操作记录全部丢失。
 2. 在对话里说“第一部收藏一下”，响应只有 `event_id`，前端不知道是哪部作品、什么动作，卡片不会高亮。
@@ -65,7 +65,7 @@ POST /api/v2/chat?include=feedback
 | 新前端 + 旧后端 | 参数被忽略，响应没有 `feedback`，前端退回本地记录 |
 | 新前端 + 新后端 | 使用服务端状态 |
 
-第二行已验证：当前后端收到 `?include=feedback` 时正常返回，响应不变。
+前两行已在后端验证，其中第二行用的是实现前的版本。第三行只验证了后端响应，待前端接入后联调。
 
 ## 考虑过的其他方案
 
@@ -75,11 +75,13 @@ POST /api/v2/chat?include=feedback
 
 ## 实现影响
 
-- **后端**：事件记录增加标题和版本，响应按参数附加 `feedback`。不影响引擎接口。
-- **前端**：用 `feedback` 替换本地推导的收藏、喜欢和操作记录。
+- **后端**：已完成。事件记录增加了标题和版本，响应按参数附加 `feedback`，不影响引擎接口。
+- **前端**：待接入。用 `feedback` 替换本地推导的收藏、喜欢和操作记录。
 - **ML**：无。
 
 ## 验收条件
+
+后端部分全部通过，见 `tests/api/test_feedback_state.py` 和 `tests/api/test_non_actions.py`。
 
 1. 不带参数时，`flow.json` 六步响应逐字一致。
 2. 对话收藏后，`saved_item_keys` 立即包含该作品；刷新后仍然包含。
@@ -88,10 +90,22 @@ POST /api/v2/chat?include=feedback
 5. 重复请求返回相同的 `feedback`；其他会话看不到这些数据。
 6. “怎么撤销？”这类消息前后，`feedback` 完全相同。
 
-## 需要确认
+## 决定
 
-1. 是否接受 `include=feedback` 这种按需返回的方式。
-2. 长会话的 `active_events` 是否需要上限。建议先不设，多实例部署前再定。
-3. 是否同时统一撤销目标无效时的错误。后端现在返回 422 `INVALID_REQUEST`，前端按 404 `EVENT_NOT_FOUND` 处理，双方不一致。建议采用前端的写法，因为专用错误码更明确，确认后由后端修改。
+1. 采用 `include=feedback` 按需返回。
+2. `active_events` 暂不设上限，多实例部署前再定。
+3. 撤销目标无效时统一返回 404 `EVENT_NOT_FOUND`。后端原来返回 422 `INVALID_REQUEST`，与前端不一致，已改为前端的写法。未知、已撤销和他人的事件返回相同内容。
 
 不在本提案内：历史对话气泡的恢复。它涉及保存对话原文，需要先定隐私和保留期限。
+
+## 待并入 contracts/README.md 的文字
+
+加在接口表格之后：
+
+> 四个接口都接受可选查询参数 `include=feedback`，未知取值忽略。带上时，成功响应附加 `feedback`：`saved_item_keys` 与 `liked_item_keys` 为去重的作品键列表，`active_events` 为仍有效的反馈，从旧到新，每条含 `event_id`、`action`（不含 undo）、`item_key`、`title`、`state_version`。三者覆盖当前会话的所有频道，为空时返回空列表。`feedback` 是与该响应版本一致的完整状态，客户端整体替换本地记录。重放返回首次处理时的内容。该参数不参与幂等比较。
+
+替换错误说明中的“404 快照不存在或不属于当前会话”：
+
+> 404 `SNAPSHOT_NOT_FOUND` 快照不存在或不属于当前会话，404 `EVENT_NOT_FOUND` 撤销目标不存在、已撤销或不属于当前会话
+
+`contracts/flow.json` 不需要修改。
