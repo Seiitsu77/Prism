@@ -133,3 +133,36 @@
   - `npm --prefix frontend test`：**7 passed / 50 passed**（含旧版报告向后兼容、负差值与跨 0 CI、边界校验及 CSV 负值导出回归）。
   - 双配置构建（默认关闭 & `VITE_ENABLE_RECOMMENDATION_LAB=true`）：均通过。
   - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+
+## 9. Phase 2.3A 完成：Recommendation Lab 2.0
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`e0bc20f`）。
+- **新增模型支持与可选契约字段**（保持 `schema_version: "1.0"` 向后兼容，零外部依赖）：
+  - 新增模型标签与稳定配色：`als_tuned`（`ALS (Tuned)`）、`recvae`（`RecVAE`）、`semantic_embedding`（`Semantic Embedding`），并保留全部既有模型与未知模型 ID 回退。
+  - 新增可选报告级字段：`protocol_id`、`evaluation_split`、`reference_model`。
+  - 新增可选行级字段：`model_family`（`collaborative | content | popularity | hybrid`）、`uses_population_interactions`（布尔）、`training_seconds`、`model_size_mb`、`peak_memory_mb`、`ndcg_delta_vs_reference`、`delta_vs_reference_ci_low`、`delta_vs_reference_ci_high`。
+  - **严格语义隔离**：绝不将既有 `ndcg_delta_vs_als` / `delta_ci_*` 解释为对 `als_tuned` 的对比；两套差值列与参考模型卡片完全分开展示。
+- **新增可视化与科学诚信保护**：
+  - **验证集/测试集显式标识**：当 `evaluation_split === "validation"` 时固定显示 `"Validation split — not final test results."` 横幅，与 `test` 及 `synthetic` 显著区分；`canCompareProtocols` 同步拦截不同 `evaluation_mode`、`evaluation_split` 或 `protocol_id` 的混排比较。
+  - **模型家族与群体交互筛选**：支持按 `model_family`（Collaborative / Content / Popularity / Hybrid / 未标注）与 `uses_population_interactions` 分组筛选，联动全部图表与结果表。
+  - **资源效率对比（`ResourceEfficiencyCard.tsx`）**：支持切换训练耗时（s）、模型体积（MB）、峰值内存（MB）；`buildResourceSummary` 按模型去重，**绝不跨反馈预算累加 `training_seconds`**。
+  - **参考模型对比（`ReferenceComparisonCard.tsx`）**：展示 `reference_model`、比值 `model NDCG@10 / reference NDCG@10`（仅在同一报告、同一预算、人群一致且参考分 `> 0` 时计算）及配对 `ΔNDCG vs {reference_model}` 95% 区间；缺失参考模型或参考分为 0 时诚实显示 `—` 与原因，不宣称统计等效或显著性。
+  - **Performance vs Quality**：散点图 tooltip 补齐 `feedback_budget`、模型名、NDCG@10、P95、P50 与用户数。
+  - **CSV 导出**（`csvExport.ts`）：同步输出全部新增可选字段（布尔与负数保持原值，`null` 输出为空字符串）。
+- **新增/更新文件**：
+  - `frontend/src/lab/reportSchema.ts`
+  - `frontend/src/lab/csvExport.ts`
+  - `frontend/src/lab/syntheticFixture.ts`
+  - `frontend/src/components/lab/ResourceEfficiencyCard.tsx`
+  - `frontend/src/components/lab/ReferenceComparisonCard.tsx`
+  - `frontend/src/components/lab/ResultsTable.tsx`
+  - `frontend/src/components/lab/RecommendationLab.tsx`
+  - `frontend/src/test/recommendationLab.test.tsx`
+  - `frontend/src/test/recommendationLab2.test.tsx`
+  - `docs/frontend/progress.md`
+  - `docs/frontend/recommendation-lab.md`
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**8 passed / 57 passed**（覆盖旧版兼容、新可选字段与非法值校验、负置信区间、资源不跨预算累加、缺失/零分参考模型与人群不一致保护、模型家族与群体交互筛选、验证集横幅与 `delta_vs_als` 不混淆等）。
+  - **默认构建（Lab 关闭）**：`tsc -b && vite build` 通过（主包 `314.74 kB` / `94.47 kB` gzip，按需 `RecommendationLab` 分包 `564.21 kB` / `158.91 kB` gzip）。
+  - **开启构建（`VITE_ENABLE_RECOMMENDATION_LAB=true`）**：`tsc -b && vite build` 通过。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **剩余限制**：真实 `als_tuned`、`recvae`、`semantic_embedding` 基准数据待 ML 侧导出真实报告后导入验证；当前内置演示数据仅为确定性合成样例（`data_mode: "synthetic"`, `evaluation_split: "validation"`）。

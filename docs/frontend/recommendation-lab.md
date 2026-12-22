@@ -73,3 +73,13 @@ npm --prefix frontend run dev
 - 明确区分 `development` 子集与 `full` 全量评估。
 - 阻止将 `full_catalog` 与 `sampled_negatives` 混排比较（导入异协议报告时会提示并要求显式替换）。
 - 永不将 `null` 转换为 `0`，永不静默插值，永不跨模型求和 `n_users`，不凭点估计宣称模型统计学显著更优。
+
+## Recommendation Lab 2.0（Phase 2.3A）扩展字段
+- **可选报告级字段**：`protocol_id`、`evaluation_split`（如 `validation` / `test`）、`reference_model`。
+- **可选行级字段**：`model_family`（`collaborative | content | popularity | hybrid`）、`uses_population_interactions`（boolean）、`training_seconds`、`model_size_mb`、`peak_memory_mb`、`ndcg_delta_vs_reference`、`delta_vs_reference_ci_low`、`delta_vs_reference_ci_high`。
+- **新增内置模型**：`als_tuned`、`recvae`、`semantic_embedding`（保持与 `als`、`tfidf_title_genres`、`popularity` 等兼容及稳定色板）。
+- **科学口径**：
+  - `ndcg_delta_vs_als` 严格保留为相对基础 `als` 的比较，永不重解释为 `als_tuned`。
+  - 参考比值 `model NDCG@10 / reference NDCG@10` 仅在同一报告、同一预算、人数一致且参考分 `> 0` 时计算。
+  - 训练耗时等资源指标按模型去重展示，绝不跨反馈预算求和。
+  - 验证集（`validation`）持续提示 `Validation split — not final test results.`。
