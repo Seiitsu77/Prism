@@ -27,7 +27,7 @@ _REVIEW = """
                  FROM media_relations r WHERE r.from_item_key = m.item_key ORDER BY r.to_item_key, r.relation
            )) AS record,
            served.record AS served_record, served.semantic_fields AS served_fields,
-           served.semantic_hash AS served_hash,
+           served.semantic_hash AS served_hash, served.semantic_export AS served_export,
            EXISTS (SELECT FROM catalog_entries e WHERE e.item_key = m.item_key) AS known
       FROM media_items m
       LEFT JOIN catalog_entries served ON served.item_key = m.item_key AND served.to_revision IS NULL
@@ -59,8 +59,12 @@ class WithdrawalReport:
 
 
 def approve(engine: Engine, *, basis: str, source: str | None = None, snapshot: str | None = None,
-            items: Collection[str] | None = None, semantic_fields: Sequence[str] = ()) -> ApprovalReport:
+            items: Collection[str] | None = None, semantic_fields: Sequence[str] = (),
+            allow_export: bool = False) -> ApprovalReport:
     """Approves the current content of the selected items, all in one revision.
+
+    Every approval decides anew what the texts may be used for. By default neither for semantic
+    search nor, with `allow_export`, by a program outside that computes vectors from them.
 
     Items that cannot be served are refused one by one. So are items that were withdrawn earlier,
     unless they are named in `items`: approving a whole source must not undo a takedown.
@@ -68,14 +72,16 @@ def approve(engine: Engine, *, basis: str, source: str | None = None, snapshot: 
     _require_selection(source, items)
     with engine.begin() as db:
         return approve_in(db, basis=basis, source=source, snapshot=snapshot, items=items,
-                          semantic_fields=semantic_fields, restore=items is not None)
+                          semantic_fields=semantic_fields, allow_export=allow_export, restore=items is not None)
 
 
 def approve_in(db: Connection, *, basis: str, source: str | None = None, snapshot: str | None = None,
                items: Collection[str] | None = None, semantic_fields: Sequence[str] = (),
-               restore: bool = False) -> ApprovalReport:
+               allow_export: bool = False, restore: bool = False) -> ApprovalReport:
     """`approve` as part of a larger transaction."""
     fields = sorted(set(semantic_fields))
+    if allow_export and not fields:
+        raise ValueError("name the fields that may be exported")
     current = _lock(db)
     revision, added, updated, unchanged = None, 0, 0, 0
     refused = [Refused(key, "not imported") for key in _not_imported(db, items)]
@@ -86,12 +92,13 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
                 refused.append(Refused(row.item_key, "withdrawn earlier; name it to approve it again"))
                 continue
             try:
-                entry = _entry(row.record, fields)
+                entry = _entry(row.record, fields, allow_export)
             except ValueError as exc:
                 refused.append(Refused(row.item_key, str(exc)))
                 continue
             # The hash also differs if the recommendation module now builds the text in another way.
-            if (row.served_record, row.served_fields, row.served_hash) == (row.record, fields, entry["semantic_hash"]):
+            if (row.served_record, row.served_fields, row.served_hash, row.served_export) == (
+                    row.record, fields, entry["semantic_hash"], allow_export):
                 unchanged += 1
                 continue
             entries.append(entry)
@@ -156,13 +163,13 @@ def overview(engine: Engine) -> dict[str, Any]:
                 "created_at": latest.created_at.isoformat(), "sources": [dict(row._mapping) for row in sources]}
 
 
-def _entry(record: dict[str, Any], semantic_fields: list[str]) -> dict[str, Any]:
+def _entry(record: dict[str, Any], semantic_fields: list[str], allow_export: bool) -> dict[str, Any]:
     if problem := research_only(record, record["item_key"]):
         raise ValueError(problem)
     media = to_media(record, semantic_fields)
     return {"item_key": media.item_key, "domain": media.domain, "labels": sorted(features(media)),
             "episodes": media.episodes, "minutes": media.minutes, "semantic_fields": semantic_fields,
-            "semantic_hash": content_hash(media), "record": record}
+            "semantic_hash": content_hash(media), "semantic_export": allow_export, "record": record}
 
 
 def _require_selection(source: str | None, items: Collection[str] | None) -> None:

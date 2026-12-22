@@ -90,6 +90,8 @@ COMMIT;
 
 **语义字段的授权由审核人决定。** 记录自带的 `semantic_fields` 只是声明，不会生效。默认不授权任何字段，所以 `semantic_text` 为空。需要时用 `approve … --semantic-fields title themes` 明确放行。审核时会保存这段文本的哈希，内部的[语义检索](semantic-retrieval.md)据此判断向量是否可用。推荐本身不使用语义文本。
 
+再加上 `--allow-export`，这段文本才可以[导出](semantic-retrieval.md#导出审核过的文本)给生成向量的程序。**每次审核都重新决定这两项**，没写就是收回，`import --approve` 也一样。各字段是否适合放行见 [metadata-readiness.md](metadata-readiness.md)。
+
 推荐模块 `Media.to_database_record()` 或 `ml.ingest --database` 的输出可以直接导入，已有测试覆盖前者的往返。
 
 作品编号不能再含冒号，例如 `game:x:a:b`。推荐模块的键规则不允许，导入时就会拒绝。

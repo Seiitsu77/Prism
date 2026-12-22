@@ -16,6 +16,7 @@ from pydantic_core import from_json
 from sqlalchemy import Connection, Engine, text
 
 from app.catalog.records import ItemKey, research_only
+from app.db.connection import reading
 from app.db.embeddings import EmbeddingSpace, check_vector, register
 
 _BATCH = 250
@@ -65,14 +66,19 @@ class EmbeddingReport:
 
 @dataclass(frozen=True)
 class Coverage:
-    """How many approved items can be found. approved = current + stale + missing + without_text."""
+    """How many approved items can be found, and how many vectors are of no use any more.
+
+    approved = current + stale + missing + without_text, and stored = current + stale + revoked.
+    """
     space: EmbeddingSpace
     domain: str
+    source: str
     approved: int
     current: int
     stale: int  # There is a vector, but of another text than the approved one.
     missing: int
     without_text: int  # No text was cleared for semantic use.
+    revoked: int  # Vectors of items that were withdrawn, or whose text is not cleared any more.
 
 
 def import_embeddings(engine: Engine, lines: Iterable[str | bytes], space: EmbeddingSpace, *,
@@ -103,21 +109,31 @@ def import_embeddings(engine: Engine, lines: Iterable[str | bytes], space: Embed
 
 
 def coverage(engine: Engine) -> list[Coverage]:
-    """For every space and domain, as of now."""
-    with engine.begin() as db:
-        rows = db.execute(text("""
-            SELECT s.embedding_model, s.model_version, s.embedding_dimension, e.domain, count(*) AS approved,
-                   count(*) FILTER (WHERE v.content_hash = e.semantic_hash) AS current,
-                   count(*) FILTER (WHERE v.content_hash <> e.semantic_hash) AS stale,
-                   count(*) FILTER (WHERE v.item_key IS NULL AND e.semantic_hash IS NOT NULL) AS missing,
-                   count(*) FILTER (WHERE e.semantic_hash IS NULL) AS without_text
-              FROM embedding_spaces s CROSS JOIN catalog_entries e
-              LEFT JOIN media_embeddings v ON v.item_key = e.item_key
-                   AND v.embedding_model = s.embedding_model AND v.model_version = s.model_version
-             WHERE e.to_revision IS NULL
-             GROUP BY s.embedding_model, s.model_version, s.embedding_dimension, e.domain
-             ORDER BY s.embedding_model, s.model_version, e.domain"""))
-        return [Coverage(EmbeddingSpace(*row[:3]), *row[3:]) for row in rows]
+    """For every space, domain and source, as of now."""
+    with reading(engine) as db:
+        return coverage_in(db)
+
+
+def coverage_in(db: Connection) -> list[Coverage]:
+    rows = db.execute(text("""
+        SELECT s.embedding_model, s.model_version, s.embedding_dimension,
+               split_part(i.item_key, ':', 1) AS domain, split_part(i.item_key, ':', 2) AS source,
+               count(*) FILTER (WHERE i.approved) AS approved,
+               count(*) FILTER (WHERE i.content_hash = i.semantic_hash) AS current,
+               count(*) FILTER (WHERE i.content_hash <> i.semantic_hash) AS stale,
+               count(*) FILTER (WHERE i.content_hash IS NULL AND i.semantic_hash IS NOT NULL) AS missing,
+               count(*) FILTER (WHERE i.approved AND i.semantic_hash IS NULL) AS without_text,
+               count(*) FILTER (WHERE i.content_hash IS NOT NULL AND i.semantic_hash IS NULL) AS revoked
+          FROM embedding_spaces s CROSS JOIN LATERAL (
+               SELECT item_key, e.approved IS NOT NULL AS approved, e.semantic_hash, v.content_hash
+                 FROM (SELECT item_key, semantic_hash, true AS approved FROM catalog_entries
+                        WHERE to_revision IS NULL) e
+                 FULL JOIN (SELECT m.item_key, m.content_hash FROM media_embeddings m
+                             WHERE m.embedding_model = s.embedding_model AND m.model_version = s.model_version) v
+                USING (item_key)) i
+         GROUP BY s.embedding_model, s.model_version, s.embedding_dimension, domain, source
+         ORDER BY s.embedding_model, s.model_version, domain, source"""))
+    return [Coverage(EmbeddingSpace(*row[:3]), *row[3:]) for row in rows]
 
 
 def _check_space(space: EmbeddingSpace) -> None:

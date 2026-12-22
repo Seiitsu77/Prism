@@ -8,6 +8,7 @@ from __future__ import annotations
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     Computed,
@@ -270,12 +271,15 @@ catalog_entries = Table(
     _labels("semantic_fields"),
     # SHA-256 of the text these fields make up. Vectors of any other text are not used. Null if there is no text.
     Column("semantic_hash", Text),
+    # Whether the reviewer also allowed this text to be exported, which is another question than using it here.
+    Column("semantic_export", Boolean, nullable=False, server_default=text("false")),
     # The media_items row and its typed relations, exactly as they were reviewed.
     Column("record", JSONB, nullable=False),
     PrimaryKeyConstraint("item_key", "from_revision"),
     CheckConstraint("to_revision > from_revision", name="to_revision"),
     CheckConstraint("semantic_hash IS NULL OR semantic_hash ~ '^[0-9a-f]{64}$' AND semantic_fields <> '{}'",
                     name="semantic_hash"),
+    CheckConstraint("NOT semantic_export OR semantic_fields <> '{}'", name="semantic_export"),
     CheckConstraint("record @> jsonb_build_object('item_key', item_key, 'domain', domain, 'episodes', episodes, "
                     "'minutes', minutes)", name="record"),
     CheckConstraint("split_part(item_key, ':', 2) !~* '^movielens' AND NOT record ? 'research_only'", name="research"),

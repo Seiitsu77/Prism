@@ -175,10 +175,11 @@ class Library:
         return {"schema_version": 1, "item_key": f"{domain}:synthetic:{name}", "title": f"片{name}", unit: 90,
                 "provenance": {"snapshot": "fixture-1"}, **changes}
 
-    def publish(self, *records, fields=("title", "tags")):
+    def publish(self, *records, fields=("title", "tags"), **options):
         from app.catalog.approval import approve
         self.shop.load(*records)
-        report = approve(self.engine, items=[r["item_key"] for r in records], basis="invented", semantic_fields=fields)
+        report = approve(self.engine, items=[r["item_key"] for r in records], basis="invented", semantic_fields=fields,
+                         **options)
         assert report.refused == ()
         return report
 

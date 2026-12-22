@@ -1,7 +1,7 @@
 """python -m app.db COMMAND, using PRISM_DATABASE_URL.
 
-Commands: check | seed | import | approve | withdraw | catalog
-          import-embeddings | index-embeddings | embeddings
+Commands: check | seed | import | approve | withdraw | catalog | metadata-quality
+          export-texts | import-embeddings | index-embeddings | embeddings
 """
 from __future__ import annotations
 
@@ -10,15 +10,17 @@ import json
 import os
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
-from backend.domains.media import TEXT_FIELDS
+from backend.domains.media import TEXT_FIELDS, Domain
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.catalog.approval import approve, overview, withdraw
 from app.catalog.embeddings import coverage, import_embeddings
 from app.catalog.importer import ImportReport, import_records
+from app.catalog.quality import quality, render
+from app.catalog.texts import export_texts
 from app.db.connection import DatabaseNotReady, check_ready, make_engine
 from app.db.embeddings import EmbeddingSpace, build_index, index_name
 from app.engine.fake import CATALOG
@@ -42,7 +44,7 @@ def _import_embeddings(engine: Engine, file: Path, space: EmbeddingSpace, **opti
 
 
 def _index_embeddings(engine: Engine, space: EmbeddingSpace, memory: str) -> dict[str, str]:
-    domains = [found.domain for found in coverage(engine) if found.space == space and found.current]
+    domains = sorted({found.domain for found in coverage(engine) if found.space == space and found.current})
     if not domains:
         raise ValueError(f"{space.model} {space.version} has no usable vectors of {space.dimension} dimensions")
     return {domain: ("built " if build_index(engine, space, domain, memory=memory) else "exists already: ")
@@ -63,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     approving.add_argument("--snapshot", help="only records from this snapshot of the source")
     approving.add_argument("--semantic-fields", nargs="+", default=[], metavar="FIELD", choices=TEXT_FIELDS,
                            help="texts that are cleared for semantic use, by default none")
+    approving.add_argument("--allow-export", action="store_true",
+                           help="also allow `export-texts` to write these texts to a file")
     withdrawing = commands.add_parser("withdraw", help="stop serving items")
     for command in (approving, withdrawing):
         selection = command.add_mutually_exclusive_group(required=True)
@@ -70,6 +74,12 @@ def main(argv: list[str] | None = None) -> int:
         selection.add_argument("--item", dest="items", nargs="+", metavar="ITEM_KEY")
         command.add_argument("--basis", required=True, type=_basis, help="why, for the record")
     commands.add_parser("catalog", help="what is imported and what is served")
+    measuring = commands.add_parser("metadata-quality", help="how fit the metadata is for semantic use, in numbers")
+    measuring.add_argument("--json", action="store_true", help="the same report for programs")
+    exporting = commands.add_parser("export-texts", help="write the texts that vectors may be computed from")
+    exporting.add_argument("file", type=Path, help="a new file: JSON Lines, see docs/agent/semantic-retrieval.md")
+    exporting.add_argument("--domain", choices=get_args(Domain))
+    exporting.add_argument("--source")
     embedding = commands.add_parser("import-embeddings", help="store precomputed vectors of approved texts")
     embedding.add_argument("file", type=Path, help="JSON Lines, see docs/agent/semantic-retrieval.md")
     embedding.add_argument("--strict", action="store_true", help="store nothing if any record is rejected")
@@ -80,7 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--model", required=True)
         command.add_argument("--model-version", required=True, help="exact and unchanging, so not 'latest'")
         command.add_argument("--dimension", required=True, type=int)
-    commands.add_parser("embeddings", help="how many approved items have a usable vector in each space")
+    commands.add_parser("embeddings", help="how many approved items have a usable vector in each space, "
+                                           "and how many vectors are out of date")
     args = parser.parse_args(argv)
     if not (url := os.environ.get("PRISM_DATABASE_URL")):
         raise SystemExit("Set PRISM_DATABASE_URL first. See app/infra/.env.example.")
@@ -99,8 +110,18 @@ def main(argv: list[str] | None = None) -> int:
             report = asdict(withdraw(engine, basis=args.basis, source=args.source, items=args.items))
         elif args.command == "approve":
             result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=args.items,
-                             semantic_fields=args.semantic_fields)
+                             semantic_fields=args.semantic_fields, allow_export=args.allow_export)
             report, refused = asdict(result), bool(result.refused)
+        elif args.command == "metadata-quality":
+            report = quality(engine)
+            if not args.json:
+                print(render(report))
+                return 0
+        elif args.command == "export-texts":
+            result = export_texts(engine, args.file, domain=args.domain, source=args.source)
+            # Texts that nobody cleared are no fault. An approval that no longer holds is one.
+            report = asdict(result)
+            refused = not result.written or bool({"outdated_approval", "research_only"} & result.skipped.keys())
         elif args.command == "import-embeddings":
             report, refused = _import_embeddings(engine, args.file, space, strict=args.strict, dry_run=args.dry_run)
         elif args.command == "index-embeddings":
@@ -118,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     except DatabaseNotReady as exc:
         raise SystemExit(str(exc)) from None
     except OSError as exc:
-        raise SystemExit(f"Cannot read {args.file}: {exc.strerror}") from None
+        raise SystemExit(f"Cannot {'write' if args.command == 'export-texts' else 'read'} {args.file}: {exc.strerror}"
+                         ) from None
     except ValueError as exc:
         raise SystemExit(f"Nothing was written: {exc}") from None
     except SQLAlchemyError as exc:

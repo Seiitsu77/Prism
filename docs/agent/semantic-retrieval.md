@@ -8,7 +8,11 @@
 
 ## 从文件到检索
 
-以下用自编数据演示。目录与向量文件都由 `app.synthetic` 生成，相同参数的内容总是相同：
+```
+目录文件 ─import─▶ 待审核 ─approve─▶ 审核过的文本 ─export-texts─▶ 文本文件 ─编码程序─▶ 向量文件 ─import-embeddings─▶ 可检索
+```
+
+以下用自编数据演示。`app.synthetic` 生成目录，也代替编码程序，相同参数的内容总是相同：
 
 ```powershell
 app\.venv\Scripts\python -m app.synthetic build\fixture --size 1000 --dimension 64
@@ -19,7 +23,15 @@ app\.venv\Scripts\python -m app.db import build\fixture\catalog.jsonl --strict
 ```
 
 ```powershell
-app\.venv\Scripts\python -m app.db approve --source synthetic --basis "自编数据" --semantic-fields title themes genres tags
+app\.venv\Scripts\python -m app.db approve --source synthetic --basis "自编数据" --semantic-fields title themes genres tags --allow-export
+```
+
+```powershell
+app\.venv\Scripts\python -m app.db export-texts build\fixture\texts.jsonl
+```
+
+```powershell
+app\.venv\Scripts\python -m app.synthetic build\fixture --texts build\fixture\texts.jsonl --dimension 64
 ```
 
 ```powershell
@@ -37,6 +49,60 @@ app\.venv\Scripts\python -m app.db index-embeddings --model synthetic --model-ve
 ```
 
 `build/` 已被 `.gitignore` 排除，不要提交生成的文件。
+
+## 导出审核过的文本
+
+生成向量的程序不需要连接数据库，也不需要自己拼文本。它读取这个文件，对 `semantic_text` 编码，把 `content_hash` 原样抄进向量文件即可：
+
+```powershell
+app\.venv\Scripts\python -m app.db export-texts build\texts.jsonl
+```
+
+可以加 `--domain movie` 或 `--source synthetic` 只导出一部分。文件是 UTF-8 的 JSON Lines，每行一部作品：
+
+| 字段 | 内容 |
+|---|---|
+| `schema_version` | 文本 `"1.0"` |
+| `item_key` `domain` `source` | 作品键、频道、来源 |
+| `snapshot` | 来源快照的标识，即记录里的 `provenance.snapshot` |
+| `approved_revision` | 审核通过这份内容的目录版本 |
+| `approved_fields` | 审核人放行的字段。其中空的不会出现在文本里 |
+| `representation_version` | 文本格式的编号，目前是 `semantic-text-1` |
+| `content_hash` | `semantic_text` 的 UTF-8 字节的 SHA-256，与导入向量时核对的是同一个值 |
+| `semantic_text` | 与 `Media.semantic_text` 逐字相同 |
+
+### 谁能被导出
+
+两项许可都由审核人给出，缺一不可：
+
+```powershell
+app\.venv\Scripts\python -m app.db approve --source synthetic --basis "自编数据" --semantic-fields title themes --allow-export
+```
+
+- `--semantic-fields` 决定哪些字段可以用于语义，`--allow-export` 决定这段文本可否写进文件交给别的程序。**两者默认都是“否”**，迁移之前审核过的作品也是“否”。
+- **每次审核都重新决定。** 下次审核时没写 `--allow-export`，许可就收回了。`import --approve` 不带任何语义许可，同样会收回。
+- 记录自己声称的许可不起作用。
+- 许可按整段文本给出。向量必须对应完整的文本，只导出其中几个字段，得到的向量也用不了。
+
+其余作品不导出，报告的 `skipped` 按原因计数，`examples` 给出每种原因的前几个作品键：
+
+| 原因 | 含义 |
+|---|---|
+| `no_field_cleared` | 没有放行任何字段 |
+| `empty` | 放行的字段都是空的 |
+| `export_not_allowed` | 有文本，但没有允许导出 |
+| `outdated_approval` | 现在的代码拼不出审核时的文本，要重新审核 |
+| `research_only` | 按现在的规则属于研究数据。研究来源名单可能在审核之后变长 |
+
+有后两种情况，或者一部都没导出时，退出码为 1。
+
+- **同样的目录总是得到逐字节相同的文件**，按作品键的码位排序。报告给出文件的 SHA-256。
+- 导出期间的审核或撤下不影响这次导出，`revision` 说明它是哪个目录版本。
+- **不会覆盖已有的文件**，即使它是在导出期间由别的程序创建的。多个导出同时写同一个文件名时，只有一个成功，其余报告文件已存在。
+- 中途失败不留下残缺的文件。没有可导出的作品时不写文件。
+- 写完之前，内容放在同一目录的 `prism-export-<随机编号>.partial` 里，结束时删除，不会动别人的文件。只有进程被强行终止或断电时它才会留下，确认没有导出在运行后可以手动删除。
+- **目标目录要支持硬链接**，因为成品靠硬链接一步得到正式文件名，名字已被占用时系统会拒绝。NTFS、ext4、XFS 等都支持，FAT32 和 exFAT 不支持。不支持时命令报错，不写文件，可以先导出到本机磁盘再复制。
+- **已经导出的文件收不回来。** 作品撤下后，要由持有文件的一方删除。旧文件算出的向量会被导入程序拒绝。
 
 ## 向量文件
 
@@ -84,7 +150,46 @@ UTF-8 的 JSON Lines，每行一个对象，不能有其他字段：
 
 命令输出 JSON：各类数量、按原因统计的拒绝数，以及前 20 个例子。有拒绝时退出码为 1。
 
-`embeddings` 命令显示每个空间在每个频道的覆盖情况：`current`（可检索）、`stale`（文本已变）、`missing`（没有向量）、`without_text`（没有放行文本）。四者相加等于已审核数 `approved`。
+## 向量何时失效
+
+```powershell
+app\.venv\Scripts\python -m app.db embeddings
+```
+
+按空间、频道和来源显示覆盖情况：
+
+| 名称 | 含义 |
+|---|---|
+| `approved` | 审核通过的作品数，等于下面前四项之和 |
+| `current` | 可以检索到 |
+| `stale` | 有向量，但文本已变 |
+| `missing` | 没有向量 |
+| `without_text` | 没有可用的文本 |
+| `revoked` | 作品已撤下，或文本不再放行，但向量还在库里。不计入 `approved` |
+
+库里的向量总数等于 `current`、`stale` 与 `revoked` 之和，后两类不会被检索到。
+
+判断依据只有一个：向量的 `content_hash` 是否等于审核时放行的文本的哈希。各种变化因此都能识别：
+
+| 变化 | 结果 | 要做的事 |
+|---|---|---|
+| 作品内容变了，重新导入 | 仍用审核过的旧文本和旧向量 | 重新审核 |
+| 新内容审核通过，文本不同 | 旧向量 `stale` | 重新导出，补算向量 |
+| 只有片长、评分等变了 | 仍是 `current` | 无 |
+| 放行的字段变了 | 旧向量 `stale` | 重新导出，补算向量 |
+| 一个字段都不再放行，或作品、来源被撤下 | 旧向量 `revoked` | 条款要求时[彻底删除](model-serving.md#彻底删除) |
+| 文本格式变了 | 导出整体拒绝，直到换编号。文本受影响的作品显示为 `outdated_approval` | 见下 |
+| 模型版本变了 | 新空间从 `missing` 开始，旧空间不受影响 | 为新空间导入向量 |
+
+补算时可以把整个导出文件交给编码程序。推荐模块的缓存按哈希复用，只会计算变过的文本；导入时没变的计为 `unchanged`。
+
+**文本格式**由推荐模块的 `build_semantic_text` 决定。后端给它编号 `REPRESENTATION`（在 `app/catalog/media.py`），导出前用固定样例核对。推荐模块改了拼法之后：
+
+1. 测试会失败，`export-texts` 会拒绝执行，`metadata-quality` 会给出警告。
+2. 由后端换一个新编号和对应的样例。
+3. 重新审核。文本不受影响的作品保留原来的向量，其余变成 `stale`。
+
+第 3 步完成之前，检索继续使用按旧格式算的向量，结果仍与审核时的文本一致。给 `TEXT_FIELDS` 增加新字段不算改变格式，因为没有放行它的作品文本不变。
 
 ## 检索
 
@@ -240,14 +345,15 @@ app\.venv\Scripts\python -m app.retrieval_benchmark --size 10000 --dimension 102
 - 每个作品每个空间只有一个向量。若要让历史目录也能完整检索，需要保留旧向量，代价是空间和索引都会变大。
 - 撤下的作品和旧文本的向量仍留在表里，只是不会被检索到。它们会占用索引空间。来源条款要求删除时，删除 `media_items` 会一并删除向量，步骤见 [model-serving.md](model-serving.md#彻底删除)。
 - 审核和导入同时进行时，极少数情况下刚导入的新向量会被旧文本的向量覆盖。这时作品暂时检索不到，不会给出错误结果，重新导入即可。
-- 推荐模块以后若改变 `semantic_text` 的拼接方式，已有的哈希不会自动更新。需要重新审核并重新生成向量。
+- **编码方式变了但模型版本号没变时，程序只能发现一部分。** 池化、截断长度或前缀都会影响向量。同一段文本得到不同的向量会以 `other_vector` 拒绝，但新作品的向量无从比较。所以这些设置必须写进 `model_version`。
+- 导出许可只管这个命令。能连接数据库的人仍可以直接读取全部内容。
 - 没有测试并发检索的吞吐、多机部署和远程数据库。
 
 ## 需要集成负责人决定
 
-1. **模型**：名称、确切版本、维度，以及查询与作品是否使用不同的前缀或编码方式。
-2. **放行哪些字段**用于生成向量，由谁审核。默认一个都不放行，所以现在没有作品可以检索。
-3. **生成向量的一方怎样拿到审核过的文本。** 文本取决于审核时放行的字段，与推荐模块本地记录里的 `semantic_fields` 可能不同，不一致就会以 `other_text` 被拒绝。可以约定字段清单，或由后端增加一个导出命令。
+1. **模型**：名称、维度，以及查询与作品是否使用不同的前缀。版本号要包含编码方式，例如 `<权重版本>+cls-128-v1`。推荐模块目前只在自己的缓存里区分编码方式，交出的文件里没有。
+2. **放行哪些字段**用于生成向量，是否允许导出，由谁审核。默认都是“否”，所以现在没有作品可以检索。各字段的情况见 [metadata-readiness.md](metadata-readiness.md)。
+3. **推荐模块改为读取导出的文本。** 目前它的示例程序要自己构造 `Media`，放行的字段一旦与审核时不同，向量就会以 `other_text` 被拒绝。
 4. **查询向量从哪里来。** 后端不做推理。可以是单独的编码服务，也可以是预先算好的主题向量。
 5. **相似度怎样进入排序。** `recommend_from` 已有 `retrieve` 和 `score` 两个接入点，需要推荐模块提供评分策略和新的 `MODEL_VERSION`，并经过离线评估。
 6. **精确还是近似**：见上面的基准。
