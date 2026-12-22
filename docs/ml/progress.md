@@ -2,13 +2,22 @@
 
 起点 `96a5d8b`。先查工作区和分支，执行 `git fetch origin` 与 `git merge --ff-only origin/main`，无本地变更。协议先于实验冻结在 `a0398cb`。真实实验使用干净代码 `730bd3ddcd3271fc4d710c11632e4b02a5b182a5`。生产排序、应用、前端与既有 2.2 和 2.3A 源码及结果保持不变。未调用测试集评估或重新训练 RecVAE。
 
+## 复核修复 · 默认 pytest 收集
+
+诊断报告测试现为 `tests/ml/diagnostics/test_diagnostics_report.py`，文件内容未变。研究套件保留原有模块名。默认导入方式可以同时收集两个模块。研究环境缺少 pytest，在 `ml/raw/v23` 中执行 `python -m pip install pytest==9.2.0` 和 `python -m pip check`。未修改算法、冻结协议或实测结果，未重跑全量实验。
+
+- `python -m pytest -q tests/ml` 通过 71 项测试和 1,567 项子测试。
+- `python -S -m unittest discover -s tests/ml` 通过 40 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v` 分别通过 8、12、11 项。
+- `python scripts/check_scope.py` 通过。无需接口变更。
+
 ## 完成范围与架构
 
 - `ml/diagnostics/__init__.py` 和 `__main__.py` 提供独立验证 CLI、全量人口检查和本地 MLflow。先剔除测试用户再建样本，支持合成、开发与全量模式。聚合报告保留 schema 1.0 与双 ALS 参考。
 - `ml/diagnostics/experiment.py` 管理 19 种配置、验证权重比较、共享表示与资源测量。2.3A 的 SQLite 缓存只读，按模型修订、配方和输入摘要复用，新增向量留在忽略目录。未下载新数据或元数据，无研究数据导入应用。
 - `ml/diagnostics/models.py` 实现字段消融、最大相似度、Top-2、双中心、纯内容 RRF 及含热度的两种融合。内容与使用人群统计的模型在每行显式区分。
 - `ml/diagnostics/metrics.py` 从相同全目录分数计算原版前十和精确前 200，按用户核对前缀。只在取出候选后使用标签。以完整目标集计算三种深度的召回、命中、Oracle、重排空间和热度分组诊断。
-- `tests/ml/diagnostics/test_diagnostics.py` 与 `test_report.py` 覆盖 600 组全排序差分、遮蔽与分母、稀疏画像、融合、缓存隔离、指标兼容和本地跟踪。文档包括 [冻结协议](phase23b_protocol.md)、[复现和字段](phase23b_runbook.md)、[聚合实测及诊断](phase23b_results.md)和本文件。
+- `tests/ml/diagnostics/test_diagnostics.py` 与 `test_diagnostics_report.py` 覆盖 600 组全排序差分、遮蔽与分母、稀疏画像、融合、缓存隔离、指标兼容和本地跟踪。文档包括 [冻结协议](phase23b_protocol.md)、[复现和字段](phase23b_runbook.md)、[聚合实测及诊断](phase23b_results.md)和本文件。
 
 ## 执行记录
 

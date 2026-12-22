@@ -12,6 +12,8 @@
 
 ## 命令
 
+默认 pytest 收集与下列四组 unittest 命令均可独立运行。使用 pytest 时，若研究环境中尚未安装，可先执行 `& $py -m pip install pytest==9.2.0`。仅做回归检查时无需运行实验。
+
 ```powershell
 $py = ".\ml\raw\v23\Scripts\python.exe"
 $env:PYTHONDONTWRITEBYTECODE = "1"
@@ -22,6 +24,7 @@ $env:OMP_NUM_THREADS = "1"
 $env:OPENBLAS_NUM_THREADS = "1"
 $env:MKL_NUM_THREADS = "1"
 & $py -m pip check
+& $py -m pytest -q tests/ml
 & $py -S -m unittest discover -s tests/ml
 & $py -m unittest discover -s tests/ml/benchmark -v
 & $py -m unittest discover -s tests/ml/research -v
