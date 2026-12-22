@@ -1,3 +1,47 @@
+# Phase 2.3A · 有限反馈下的推荐研究
+
+本轮基线为 `e0bc20f`。工作区干净，通过 `git fetch origin`、`git merge --ff-only origin/main` 和 `git merge-base --is-ancestor e0bc20f HEAD` 确认起点。先提交[冻结协议](phase23_protocol.md) `d4d4837`，真实实验使用 `d5a9d2628f4be5d76cceb083195df97ef4769740`，测试和交接见 `fc83ef4`。无生产模型替换。2.2 真实测试集未重新评估，也未新建确认集。
+
+## 已完成与架构
+
+- `ml/research/{__init__,__main__,selection,comparison}.py` 提供独立 CLI、本地 MLflow、测试桶前置剔除、原版 ALS 和有限的联合参数搜索。复用冻结的分组、指标、同分规则、屏蔽和全目录排序。用同一验证用户序列计算相对两种 ALS 的配对区间。报告与研究缓存均写入 `ml/raw/phase23/`。
+- `ml/research/recvae.py` 实现五层残差编码器、线性解码、三成分复合先验、按正例数缩放的 KL、交替训练、验证早停与最佳内存检查点恢复。训练交互仅在有界批内稠密化。独立环境 `ml/requirements-research.txt` 配合 CUDA 版 PyTorch，不改变 API 环境。
+- `ml/research/{download,embedding,fixture}.py` 提供固定版本 BGE-M3 下载、摘要校验、批量推理、增量缓存和受限合成导出。语义方法只用去年份标题、类型和可见正例均值。未联网补全电影信息。应用示例只用合成目录获准的标题和主题。未导出 MovieLens 向量。
+- `tests/ml/research/test_{embedding,validation,report}.py` 覆盖缓存与授权、余弦和正规方程差分、冻结基线核对、先验密度与梯度、检查点、两个参考模型、MLflow 及用户级信息隔离。文档在 `docs/ml/` 下的 `phase23_protocol.md`、`phase23_runbook.md`、`phase23_results.md`、`embedding_handoff.md` 和本文件。
+
+## 本地执行与测试
+
+[环境安装、全部训练命令与字段说明](phase23_runbook.md)及[实测结果](phase23_results.md)。以下在仓库根目录执行。使用 2.2 已有的本地授权 CSV。开发子集结束后估算全量 10–25 分钟、RAM 6–7 GiB、显存 2–4 GiB，按可用内存大于 7.25 GiB、可用显存大于 5 GiB 预检后串行执行。GPU 实测总容量约 16 GiB，低于最初估计的 24 GB。
+
+```powershell
+$py = ".\ml\raw\v23\Scripts\python.exe"
+& $py -m pip check
+& $py -m ml.research.download
+& $py -m ml.research --mode synthetic
+& $py -m ml.research --mode development
+& $py -m ml.research --mode full
+& $py -m ml.research.fixture --output ml/raw/phase23/fixture.jsonl
+& $py -m ml.research.fixture --bge --output ml/raw/phase23/bge-demo.jsonl
+& $py -S -m unittest discover -s tests/ml
+& $py -m unittest discover -s tests/ml/benchmark -v
+& $py -m unittest discover -s tests/ml/research -v
+& $py -S -m ml.evaluate
+& $py scripts/check_scope.py
+git diff --check e0bc20f
+git diff --exit-code e0bc20f -- backend ml/benchmark ml/evaluate.py ml/requirements-benchmark.txt docs/ml/benchmark_protocol.md docs/ml/benchmark_results.md docs/ml/benchmark_report.md tests/ml/benchmark
+```
+
+- 标准库 ML 40 项、2.2 研究 8 项、2.3A 研究 12 项全部通过。pip check、范围、差异和冻结路径检查通过。合成基准通过子进程捕获 4,146 字节，SHA-256 为 `a666007d7cc2f0520a3e1df42e8ecdcb6e8f475cef1e7eb2f11897c9bd90e1a8`。两份合成 JSONL 各 3 行，已逐行核对 32 与 1024 维、单位范数、键及文本哈希。
+- 合成、开发和全量 CLI 全部成功。全量 987.11 秒，峰值工作集 5,448.20 MiB，显存分配峰值 1,441.3 MB。5 条反馈下 RecVAE 0.29842、调参 ALS 0.29442、原 ALS 0.25737、热度 0.22435、TF-IDF 0.04865、BGE-M3 0.03018。RecVAE 减调参 ALS 的区间跨零，语义方案在此档低于传统内容方法。两次真实运行分别核对 750 项行内数值与本机 MLflow 的一致性，制品副本逐字节相同。
+- 环境异常为默认 Windows 沙箱无法启动 PowerShell（CreateProcessWithLogonW 错误 3），通过审批后的工作区命令完成。没有训练或测试失败。
+
+## 已知限制、集成要求与下一步
+
+- 验证集参与超参和检查点选择，不能代替独立确认。训练与评估期间有其他 GPU 负载，资源测量用于估算本机研究成本。不能外推应用请求延迟或动漫表现。
+- 用 Node 的 `node --input-type=module -` 调用现有 `frontend/src/lab/reportSchema.ts` 的 `parseBenchmarkReportJson`。旧版能读所有行，但会去掉新增字段。请前端保留并展示协议、划分、模型家族、人群数据依赖、资源和双参考区间。比较前检查协议、划分和数据模式，不能将 2.2 测试与 2.3A 验证混排。
+- [Claude 交接说明](embedding_handoff.md)给出合成键、字段授权、精确哈希及撤回规则。需 API 团队决定审核版本和缓存失效的关联方式。未要求更改共享契约。未进行应用数据库导入、合并或部署。
+- 下一轮先做标题与类型的单独消融、多种种子、用户活跃度与长尾分层，另行预注册混合排序、权重选择和独立确认流程。暂不更改生产默认算法。
+
 # Phase 2.2 · 默认先验排序性能复核
 
 基线为 `bebeb4a`，仅优化 `score is prior` 且 `rerank is None` 的有效 Top-K 请求。公开接口、MODEL_VERSION、目录、权重与输出结构不变。未修改 MovieLens 基准、预注册协议或实验结果。
