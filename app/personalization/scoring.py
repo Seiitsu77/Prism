@@ -71,13 +71,14 @@ class TasteScore:
     It is the overlap of the labels, exactly as in TagSimilarity, or the cosine in `near` if that is
     higher. Without vectors this is therefore the same as without semantic retrieval. Items of other
     domains are compared by their themes only, and count as SHARED.
+
+    Liked items are not recommended again, so they are not among the items to score.
     """
 
     def __init__(self, taste: DomainTaste, near: Mapping[str, float] | None = None,
                  weights: Weights = Weights()) -> None:
         self._influence = weights.influence * taste.confidence
         self._taste, self._near, self._weights = taste, near or {}, weights
-        self._liked = {i.item_key for i in taste.own if i.item_key}
         self._own = _Closest((*i.themes, *i.genres, *i.tags) for i in taste.own)
         self._shared = _Closest(i.themes for i in taste.shared)
         self._known = frozenset().union(taste.themes, taste.genres, taste.tags)
@@ -87,8 +88,6 @@ class TasteScore:
         return Score((1 - self._influence) * prior(item).value + self._influence * match.value, match.labels)
 
     def match(self, item: Media) -> Match:
-        if item.item_key in self._liked:
-            return NOTHING  # Liking an item is a reason to show others like it, not the item itself.
         near = self._near.get(item.item_key, 0.0)
         labels = features(item)
         common = self._known & labels

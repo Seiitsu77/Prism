@@ -29,7 +29,8 @@ def semantic(space):
 
 
 SEMANTIC = semantic(SPACE)
-BY_LABELS, BY_MEANING = MODEL_VERSION + "+taste-1", MODEL_VERSION + "+taste-1+semantic"
+BY_LABELS, BY_MEANING = MODEL_VERSION + "+taste-2", MODEL_VERSION + "+taste-2+semantic"
+RULES = "skip_ttl_seconds=86400;liked=hidden;"
 
 
 class Clock:
@@ -61,12 +62,13 @@ class Cinema(Shop):
         return {label for kind in ("themes", "genres", "tags") for label in self.works[key][kind]}
 
     def rank(self, *liked, domain="movie", personal=None):
-        """Every work of the domain, in the order for somebody who likes these."""
+        """Every other work of the domain, in the order for somebody who likes these."""
         engine = personal or PersonalizedEngine(self.catalog())
         shown, items = [], None
         while items is None or items:  # At most 50 at a time.
-            items = engine(filters={"domain": domain, "themes": []}, limit=50, excluded=shown,
+            items = engine(filters={"domain": domain, "themes": []}, limit=50, excluded=[*liked, *shown],
                            signals=Signals(liked)).items
+            assert {*liked, *shown}.isdisjoint(item["item_key"] for item in items)
             shown += [item["item_key"] for item in items]
         return shown
 
@@ -103,6 +105,15 @@ def like(api, genre, domain="movie", **options):
     return item["item_key"]
 
 
+def on_screen(api):
+    return [item["item_key"] for item in api.state["items"]]
+
+
+def keys(response):
+    assert response.status_code == 200, response.text
+    return [item["item_key"] for item in response.json()["items"]]
+
+
 def identity(shop, api):
     [row] = shop.sql("SELECT model_version, config_revision FROM recommendation_snapshots WHERE snapshot_id = :s",
                      s=api.state["snapshot_id"])
@@ -131,7 +142,7 @@ def test_somebody_new_gets_the_same_as_without_personalisation(cinema, visit, li
         assert "strategy" not in before and (now["strategy"], now["fallback"]) == ("prior", "no_likes")
     # But the settings are recorded, since the next list may well depend on them.
     assert identity(cinema, usual)[1] == "skip_ttl_seconds=86400"
-    assert identity(cinema, new)[1].startswith("skip_ttl_seconds=86400;personalization=" + settings["personalization"])
+    assert identity(cinema, new)[1].startswith(RULES + "personalization=" + settings["personalization"])
 
 
 @pytest.mark.parametrize("settings", [LABELS, SEMANTIC], ids=["labels", "semantic"])
@@ -143,14 +154,13 @@ def test_liking_science_fiction_brings_more_of_it(cinema, visit, settings):
     assert before["科幻"] <= 2 and Counter(cinema.genres(after))["科幻"] >= 6
     # Every reason is a label of the liked film that the other one really has, and none is left out.
     for item in after.json()["items"]:
-        common = cinema.labels(liked) & cinema.labels(item["item_key"]) if item["item_key"] != liked else set()
-        assert item["evidence"] == sorted(common)
+        assert item["evidence"] == sorted(cinema.labels(liked) & cinema.labels(item["item_key"]))
 
 
 def test_every_unseen_work_of_the_genre_moves_up_together(cinema):
     of_genre = [key for key, work in cinema.works.items() if key.startswith("movie") and work["genres"] == ["科幻"]]
     cold, warm = cinema.rank(), cinema.rank(of_genre[0])
-    assert sorted(cold) == sorted(warm) and len(cold) == 240  # Nothing is lost or invented.
+    assert sorted(cold) == sorted([*warm, of_genre[0]]) and len(cold) == 240  # Nothing else is lost or invented.
     unseen = of_genre[1:]
     gains = [cold.index(key) - warm.index(key) for key in unseen]
     assert sum(gains) / len(gains) > 40 and sum(gain >= 0 for gain in gains) == len(gains)
@@ -205,8 +215,8 @@ def test_saving_watching_and_skipping_are_not_liking(cinema, visit):
 def test_watched_and_skipped_items_stay_hidden_whatever_somebody_likes(cinema, visit):
     clock = Clock()
     api = visit(clock=clock)
-    liked = like(api, "科幻")
-    first, second = [i["item_key"] for i in api.recommend(MOVIES).json()["items"] if i["item_key"] != liked][:2]
+    like(api, "科幻")
+    first, second = [i["item_key"] for i in api.recommend(MOVIES).json()["items"]][:2]
     api.feedback("watched", first)
     api.feedback("skip", second)
     assert {first, second}.isdisjoint(i["item_key"] for i in api.recommend(MOVIES, limit=50).json()["items"])
@@ -217,19 +227,103 @@ def test_watched_and_skipped_items_stay_hidden_whatever_somebody_likes(cinema, v
 
 def test_repeating_a_like_does_not_make_it_stronger(cinema, visit):
     api = visit(clock=Clock())
-    liked = like(api, "科幻", event_id="a")
-    once = api.recommend(MOVIES, limit=50).json()["items"]
-    assert liked in [i["item_key"] for i in once]
+    api.recommend(MOVIES, limit=50)
+    liked, seen = on_screen(api)[0], api.state["snapshot_id"]
+    once = api.feedback("like", liked, event_id="a").json()["items"]
     body = {"event_id": "b", "state_version": api.state["state_version"], "action": "like", "item_key": liked,
-            "snapshot_id": api.state["snapshot_id"]}
+            "snapshot_id": seen}
     second = api.post("feedback", body)
     assert second.json()["items"] == once
     # The same event sent again is answered from the record.
     assert api.http.post("/api/v2/feedback", json=body).content == second.content
     assert api.recommend(MOVIES, limit=50).json()["items"] == once
-    # One of two likes remains after one undo.
-    assert api.undo("b").json()["items"] == once
-    assert api.undo("a").json()["items"] != once
+    # One of two likes remains after one undo. It counts as before and still hides the item.
+    assert api.undo("b").json()["items"] == once and liked not in on_screen(api)
+    assert api.undo("a").json()["items"] != once and liked in on_screen(api)
+
+
+# Liked items are not recommended again
+
+
+@pytest.mark.parametrize("settings", [LABELS, SEMANTIC], ids=["labels", "semantic"])
+def test_a_liked_item_leaves_the_list_and_another_one_fills_the_place(cinema, visit, lines, settings):
+    api = visit(settings)
+    liked = []
+    for turn in range(12):  # More than fit on one list, so whatever they push out has to be replaced.
+        api.recommend(MOVIES)
+        liked.append(on_screen(api)[0])
+        assert api.feedback("like", liked[-1]).status_code == 200
+        assert len(on_screen(api)) == 10 and set(liked).isdisjoint(on_screen(api))
+    assert api.chat("不限主题").status_code == 200 and set(liked).isdisjoint(on_screen(api))
+    # They still say what the user likes: by their labels, as queries for the vectors, and in the library.
+    line = lines()[-1]
+    assert (line["strategy"], line["fallback"], line["candidates"]) == (settings["personalization"], None, 240 - 12)
+    assert all(item["evidence"] for item in api.state["items"])
+    feedback = api.http.get("/api/v2/session?include=feedback").json()["feedback"]
+    assert feedback["liked_item_keys"] == [e["item_key"] for e in feedback["active_events"]] == liked
+
+
+def test_without_personalisation_a_liked_item_stays(cinema, visit):
+    api = visit({})
+    before = api.recommend(MOVIES).json()["items"]
+    assert api.feedback("like", before[0]["item_key"]).json()["items"] == before
+    assert identity(cinema, api) == (MODEL_VERSION, "skip_ttl_seconds=86400")
+
+
+def test_a_saved_item_stays_until_it_is_liked_too(cinema, visit):
+    api = visit()
+    first, seen = keys(api.recommend(MOVIES))[0], api.state["snapshot_id"]
+    assert first in keys(api.feedback("save", first)) and identity(cinema, api)[0] == MODEL_VERSION
+    assert first not in keys(api.feedback("like", first, event_id="l", snapshot_id=seen))
+    assert first in keys(api.undo("l")) and identity(cinema, api)[0] == MODEL_VERSION
+
+
+@pytest.mark.parametrize("other, comes_back", [("watched", False), ("skip", True)])
+def test_an_undo_shows_the_item_only_if_nothing_else_hides_it(cinema, visit, other, comes_back):
+    clock = Clock()
+    api = visit(clock=clock)
+    first, seen = keys(api.recommend(MOVIES))[0], api.state["snapshot_id"]
+    api.feedback("like", first, event_id="l")
+    api.feedback(other, first, event_id="o", snapshot_id=seen)
+    clock.now += timedelta(hours=23)
+    assert first not in keys(api.undo("l"))
+    # After a day, only the like would still hide it if it had been skipped.
+    api.feedback("like", first, event_id="again", snapshot_id=seen)
+    clock.now += timedelta(hours=1)
+    assert first not in keys(api.recommend(MOVIES))
+    assert (first in keys(api.undo("again"))) is comes_back
+    assert first in keys(api.undo("o"))
+
+
+def test_an_empty_list_stays_empty(shop, browser, lines):
+    """Nothing that somebody liked comes back just to have something to show."""
+    api = open_(shop, browser, film("m1", genres=["科幻"]), film("m2", genres=["科幻"]), film("a1", genres=["科幻"]))
+    api.recommend(MOVIES)
+    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2"] and identity(shop, api)[0] == BY_LABELS
+    said = api.chat("喜欢第一个")
+    assert names(said) == [] and said.json()["reply"] == (
+        "已记下你喜欢这部。暂时没有其他电影可推荐。可以换个频道，或说“撤销”取消最近一次反馈。")
+    assert names(api.recommend(MOVIES)) == [] == names(api.session())
+    assert identity(shop, api)[0] == MODEL_VERSION and lines()[-1]["fallback"] == "no_match"
+    assert names(api.chat("换成动漫")) == ["a1"]
+    assert names(api.chat("撤销")) == ["a1"] and names(api.recommend(MOVIES)) == ["m2"]
+
+
+def test_turning_it_on_or_off_leaves_past_lists_alone(cinema, visit, browser):
+    clock = Clock()
+    before = visit({}, clock=clock)
+    first = keys(before.recommend(MOVIES))
+    shown = before.feedback("like", first[0]).json()["items"]
+    assert shown[0]["item_key"] == first[0]
+    # The session was made without personalisation, and goes on with it.
+    on = browser(cinema.boot(settings=LABELS, clock=clock), before)
+    assert on.session().json()["items"] == shown
+    assert on.chat("收藏第一个").status_code == 200  # Refers to the list on screen, where it still is.
+    saved = on.http.get("/api/v2/session?include=feedback").json()["feedback"]["saved_item_keys"]
+    assert saved == [first[0]] and first[0] not in on_screen(on)
+    off = browser(cinema.boot(clock=clock), on)
+    assert first[0] not in [i["item_key"] for i in off.session().json()["items"]]
+    assert keys(off.recommend(MOVIES)) == first
 
 
 def test_two_people_with_different_likes_get_different_lists(cinema, visit):
@@ -265,7 +359,7 @@ def test_a_chat_and_the_buttons_mean_the_same(cinema, visit):
     said = talking.chat("喜欢第二个").json()
     assert clicking.feedback("like", second).json()["items"] == said["items"]
     assert identity(cinema, talking) == identity(cinema, clicking) == (
-        BY_LABELS, "skip_ttl_seconds=86400;personalization=labels")
+        BY_LABELS, RULES + "personalization=labels")
     assert talking.chat("不限主题").json()["items"] == clicking.recommend(MOVIES).json()["items"]
     # Undo as well, by either way.
     assert talking.chat("撤销").json()["items"] == clicking.undo(
@@ -304,7 +398,7 @@ def test_without_vectors_the_labels_decide(cinema, visit, lines, caplog, space):
         like(person, "科幻")
         person.recommend(MOVIES)
     assert api.state["items"] == plain.state["items"]
-    assert identity(cinema, api) == (BY_LABELS, "skip_ttl_seconds=86400;personalization=semantic;embedding="
+    assert identity(cinema, api) == (BY_LABELS, RULES + "personalization=semantic;embedding="
                                      + json.dumps([space.model, space.version, 64]))
     ours = [line for line in lines() if "semantic" in line["config_revision"]]
     assert (ours[-1]["strategy"], ours[-1]["fallback"]) == ("labels", "no_vectors")
@@ -392,7 +486,7 @@ def test_nothing_is_called_personal_if_no_result_has_to_do_with_the_likes(shop, 
     api.feedback("like", "movie:synthetic:m1")
     assert identity(shop, api)[0] == MODEL_VERSION
     assert [(i["title"], i["score"], i["evidence"]) for i in api.state["items"]] == [
-        ("m2", 0.7, []), ("m1", 0.5, []), ("m3", 0.5, [])]
+        ("m2", 0.7, []), ("m3", 0.5, [])]
     assert lines()[-1]["fallback"] == "no_match"
 
 
@@ -411,7 +505,7 @@ def test_a_liked_item_that_is_withdrawn_no_longer_counts(shop, browser, lines):
     records = film("m1", genres=["科幻"]), film("m2", genres=["科幻"]), film("m3", genres=["喜剧"], quality_prior=0.6)
     api = open_(shop, browser, *records)
     api.recommend(MOVIES)
-    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2", "m3", "m1"]
+    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2", "m3"]
     withdraw(shop.engine, items=["movie:synthetic:m1"], basis="test")
     assert names(api.recommend(MOVIES)) == ["m3", "m2"]
     assert identity(shop, api)[0] == MODEL_VERSION and lines()[-1]["fallback"] == "likes_unavailable"
@@ -419,22 +513,22 @@ def test_a_liked_item_that_is_withdrawn_no_longer_counts(shop, browser, lines):
     feedback = api.http.get("/api/v2/session?include=feedback").json()["feedback"]
     assert [e["item_key"] for e in feedback["active_events"]] == ["movie:synthetic:m1"]
     approve(shop.engine, items=["movie:synthetic:m1"], basis="test")
-    assert names(api.recommend(MOVIES)) == ["m2", "m3", "m1"]
+    assert names(api.recommend(MOVIES)) == ["m2", "m3"]
 
 
 def test_corrected_labels_count_from_the_next_list(shop, browser):
     api = open_(shop, browser, film("m1", genres=["科幻"]), film("m2", genres=["科幻"]), film("m3", genres=["喜剧"]))
     api.recommend(MOVIES)
-    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2", "m1", "m3"]
+    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2", "m3"]
     shop.publish(film("m1", genres=["喜剧"]))
-    assert names(api.recommend(MOVIES)) == ["m3", "m1", "m2"]
+    assert names(api.recommend(MOVIES)) == ["m3", "m2"]
 
 
 def test_the_labels_of_works_that_were_never_approved_say_nothing(shop, browser):
     api = open_(shop, browser, film("m1", genres=["科幻"]), film("m2", genres=["喜剧"]), film("m3", genres=["科幻"]))
     shop.load(film("m1", genres=["喜剧"]))  # Imported again, but not approved.
     api.recommend(MOVIES)
-    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m3", "m1", "m2"]
+    assert names(api.feedback("like", "movie:synthetic:m1")) == ["m3", "m2"]
 
 
 def test_what_is_recorded_is_enough_to_compute_personal_lists_again(shop, browser):
@@ -465,7 +559,7 @@ def test_what_is_recorded_is_enough_to_compute_personal_lists_again(shop, browse
         with shop.engine.begin() as db:
             active = _active(db, row.session_id, row.state_version)
         again = engine(filters=row.filters, limit=row.item_limit, signals=Signals.of(active),
-                       excluded=Exclusions().keys(row.filters["domain"], active, row.ranked_at),
+                       excluded=Exclusions(liked=True).keys(row.filters["domain"], active, row.ranked_at),
                        revision=row.catalog_revision)
         assert (again.items, again.catalog_revision) == (row.items, row.catalog_revision)
         assert row.model_version == MODEL_VERSION + again.variant
@@ -481,8 +575,8 @@ def service(library, **options):
 
 
 def order(engine, *liked, filters=MOVIES, excluded=()):
-    ranking = engine(filters=filters, limit=50, excluded=list(excluded),
-                     signals=Signals(tuple(f"{'movie' if n[0] == 'm' else 'anime'}:synthetic:{n}" for n in liked)))
+    liked = tuple(f"{'movie' if n[0] == 'm' else 'anime'}:synthetic:{n}" for n in liked)
+    ranking = engine(filters=filters, limit=50, excluded=[*excluded, *liked], signals=Signals(liked))
     return [item["title"][1:] for item in ranking.items], ranking.variant
 
 
@@ -495,7 +589,7 @@ def shelf(library, **vectors):
 
 def test_what_is_similar_in_meaning_is_found_without_a_common_label(library):
     shelf(library, m1=[1, 0, 0], m2=[0, 1, 0], m3=[0.9, 0.1, 0], m4=None)
-    assert order(service(library), "m1") == (["m3", "m1", "m2", "m4"], "+taste-1+semantic")
+    assert order(service(library), "m1") == (["m3", "m2", "m4"], "+taste-2+semantic")
     assert order(service(library)) == (["m1", "m2", "m3", "m4"], "")
 
 
@@ -504,14 +598,14 @@ def test_each_liked_item_keeps_its_own_neighbours(library):
     shelf(library, m1=[1, 0, 0], m2=[0, 1, 0], m3=[0.95, 0, 0.3], m4=[0, 0.95, 0.3], m5=[0.6, 0.6, 0.5])
     near = library.retrieval().neighbours(library.space, ["movie:synthetic:m1", "movie:synthetic:m2"], MOVIES, limit=10)
     assert near.interests == 2 and near.exact and len(near.similarity) == 3
-    assert order(service(library), "m1", "m2")[0][:3] == ["m3", "m4", "m5"]
+    assert order(service(library), "m1", "m2")[0] == ["m3", "m4", "m5"]
 
 
 def test_something_near_two_likes_is_one_candidate_with_the_higher_similarity(library):
     shelf(library, m1=[1, 0, 0], m2=[0, 1, 0], m3=[0.8, 0.6, 0])
     near = library.retrieval().neighbours(library.space, ["movie:synthetic:m1", "movie:synthetic:m2"], MOVIES, limit=10)
     assert near.similarity == {"movie:synthetic:m3": pytest.approx(0.8)}
-    assert Counter(order(service(library), "m1", "m2")[0]) == {"m1": 1, "m2": 1, "m3": 1}
+    assert order(service(library), "m1", "m2")[0] == ["m3"]
 
 
 def test_only_the_latest_likes_are_searched_for(library):
@@ -526,9 +620,9 @@ def test_only_the_latest_likes_are_searched_for(library):
 def test_vectors_of_an_old_text_do_not_count(library):
     records = shelf(library, m1=[1, 0, 0], m2=[0, 1, 0], m3=[1, 0, 0])
     library.publish({**records["m1"], "tags": ["新"]})  # The liked item's own vector is out of date now.
-    assert order(service(library), "m1") == (["m1", "m2", "m3"], "")
+    assert order(service(library), "m1") == (["m2", "m3"], "")
     library.embed(({**records["m1"], "tags": ["新"]}, [1, 0, 0]))
-    assert order(service(library), "m1")[0][0] == "m3"
+    assert order(service(library), "m1")[0] == ["m3", "m2"]
     library.publish({**records["m3"], "tags": ["旧"]})  # And now that of the candidate.
     near = library.retrieval().neighbours(library.space, ["movie:synthetic:m1"], MOVIES, limit=10)
     assert set(near.similarity) == {"movie:synthetic:m2"}
@@ -537,20 +631,20 @@ def test_vectors_of_an_old_text_do_not_count(library):
 def test_withdrawn_items_are_neither_searched_for_nor_found(library):
     shelf(library, m1=[1, 0, 0], m2=[0, 1, 0], m3=[1, 0, 0])
     withdraw(library.engine, items=["movie:synthetic:m3"], basis="test")
-    assert order(service(library), "m1")[0] == ["m1", "m2"]
+    assert order(service(library), "m1")[0] == ["m2"]
     withdraw(library.engine, items=["movie:synthetic:m1"], basis="test")
     assert library.retrieval().neighbours(library.space, ["movie:synthetic:m1"], MOVIES, limit=10).interests == 0
     assert order(service(library), "m1") == (["m2"], "")
 
 
 def test_vectors_of_other_models_and_domains_are_never_compared(library):
-    records = shelf(library, m1=[1, 0, 0], m2=None, m3=[0, 1, 0], a1=[1, 0, 0])
+    records = shelf(library, m1=[1, 0, 0], m2=None, m3=[0, 1, 0], a1=[1, 0, 0], a2=None)
     other = EmbeddingSpace("synthetic", "2", 3)
     library.embed((records["m2"], [1, 0, 0]), space=other)
-    assert order(service(library), "m1") == (["m1", "m2", "m3"], "")  # m2 has none in this space, and m3 is unlike it.
-    assert order(service(library, space=other), "m1") == (["m1", "m2", "m3"], "")
+    assert order(service(library), "m1") == (["m2", "m3"], "")  # m2 has none in this space, and m3 is unlike it.
+    assert order(service(library, space=other), "m1") == (["m2", "m3"], "")
     assert order(service(library), "a1") == (["m1", "m2", "m3"], "")
-    assert order(service(library), "m1", filters=ANIME) == (["a1"], "")
+    assert order(service(library), "m1", filters=ANIME) == (["a1", "a2"], "")
 
 
 def test_filters_and_exclusions_apply_to_neighbours(library):
@@ -564,10 +658,16 @@ def test_filters_and_exclusions_apply_to_neighbours(library):
     assert set(near.similarity) == {"movie:synthetic:m2"}  # Though the liked item itself is far too long.
 
 
+def test_liked_items_are_searched_for_but_not_found(library):
+    shelf(library, m1=[1, 0, 0], m2=[1, 0.1, 0], m3=[1, 0.2, 0])
+    assert order(service(library), "m1", "m2") == (["m3"], "+taste-2+semantic")
+    assert order(service(library), "m1", "m2", "m3") == ([], "")
+
+
 def test_hidden_items_do_not_take_the_place_of_neighbours(library, monkeypatch):
     monkeypatch.setattr("app.personalization.engine.NEIGHBOURS", 1)
     shelf(library, m1=[1, 0, 0], m2=[1, 0.1, 0], m3=[1, 0.2, 0], m4=None)
-    assert order(service(library), "m1", excluded=["movie:synthetic:m2"]) == (["m3", "m1", "m4"], "+taste-1+semantic")
+    assert order(service(library), "m1", excluded=["movie:synthetic:m2"]) == (["m3", "m4"], "+taste-2+semantic")
 
 
 def test_the_index_finds_what_an_exact_search_finds(library):
@@ -603,8 +703,9 @@ def test_an_approval_in_between_does_not_mix_two_revisions(library, monkeypatch)
         return real(self, *args, revision=revision, **options)
 
     monkeypatch.setattr(SemanticRetrieval, "neighbours", interrupted)
-    first = engine(filters=MOVIES, limit=10, excluded=[], signals=Signals(("movie:synthetic:m1",)))
-    assert [i["title"] for i in first.items] == ["片m3", "片m1", "片m2"] and asked == [None, first.catalog_revision]
+    liked = ("movie:synthetic:m1",)
+    first = engine(filters=MOVIES, limit=10, excluded=list(liked), signals=Signals(liked))
+    assert [i["title"] for i in first.items] == ["片m3", "片m2"] and asked == [None, first.catalog_revision]
 
 
 # Cost and privacy
@@ -626,7 +727,7 @@ def test_the_number_of_queries_depends_neither_on_likes_nor_on_items(cinema):
             for likes in (0, 1, 5, 100):
                 for _ in range(2):  # The first one may have to load records.
                     sent.clear()
-                    engine(filters=MOVIES, limit=10, excluded=[], signals=Signals(tuple(works[:likes])))
+                    engine(filters=MOVIES, limit=10, excluded=works[:likes], signals=Signals(tuple(works[:likes])))
                     assert all(statement.lstrip().startswith("SELECT") for statement in sent)
                 counts[name, likes] = len(sent)
     finally:
@@ -643,7 +744,7 @@ def test_the_log_has_numbers_and_no_taste(cinema, visit, lines, caplog):
     everything = caplog.text
     [line] = lines()
     assert (line["strategy"], line["fallback"], line["model_version"]) == ("semantic", None, BY_MEANING)
-    assert line["candidates"] == 240 and 0 < line["semantic_candidates"] <= NEIGHBOURS
+    assert line["candidates"] == 239 and 0 < line["semantic_candidates"] <= NEIGHBOURS
     parts = [line[name] for name in ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms")]
     assert min(parts) >= 0 and sum(parts) <= line["engine_ms"] <= line["total_ms"]
     assert line["totals"]["as_configured"] >= 1 and 0 <= line["totals"]["fallback_rate"] <= 1

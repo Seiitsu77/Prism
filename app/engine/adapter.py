@@ -38,7 +38,10 @@ class CatalogRecommendFn(Protocol):
 
 
 class PersonalRecommendFn(Protocol):
-    """The same, for what somebody likes. Without `signals.liked` it has to be the default ranking."""
+    """The same, for what somebody likes. Without `signals.liked` it has to be the default ranking.
+
+    `excluded` already contains the liked items of this domain. They only say what to look for.
+    """
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals) -> Ranking: ...
 

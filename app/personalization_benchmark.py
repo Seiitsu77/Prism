@@ -70,13 +70,13 @@ def step_by_step(engine: Engine, adapter: EngineAdapter, size: int, likes: int, 
     logger.propagate = False
     for person in people:
         with telemetry.request("benchmark"):
-            adapter.recommend(filters, 10, [], person)
+            adapter.recommend(filters, 10, person.liked, person)
     logger.removeHandler(lines)
     measured = lines.found[WARM_UP:]
     return {step: {f"p{share}": percentile([line[step] for line in measured], share / 100) for share in (50, 95)}
             for step in STEPS if step in measured[0]} | {
         "strategies": dict(Counter(line.get("strategy", "default") for line in measured)),
-        "queries": count_queries(engine, lambda: adapter.recommend(filters, 10, [], people[-1]))}
+        "queries": count_queries(engine, lambda: adapter.recommend(filters, 10, people[-1].liked, people[-1]))}
 
 
 def over_http(database: str, settings: dict[str, str], *, clients: int, duration: float) -> dict[str, Any]:

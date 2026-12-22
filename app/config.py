@@ -18,8 +18,8 @@ class Settings:
     database_url: str | None = field(default=None, repr=False)
     # How long skipping an item hides it.
     skip_ttl: timedelta = timedelta(hours=24)
-    # What feedback does to the order: nothing (`off`), or likes count by `labels`, or by `semantic`
-    # similarity as well. docs/agent/personalization.md
+    # What likes do: nothing (`off`), or similar items come first, by `labels` or by `semantic` similarity
+    # as well, and the liked ones themselves are not recommended again. docs/agent/personalization.md
     personalization: str = "off"
     # The vectors to use for `semantic`.
     embedding_model: str | None = None

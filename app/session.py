@@ -65,20 +65,25 @@ class Exclusions:
 
     Watching hides an item for good. Skipping means "not now": it hides the item for `skip_ttl` and
     says nothing about taste. The event itself stays in the history and can still be undone.
+
+    Liking hides an item only with personalisation, which looks for others like it instead. Saving
+    never does.
     """
 
     skip_ttl: timedelta = timedelta(hours=24)
     clock: Callable[[], datetime] = utcnow
+    liked: bool = False  # Whether liked items are hidden.
 
     @property
     def revision(self) -> str:
-        return f"skip_ttl_seconds={int(self.skip_ttl.total_seconds())}"
+        return f"skip_ttl_seconds={int(self.skip_ttl.total_seconds())}" + ";liked=hidden" * self.liked
 
     def keys(self, domain: str, active: Iterable[FeedbackEvent], now: datetime) -> list[str]:
         """Hidden item keys in one domain. Other domains are none of the engine's business."""
+        for_good = ("watched", "like") if self.liked else ("watched",)
         hidden = {
             e.item_key for e in active
-            if e.action == "watched" or (e.action == "skip" and now < e.created_at + self.skip_ttl)
+            if e.action in for_good or (e.action == "skip" and now < e.created_at + self.skip_ttl)
         }
         return sorted(k for k in hidden if k and k.startswith(domain + ":"))
 

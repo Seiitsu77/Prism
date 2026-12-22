@@ -13,8 +13,8 @@ from backend.domains.media import Media
 from app.session import Signals
 
 # Names the profile and the formula in scoring.py together. It is recorded with every personalised
-# list, so any change to either needs a new name.
-VERSION = "taste-1"
+# list, so any change to either needs a new name. In taste-1, liked items were still recommended.
+VERSION = "taste-2"
 
 # What an interest from another domain counts, compared with one from the same domain.
 SHARED = 0.5

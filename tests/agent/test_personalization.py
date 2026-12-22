@@ -16,7 +16,7 @@ from app.personalization.engine import PersonalizedEngine
 from app.personalization.profile import SHARED, VERSION, Interest, TasteProfile
 from app.personalization.scoring import NOTHING, TasteScore, Weights
 from app.schemas import parse_filters
-from app.session import FeedbackEvent, ServingIdentity, Signals
+from app.session import Exclusions, FeedbackEvent, ServingIdentity, Signals
 from backend.domains.media import Media, Provenance
 from backend.domains.ranking import TagSimilarity, features, rank
 
@@ -118,6 +118,33 @@ def test_an_interest_needs_no_item():
     assert TasteScore(taste)(media("m1", themes=("时间旅行",))).evidence == ("时间旅行",)
 
 
+# What feedback hides
+
+
+@pytest.mark.parametrize("action, off, on", [
+    ("watched", True, True), ("like", False, True), ("save", False, False), ("skip", True, True)])
+def test_only_personalisation_hides_what_somebody_likes(action, off, on):
+    said = events((action, "m1"))
+    for liked, hidden in ((False, off), (True, on)):
+        rule = Exclusions(liked=liked)
+        assert rule.keys("movie", said, START + timedelta(hours=1)) == ["movie:synthetic:m1"] * hidden
+        assert rule.keys("anime", said, START + timedelta(hours=1)) == []
+
+
+def test_every_reason_to_hide_an_item_counts_on_its_own():
+    like, again, skip, seen = said = events(("like", "m1"), ("like", "m1"), ("skip", "m1"), ("watched", "m1"))
+    rule, soon, later = Exclusions(liked=True), START + timedelta(hours=1), START + timedelta(hours=25)
+    for active, now, hidden in (
+            (said, later, True), ([like, again, skip], later, True), ([again], later, True), ([seen], later, True),
+            ([skip], soon, True), ([skip], later, False), ([], soon, False)):
+        assert rule.keys("movie", active, now) == ["movie:synthetic:m1"] * hidden
+
+
+def test_the_rules_are_recorded():
+    assert Exclusions().revision == "skip_ttl_seconds=86400"
+    assert Exclusions(liked=True).revision == "skip_ttl_seconds=86400;liked=hidden"
+
+
 # From a profile to a score
 
 
@@ -137,8 +164,7 @@ def test_similarity_is_that_of_the_shared_module_to_the_closest_liked_item(works
         score = TasteScore(profile(*liked).within("movie"), weights=only_similarity)
         expected = [TagSimilarity(features(m)) for m in liked]
         for item in movies:
-            if item not in liked:
-                assert score.match(item).value == max(one(item).value for one in expected)
+            assert score.match(item).value == max(one(item).value for one in expected)
 
 
 def test_works_of_another_domain_are_compared_by_their_themes(works):
@@ -153,8 +179,7 @@ def test_works_of_another_domain_are_compared_by_their_themes(works):
         score = TasteScore(profile(*near, *far).within("movie"), weights=only_similarity)
         expected = [(1, TagSimilarity(features(m))) for m in near] + [(SHARED, TagSimilarity(themes(m), themes)) for m in far]
         for item in movies:
-            if item not in near:
-                assert score.match(item).value == max(share * one(item).value for share, one in expected)
+            assert score.match(item).value == max(share * one(item).value for share, one in expected)
 
 
 def test_a_score_is_what_the_documentation_says():
@@ -183,12 +208,6 @@ def test_reasons_are_labels_that_both_really_have(works):
                     match = score.match(item)
                     assert set(match.labels) <= told & features(item)
                     assert bool(match.labels) == (match.value > 0)
-
-
-def test_a_liked_item_does_not_recommend_itself():
-    liked = media("m1", genres=("科幻",), quality_prior=1.0)
-    score = TasteScore(profile(liked).within("movie"), {liked.item_key: 1.0})
-    assert score.match(liked) == NOTHING and score(liked).value == pytest.approx(0.65)
 
 
 def test_unrelated_items_keep_their_order(works):
@@ -233,8 +252,8 @@ def test_the_shared_module_still_checks_every_condition():
             return Candidates(1, works, [m for m in works if m.item_key in named])
     ranking = PersonalizedEngine(Careless())(
         filters={"domain": "movie", "themes": ["科幻"], "max_minutes": 120}, limit=10,
-        excluded=["movie:synthetic:m2"], signals=Signals(("movie:synthetic:m1",)))
-    assert [item["title"] for item in ranking.items] == ["m6", "m1"] and ranking.variant == "+taste-1"
+        excluded=["movie:synthetic:m1", "movie:synthetic:m2"], signals=Signals(("movie:synthetic:m1",)))
+    assert [item["title"] for item in ranking.items] == ["m6"] and ranking.variant == "+taste-2"
 
 
 # Settings and wiring

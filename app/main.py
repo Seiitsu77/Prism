@@ -66,10 +66,11 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         if settings.catalog == "postgres":
             catalog = PostgresCatalog(database)
     sessions = store or InMemorySessionStore()
-    exclusions = Exclusions(settings.skip_ttl, clock)
+    personalized = settings.personalization != "off" and not engine
+    exclusions = Exclusions(settings.skip_ttl, clock, liked=personalized)
     identity = ServingIdentity("injected") if engine else describe_engine(settings.engine)
     config, personal = exclusions.revision, None
-    if settings.personalization != "off" and not engine:
+    if personalized:
         from app.personalization.engine import PersonalizedEngine
         personal = PersonalizedEngine(catalog)
         if settings.personalization == "semantic":

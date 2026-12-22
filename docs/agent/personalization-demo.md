@@ -2,7 +2,7 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。设计与规则见 [personalization.md](personalization.md)。
 
-用 300 部自编作品（10 种类型，每种 24 部电影、6 部动漫）演示“喜欢”怎样改变推荐。片名直接写明类型，例如《合成科幻片 10》。全部命令在 **Windows PowerShell** 中从仓库根目录执行，不需要外部服务或密钥。相同的步骤总是得到相同的列表。
+用 300 部自编作品（10 种类型，每种 24 部电影、6 部动漫）演示“喜欢”怎样改变推荐：相近的作品排到前面，喜欢过的不再出现。片名直接写明类型，例如《合成科幻片 10》。全部命令在 **Windows PowerShell** 中从仓库根目录执行，不需要外部服务或密钥。相同的步骤总是得到相同的列表。
 
 需要两个窗口：第一个准备数据、发请求，第二个运行服务。
 
@@ -59,6 +59,7 @@ function Send-Prism($Who, $Path, $Body) {
 }
 function Get-Films($Who, $Themes = @(), $Domain = 'movie') { Send-Prism $Who 'recommend' @{ request_id = "r$($Who.count)"; limit = 10; filters = @{ domain = $Domain; themes = @($Themes) } } }
 function Add-Feedback($Who, $Action, $Number, $Id) { Send-Prism $Who 'feedback' @{ event_id = $Id; action = $Action; item_key = $Who.list[$Number - 1].item_key; snapshot_id = $Who.snapshot } }
+function Get-Liked($Who) { (Invoke-RestMethod 'http://127.0.0.1:8000/api/v2/session?include=feedback' -WebSession $Who.web).feedback.liked_item_keys }
 function Undo-Feedback($Who, $Id) { Send-Prism $Who 'feedback' @{ event_id = "undo-$Id"; action = 'undo'; target_event_id = $Id } }
 ```
 
@@ -93,7 +94,13 @@ Get-Films $anna '科幻'
 Add-Feedback $anna 'like' 1 'like-1'
 ```
 
-**8. 再看全部电影。**
+喜欢的《合成科幻片 10》随即离开列表，后面的一部补上来，仍是十部。它没有丢，仍记在“已喜欢”里：
+
+```powershell
+Get-Liked $anna
+```
+
+**8. 再看全部电影。** 科幻片排到了前面，但没有刚才喜欢的那一部：
 
 ```powershell
 Get-Films $anna
@@ -129,7 +136,7 @@ $ben = New-Visitor; Get-Films $ben '历史'; Add-Feedback $ben 'like' 1 'like-1'
 | 合成悬疑片 01 | 0.611 |  |
 | 合成恐怖片 08 | 0.611 |  |
 | 合成战争片 15 | 0.605 |  |
-| 合成历史片 15 | 0.605 |  |
+| 合成犯罪片 01 | 0.605 |  |
 
 **10. 几种兴趣并存。** 第一位用户再喜欢一部喜剧和一部恐怖片：
 
@@ -177,7 +184,7 @@ Send-Prism $anna 'chat' @{ request_id = 'chat-1'; domain = 'movie'; message = '�
 | 合成奇幻动漫 05 | 0.493 |  |
 | 合成犯罪动漫 05 | 0.487 |  |
 
-**13. 撤销**后两次喜欢，再看电影。列表回到第 8 步的样子，分数也相同：
+**13. 撤销**后两次喜欢，再看电影。那两部作品可以重新被推荐，列表回到第 8 步的样子，分数也相同：
 
 ```powershell
 Undo-Feedback $anna 'like-3'; Undo-Feedback $anna 'like-2'; Get-Films $anna
@@ -189,7 +196,7 @@ Undo-Feedback $anna 'like-3'; Undo-Feedback $anna 'like-2'; Get-Films $anna
 Get-Films $anna
 ```
 
-**15. 在聊天里表示喜欢**，与点按钮的效果相同：
+**15. 在聊天里表示喜欢**，与点按钮的效果相同，说过喜欢的那部也不再出现：
 
 ```powershell
 Get-Films $anna '音乐'; Send-Prism $anna 'chat' @{ request_id = 'chat-2'; domain = 'movie'; message = '喜欢第一个'; snapshot_id = $anna.snapshot }; Get-Films $anna

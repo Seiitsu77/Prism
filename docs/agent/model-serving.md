@@ -139,9 +139,9 @@ SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了�
 | 列（`recommendation_snapshots`） | 内容 |
 |---|---|
 | `engine` | `domains` 或 `fake` |
-| `model_version` | 推荐模块的 `MODEL_VERSION`。列表受用户偏好影响时后面加上 `+taste-1` 等，见 [personalization.md](personalization.md#版本与复现) |
+| `model_version` | 推荐模块的 `MODEL_VERSION`。列表受用户偏好影响时后面加上 `+taste-2` 等，见 [personalization.md](personalization.md#版本与复现) |
 | `catalog_revision` | 审核目录的版本。为空表示用的是引擎自带的作品，由 `model_version` 确定 |
-| `config_revision` | 影响结果的配置，默认只有 `skip_ttl_seconds=…`，开启个性化时加上相应的设置 |
+| `config_revision` | 影响结果的配置，默认只有 `skip_ttl_seconds=…`，开启个性化时加上 `liked=hidden` 和相应的设置 |
 | `ranked_at` | 计算时的应用时间，决定哪些跳过仍有效 |
 
 加上原有的 `filters`、`item_limit` 和事件历史，就能重新算出任何一份列表：
