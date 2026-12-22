@@ -15,7 +15,11 @@ import type {
   ServerFeedbackState,
   SessionState,
 } from './types/contract';
-import type { LibraryEntryView, MetadataProvider } from './types/presentation';
+import type {
+  LibraryEntryView,
+  MetadataProvider,
+  ObservedItemEntry,
+} from './types/presentation';
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
 import { parseDomainFromItemKey } from './presentation/domainRegistry';
@@ -76,6 +80,20 @@ function isRetryableError(err: PrismApiError): boolean {
     err.code === 'SERVICE_UNAVAILABLE' ||
     err.code === 'NETWORK_ERROR'
   );
+}
+
+function cloneFilters(filters: Filters): Filters {
+  const copy: Filters = {
+    domain: filters.domain,
+    themes: [...filters.themes],
+  };
+  if (filters.domain === 'anime' && filters.max_episodes != null) {
+    copy.max_episodes = filters.max_episodes;
+  }
+  if (filters.domain === 'movie' && filters.max_minutes != null) {
+    copy.max_minutes = filters.max_minutes;
+  }
+  return copy;
 }
 
 function isUndoableAction(action: string): action is DirectFeedbackAction {
@@ -151,7 +169,7 @@ export function App({
   const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
-  const [knownItemsMap, setKnownItemsMap] = useState<Record<string, Item>>({});
+  const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
 
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
@@ -188,6 +206,34 @@ export function App({
     }));
   }, [serverFeedback, feedbackHistory]);
 
+  const resolveSnapshotForItem = useCallback(
+    (itemKey: string): string | null => {
+      if (session.snapshot_id && session.items.some((it) => it.item_key === itemKey)) {
+        return session.snapshot_id;
+      }
+      return observedItemsMap[itemKey]?.snapshotId ?? null;
+    },
+    [observedItemsMap, session.items, session.snapshot_id],
+  );
+
+  const resolveFiltersForItem = useCallback(
+    (item: Item): Filters => {
+      if (session.items.some((it) => it.item_key === item.item_key)) {
+        return session.filters;
+      }
+      const observed = observedItemsMap[item.item_key];
+      if (observed) {
+        return observed.filters;
+      }
+      const parsed = parseDomainFromItemKey(item.item_key);
+      return {
+        domain: parsed === 'unknown' ? session.filters.domain : parsed,
+        themes: [],
+      };
+    },
+    [observedItemsMap, session.filters, session.items],
+  );
+
   const libraryEntries: LibraryEntryView[] = useMemo(() => {
     const keys = Array.from(new Set([...savedKeys, ...likedKeys]));
     const activeList = displayedHistory.filter(
@@ -195,8 +241,12 @@ export function App({
     );
 
     return keys.map((itemKey) => {
-      const currentItem =
-        session.items.find((it) => it.item_key === itemKey) ?? knownItemsMap[itemKey];
+      const currentMatch = session.items.find((it) => it.item_key === itemKey);
+      const observed = observedItemsMap[itemKey];
+      const item = currentMatch ?? observed?.item;
+      const snapshotId = currentMatch
+        ? session.snapshot_id
+        : (observed?.snapshotId ?? null);
       const saveEvents = activeList.filter(
         (ev) => ev.item_key === itemKey && ev.action === 'save',
       );
@@ -211,15 +261,24 @@ export function App({
         item_key: itemKey,
         domain: parseDomainFromItemKey(itemKey),
         // Never fabricate a title if neither items nor server active_events provide one.
-        title: currentItem?.title ?? fallbackTitle,
-        item: currentItem,
+        title: item?.title ?? fallbackTitle,
+        item,
+        snapshotId,
         isSaved: savedKeys.includes(itemKey),
         isLiked: likedKeys.includes(itemKey),
         saveEventIds: saveEvents.map((ev) => ev.event_id),
         likeEventIds: likeEvents.map((ev) => ev.event_id),
       };
     });
-  }, [activeEventIds, displayedHistory, knownItemsMap, likedKeys, savedKeys, session.items]);
+  }, [
+    activeEventIds,
+    displayedHistory,
+    likedKeys,
+    observedItemsMap,
+    savedKeys,
+    session.items,
+    session.snapshot_id,
+  ]);
 
   const libraryCount = libraryEntries.length;
 
@@ -280,11 +339,16 @@ export function App({
       return next;
     });
     if (next.items.length > 0) {
-      // Pure in-memory session cache for currently observed items (no localStorage).
-      setKnownItemsMap((prev) => {
+      // Pure in-memory session cache preserving each item's originating snapshot_id and filters.
+      const snapshotCopy = cloneFilters(next.filters);
+      setObservedItemsMap((prev) => {
         const merged = { ...prev };
         for (const item of next.items) {
-          merged[item.item_key] = item;
+          merged[item.item_key] = {
+            item,
+            snapshotId: next.snapshot_id,
+            filters: snapshotCopy,
+          };
         }
         return merged;
       });
@@ -310,6 +374,23 @@ export function App({
             )
           : prev;
       return [...updated, record];
+    });
+  }, []);
+
+  const invalidateSnapshot = useCallback((expiredSnapshotId: string) => {
+    // Drop expired snapshot associations without corrupting session items, saved/liked state, or active events.
+    setObservedItemsMap((prev) => {
+      let changed = false;
+      const next: Record<string, ObservedItemEntry> = {};
+      for (const [key, entry] of Object.entries(prev)) {
+        if (entry.snapshotId === expiredSnapshotId) {
+          next[key] = { ...entry, snapshotId: null };
+          changed = true;
+        } else {
+          next[key] = entry;
+        }
+      }
+      return changed ? next : prev;
     });
   }, []);
 
@@ -666,27 +747,45 @@ export function App({
         if (payload.action === 'undo' && apiErr.code === 'EVENT_NOT_FOUND') {
           markEventUnavailable(payload.target_event_id);
         }
+        if (
+          payload.action !== 'undo' &&
+          (apiErr.code === 'SNAPSHOT_NOT_FOUND' || apiErr.status === 404)
+        ) {
+          invalidateSnapshot(payload.snapshot_id);
+        }
       } finally {
         setLoading(false);
         syncDevFaultState();
       }
     },
-    [applySessionState, client, markEventUnavailable, recordFeedbackEvent, showToast, syncDevFaultState],
+    [
+      applySessionState,
+      client,
+      invalidateSnapshot,
+      markEventUnavailable,
+      recordFeedbackEvent,
+      showToast,
+      syncDevFaultState,
+    ],
   );
 
   const handleCardFeedback = useCallback(
     (action: DirectFeedbackAction, item: Item) => {
-      if (!session.snapshot_id) return;
+      const targetSnapshotId = resolveSnapshotForItem(item.item_key);
+      if (!targetSnapshotId) {
+        showToast('该作品缺少有效列表快照，暂不支持提交新反馈');
+        return;
+      }
       const payload: FeedbackRequest = {
         event_id: createId(),
         state_version: session.state_version,
         action,
         item_key: item.item_key,
-        snapshot_id: session.snapshot_id,
+        snapshot_id: targetSnapshotId,
       };
       void executeFeedback(payload, item.title);
     },
-    [executeFeedback, session.snapshot_id, session.state_version],
+    [executeFeedback, resolveSnapshotForItem, session.state_version, showToast],
   );
 
   const handleUndoEvent = useCallback(
@@ -745,7 +844,7 @@ export function App({
     setHasLastFeedback(false);
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
-    setKnownItemsMap({});
+    setObservedItemsMap({});
     setDetailItem(null);
     setLibraryOpen(false);
     setError(null);
@@ -879,8 +978,8 @@ export function App({
             : null
         }
         metadataLoading={metadataLoading}
-        filters={session.filters}
-        snapshotId={session.snapshot_id}
+        filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
+        snapshotId={detailItem ? resolveSnapshotForItem(detailItem.item_key) : null}
         busy={loading}
         isSaved={detailItem ? savedKeys.includes(detailItem.item_key) : false}
         isLiked={detailItem ? likedKeys.includes(detailItem.item_key) : false}

@@ -47,6 +47,14 @@ export interface GroundedExplanationLine {
   text: string;
 }
 
+export interface ObservedItemEntry {
+  item: Item;
+  /** Originating snapshot_id guaranteed to contain this item, or null if unavailable/expired. */
+  snapshotId: string | null;
+  /** Originating filters active when this item was recommended (for grounded explanations). */
+  filters: Filters;
+}
+
 export interface LibraryEntryView {
   item_key: string;
   domain: SupportedDomain | 'unknown';
@@ -54,6 +62,8 @@ export interface LibraryEntryView {
   title?: string;
   /** Available only when item exists in current session or observed in-memory responses. */
   item?: Item;
+  /** Originating snapshot_id containing this item, or null if unavailable/expired. */
+  snapshotId: string | null;
   isSaved: boolean;
   isLiked: boolean;
   saveEventIds: string[];

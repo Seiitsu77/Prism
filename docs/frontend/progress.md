@@ -68,3 +68,23 @@
 - 可选扩展字段：`original_title`、`release_year`、`release_label`、`description`、`genres`、`themes`、`series_info`、`poster_url`、`poster_alt`。
 - 跨会话完整片库视图：若希望刷新后直接展示已收藏/喜欢作品的完整详情与海报，建议提供 `GET /api/v2/library` 或在 `feedback` 中补充只读摘要。
 - 历史对话气泡持久化仍待隐私与保留策略确定后评估。
+
+## 6. Phase 2.1.1 修复：跨频道片库反馈快照关联（HTTP 422 回归修复）
+- **根因**：此前从个人片库打开另一频道的已收藏作品详情并点击「喜欢 / 看过 / 跳过」时，前端误传了当前频道的 `session.snapshot_id` 与 `session.filters`，导致后端正确拒绝（422 `作品不在指定快照中`），且推荐解释误用了当前频道筛选条件。
+- **修复内容**：
+  - 在 `frontend/src/types/presentation.ts` 新增 `ObservedItemEntry`（`{ item, snapshotId, filters }`），并在 `LibraryEntryView` 中携带 `snapshotId`。
+  - 在 `frontend/src/App.tsx` 将纯内存缓存升级为 `observedItemsMap`，记录每部作品**来源快照 `snapshotId` 与来源 `filters`**（零 `localStorage`）。
+  - 提交反馈时严格通过 `resolveSnapshotForItem(item_key)` 解析包含该作品的有效来源快照，并始终携带最新已接受的 `state_version`；绝不回退至不包含该作品的当前频道快照。
+  - `ItemDetailDrawer` 通过 `resolveFiltersForItem(item)` 渲染来源频道筛选对应的 `"Why Prism recommended this"` 说明。
+  - 若来源快照缺失或后端返回 `404 SNAPSHOT_NOT_FOUND`（快照过期），调用 `invalidateSnapshot(expiredSnapshotId)` 将受影响作品的 `snapshotId` 置为 `null`（不污染当前 `session.items`、`savedKeys`、`likedKeys` 或 `activeEvents`），在详情抽屉优雅禁用四个快照依赖按钮并显示提示，同时**保留基于事件的「撤销」按钮**。
+  - 未弱化后端校验，未改动共享契约。
+- **新增回归测试**：`frontend/src/test/crossDomainLibrary.test.tsx`（5 项，模拟 `app/session.py` 严格快照校验）：
+  - 动漫收藏 → 切到电影 → 喜欢动漫（验证来源动漫快照、最新 `state_version` 与动漫筛选解释）
+  - 电影收藏 → 切到动漫 → 喜欢电影（验证来源电影快照、最新 `state_version` 与电影筛选解释）
+  - 跨频道「看过」与「跳过」动作（验证来源快照与当前频道列表完好）
+  - 刷新后元数据不全的片库条目（不臆造详情、不误用当前快照、保留事件撤销）
+  - 快照过期 `404 SNAPSHOT_NOT_FOUND` 处理（禁用新反馈按钮、不污染状态、保留事件撤销）
+- **验证结果**：
+  - `npm --prefix frontend test`：**6 passed / 39 passed**
+  - `npm --prefix frontend run build`：`tsc -b && vite build` 通过（`dist/assets/index-C-BVhOy6.css` 40.09 kB、`dist/assets/index-TE3wHN3R.js` 311.80 kB）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`

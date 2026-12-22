@@ -220,6 +220,12 @@ export function ItemDetailDrawer({
               </button>
             </div>
 
+            {!snapshotId && (
+              <p className="detail-unavailable" data-testid="detail-snapshot-unavailable">
+                当前作品缺少有效列表快照，暂不支持提交新反馈；已有记录仍可撤销。
+              </p>
+            )}
+
             {(activeSaveEventId || activeLikeEventId) && (
               <div className="detail-undo-row">
                 {activeSaveEventId && (
