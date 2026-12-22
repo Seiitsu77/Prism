@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  Calendar,
   Check,
   Clock,
   FastForward,
@@ -8,97 +9,197 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { DirectFeedbackAction, Domain, Item } from '../types/contract';
+import type { MediaPresentationMetadata } from '../types/presentation';
+import { uniqueTags } from '../presentation/mediaMetadata';
 import { ItemArtwork } from './ItemArtwork';
 
 interface RecommendationCardProps {
   item: Item;
   rank: number;
   domain: Domain;
+  metadata: MediaPresentationMetadata | null;
   snapshotId: string | null;
   busy: boolean;
   isSaved: boolean;
   isLiked: boolean;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
+  onOpenDetail: (item: Item) => void;
 }
 
 export function RecommendationCard({
   item,
   rank,
   domain,
+  metadata,
   snapshotId,
   busy,
   isSaved,
   isLiked,
   onFeedback,
+  onOpenDetail,
 }: RecommendationCardProps) {
-  const safeScore = Number.isFinite(item.score) ? Math.max(0, Math.min(1, item.score)) : 0;
-  const scorePct = Math.round(safeScore * 100);
   const actionsDisabled = busy || !snapshotId;
+  const isAnime = domain === 'anime';
+
+  const genres = uniqueTags(metadata?.genres);
+  const themes = uniqueTags(metadata?.themes);
+  const evidenceTags = uniqueTags(item.evidence);
+
+  // Domain-differentiated metadata emphasis:
+  // Anime emphasizes episode count, themes, and series info.
+  // Movie emphasizes runtime, genres, and release year.
+  const secondaryMetaParts: string[] = [];
+  if (isAnime) {
+    if (metadata?.series_info) secondaryMetaParts.push(metadata.series_info);
+    if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
+  } else {
+    if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
+    if (item.minutes != null) secondaryMetaParts.push(`${item.minutes} 分钟`);
+  }
 
   return (
     <article
       className={`rec-card rec-card--${domain}`}
       data-testid={`rec-card-${item.item_key}`}
-      style={{ animationDelay: `${Math.min(rank - 1, 5) * 60}ms` }}
+      style={{ animationDelay: `${Math.min(rank - 1, 5) * 45}ms` }}
     >
-      <div className="rec-artwork">
-        <span className="rec-rank-badge mono-num">#{rank}</span>
+      <button
+        type="button"
+        className="rec-artwork-btn"
+        onClick={() => onOpenDetail(item)}
+        aria-label={`查看《${item.title}》详情`}
+      >
+        <div className="rec-artwork">
+          <span className="rec-rank-badge mono-num">#{rank}</span>
 
-        {domain === 'anime' && item.episodes != null && (
-          <span className="rec-metric-badge mono-num">
-            <Layers size={11} />
-            {item.episodes} 集
-          </span>
-        )}
-        {domain === 'movie' && item.minutes != null && (
-          <span className="rec-metric-badge mono-num">
-            <Clock size={11} />
-            {item.minutes} 分钟
-          </span>
-        )}
+          <div className="rec-corner-badges">
+            {isSaved && (
+              <span className="rec-state-badge" title="已收藏">
+                <Bookmark size={10} fill="currentColor" />
+                已收藏
+              </span>
+            )}
+            {isLiked && (
+              <span className="rec-state-badge rec-state-badge--like" title="已喜欢">
+                <Heart size={10} fill="currentColor" />
+                已喜欢
+              </span>
+            )}
+            {isAnime && item.episodes != null && (
+              <span className="rec-metric-badge mono-num">
+                <Layers size={11} />
+                {item.episodes} 集
+              </span>
+            )}
+            {!isAnime && item.minutes != null && (
+              <span className="rec-metric-badge mono-num">
+                <Clock size={11} />
+                {item.minutes} 分钟
+              </span>
+            )}
+          </div>
 
-        <ItemArtwork itemKey={item.item_key} domain={domain} title={item.title} />
-      </div>
+          <ItemArtwork
+            posterKind={metadata?.poster_kind}
+            domain={domain}
+            title={item.title}
+          />
+        </div>
+      </button>
 
       <div className="rec-body">
         <div className="rec-head">
-          <div>
-            <h3 className="rec-title">{item.title}</h3>
-            <div className="rec-key">
-              {domain === 'anime' ? '动漫精选' : '电影精选'}
-              {item.episodes != null && domain === 'anime' ? ` · 全 ${item.episodes} 集` : ''}
-              {item.minutes != null && domain === 'movie' ? ` · 片长 ${item.minutes} 分钟` : ''}
+          <div className="rec-head-copy">
+            <button
+              type="button"
+              className="rec-title-btn"
+              onClick={() => onOpenDetail(item)}
+            >
+              <h3 className="rec-title">{item.title}</h3>
+            </button>
+
+            {metadata?.original_title && (
+              <div className="rec-original-title" title={metadata.original_title}>
+                {metadata.original_title}
+              </div>
+            )}
+
+            <div className="rec-meta-line">
+              {isAnime ? (
+                <>
+                  <span>{metadata?.series_info ?? '动漫'}</span>
+                  {item.episodes != null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="mono-num">全 {item.episodes} 集</span>
+                    </>
+                  )}
+                  {metadata?.release_year && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="mono-num">{metadata.release_year}</span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {metadata?.release_year ? (
+                    <span className="rec-meta-inline mono-num">
+                      <Calendar size={11} />
+                      {metadata.release_year}
+                    </span>
+                  ) : (
+                    <span>电影</span>
+                  )}
+                  {item.minutes != null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="mono-num">{item.minutes} 分钟</span>
+                    </>
+                  )}
+                </>
+              )}
             </div>
           </div>
-          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-            <div className="score-val mono-num">{safeScore.toFixed(2)}</div>
-            <div style={{ fontSize: 10, color: 'var(--ink-faint)' }}>频道内评分</div>
-          </div>
         </div>
 
-        <div className="score-block" aria-label={`频道内匹配评分 ${scorePct}%`}>
-          <div className="score-row">
-            <span>匹配度光谱</span>
-            <span className="mono-num">{scorePct}%</span>
+        {/* Domain-specific tags (shown only when available) */}
+        {isAnime && themes.length > 0 && (
+          <div className="meta-tag-row" aria-label="主题">
+            {themes.map((theme) => (
+              <span key={theme} className="meta-tag">
+                {theme}
+              </span>
+            ))}
           </div>
-          <div className="score-track">
-            <div className="score-fill" style={{ width: `${scorePct}%` }} />
-          </div>
-        </div>
+        )}
 
-        <div className="evidence-row">
-          <span className="evidence-label">匹配依据</span>
-          {item.evidence.length > 0 ? (
-            item.evidence.map((ev) => (
+        {!isAnime && genres.length > 0 && (
+          <div className="meta-tag-row" aria-label="类型">
+            {genres.map((genre) => (
+              <span key={genre} className="meta-tag">
+                {genre}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Grounded Recommendation Evidence (no ranking score or percentage) */}
+        {evidenceTags.length > 0 && (
+          <div className="evidence-row">
+            <span className="evidence-label">推荐依据</span>
+            {evidenceTags.map((ev) => (
               <span key={ev} className="evidence-chip">
                 <Sparkles size={10} />
                 {ev}
               </span>
-            ))
-          ) : (
-            <span className="evidence-label">暂无补充依据</span>
-          )}
-        </div>
+            ))}
+          </div>
+        )}
+
+        {secondaryMetaParts.length === 0 && evidenceTags.length === 0 && (
+          <p className="rec-subtle-empty">点击卡片查看推荐说明与可用信息。</p>
+        )}
 
         <div className="rec-actions" role="group" aria-label={`${item.title} 操作`}>
           <button

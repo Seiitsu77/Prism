@@ -16,6 +16,8 @@ import type {
   PrismApiError,
   SessionState,
 } from '../types/contract';
+import type { MetadataProvider } from '../types/presentation';
+import { DOMAIN_REGISTRY } from '../presentation/domainRegistry';
 import { FilterBar } from './FilterBar';
 import { RecommendationCard } from './RecommendationCard';
 import { PrismLogo } from './PrismLogo';
@@ -30,9 +32,11 @@ interface DashboardViewProps {
   feedbackHistory: FeedbackRecord[];
   activeEventIds: string[];
   isServerFeedback: boolean;
+  metadataProvider: MetadataProvider | null;
   onUpdateFilters: (next: Filters) => void;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onUndoEvent: (eventId: string) => void;
+  onOpenDetail: (item: Item) => void;
   onRefreshSession: () => void;
   onRetry: () => void;
   onDismissError: () => void;
@@ -108,22 +112,19 @@ export function DashboardView({
   feedbackHistory,
   activeEventIds,
   isServerFeedback,
+  metadataProvider,
   onUpdateFilters,
   onFeedback,
   onUndoEvent,
+  onOpenDetail,
   onRefreshSession,
   onRetry,
   onDismissError,
   onOpenAssistant,
 }: DashboardViewProps) {
   const { domain } = session.filters;
+  const descriptor = DOMAIN_REGISTRY[domain];
   const isAnime = domain === 'anime';
-
-  const heroTitle = isAnime ? '动漫棱镜空间' : '电影放映空间';
-  const heroEyebrow = isAnime ? 'ANIME SPECTRUM · CYAN × IRIS' : 'MOVIE SPECTRUM · AMBER × INDIGO';
-  const heroSubtitle = isAnime
-    ? '青蓝与虹紫折射的纵幅画廊布局。按集数筛选作品，切换至电影时自动保留共享主题。'
-    : '琥珀与靛蓝交织的宽银幕片单布局。按片长挑选影片，跨频道探索无需重复描述偏好。';
 
   const hasFilters =
     session.filters.themes.length > 0 ||
@@ -134,34 +135,34 @@ export function DashboardView({
 
   return (
     <div className="prism-main-inner">
-      {/* Domain Hero */}
-      <section className="domain-hero" aria-label={heroTitle}>
+      {/* Domain Hero — restrained editorial header */}
+      <section className="domain-hero" aria-label={descriptor.heroTitle}>
         <div className="domain-hero-top">
           <div>
             <div className="domain-eyebrow">
               {isAnime ? <Sparkles size={12} /> : <Film size={12} />}
-              <span>{heroEyebrow}</span>
+              <span>{descriptor.eyebrow}</span>
             </div>
-            <h1 className="domain-title">{heroTitle}</h1>
-            <p className="domain-subtitle">{heroSubtitle}</p>
+            <h1 className="domain-title">{descriptor.heroTitle}</h1>
+            <p className="domain-subtitle">{descriptor.heroSubtitle}</p>
           </div>
 
-          <div className="telemetry-strip" aria-label="当前频道摘要">
-            <div className="telemetry-cell">
-              <span className="telemetry-label">当前推荐</span>
-              <span className="telemetry-value mono-num" data-testid="candidate-count">
+          <div className="summary-inline" aria-label="当前频道摘要">
+            <div className="summary-pill">
+              <span className="summary-pill-label">当前推荐</span>
+              <span className="summary-pill-value mono-num" data-testid="candidate-count">
                 {session.items.length}
               </span>
             </div>
-            <div className="telemetry-cell">
-              <span className="telemetry-label">已收藏</span>
-              <span className="telemetry-value mono-num" data-testid="saved-count">
+            <div className="summary-pill">
+              <span className="summary-pill-label">已收藏</span>
+              <span className="summary-pill-value mono-num" data-testid="saved-count">
                 {savedKeys.length}
               </span>
             </div>
-            <div className="telemetry-cell">
-              <span className="telemetry-label">已喜欢</span>
-              <span className="telemetry-value mono-num" data-testid="liked-count">
+            <div className="summary-pill">
+              <span className="summary-pill-label">已喜欢</span>
+              <span className="summary-pill-value mono-num" data-testid="liked-count">
                 {likedKeys.length}
               </span>
             </div>
@@ -219,14 +220,14 @@ export function DashboardView({
         <h2 className="section-title">
           <span>{isAnime ? '动漫推荐画廊' : '电影银幕片单'}</span>
           <span className="status-pill" style={{ fontSize: 10, padding: '2px 9px' }}>
-            {isAnime ? '纵幅网格' : '宽银幕列表'}
+            {descriptor.layoutLabel}
           </span>
         </h2>
         <span className="section-meta">
           {loading
-            ? '正在折射匹配结果…'
+            ? '正在更新推荐…'
             : session.items.length > 0
-              ? `共 ${session.items.length} 部符合当前偏好`
+              ? `共 ${session.items.length} 部符合当前偏好 · 点击卡片查看详情`
               : '等待筛选或对话指令'}
         </span>
       </div>
@@ -249,13 +250,13 @@ export function DashboardView({
                 className="skeleton-shimmer"
                 style={{
                   width: '100%',
-                  minHeight: isAnime ? 220 : 196,
+                  minHeight: isAnime ? 210 : 196,
                 }}
               />
               <div className="rec-body">
                 <div className="skeleton-shimmer" style={{ height: 22, width: '62%', borderRadius: 8 }} />
                 <div className="skeleton-shimmer" style={{ height: 12, width: '40%', borderRadius: 6 }} />
-                <div className="skeleton-shimmer" style={{ height: 6, width: '100%', borderRadius: 99 }} />
+                <div className="skeleton-shimmer" style={{ height: 22, width: '32%', borderRadius: 99 }} />
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                   <div className="skeleton-shimmer" style={{ height: 32, flex: 1, borderRadius: 8 }} />
                   <div className="skeleton-shimmer" style={{ height: 32, flex: 1, borderRadius: 8 }} />
@@ -275,7 +276,7 @@ export function DashboardView({
           </h3>
           <p className="empty-desc">
             {!hasFilters
-              ? '在右侧 Prism 助手描述你想看的主题与时长，或使用上方筛选快速开始。'
+              ? descriptor.emptyPrompt
               : '你想放宽哪一条限制？调整主题或时长上限后将立即为你更新推荐。'}
           </p>
           <div className="empty-actions">
@@ -345,18 +346,20 @@ export function DashboardView({
               item={item}
               rank={idx + 1}
               domain={domain}
+              metadata={metadataProvider ? metadataProvider(item) : null}
               snapshotId={session.snapshot_id}
               busy={loading}
               isSaved={savedKeys.includes(item.item_key)}
               isLiked={likedKeys.includes(item.item_key)}
               onFeedback={onFeedback}
+              onOpenDetail={onOpenDetail}
             />
           ))}
         </div>
       )}
 
-      {/* User-friendly Recent Actions Panel (no raw IDs or JSON dumps) */}
-      <section className="inspector-grid" aria-label="近期操作与频道说明">
+      {/* Compact Recent Actions Section (no raw IDs or JSON dumps) */}
+      <section className="inspector-grid" aria-label="近期操作">
         <div className="inspector-card">
           <h3 className="inspector-title">
             <History size={13} />
@@ -380,7 +383,7 @@ export function DashboardView({
                     className={`event-row ${ev.undone ? 'is-undone' : ''}`}
                     data-testid={`activity-row-${ev.event_id}`}
                   >
-                    <span>
+                    <span className="event-row-text">
                       {ACTION_LABELS[ev.action]}
                       {ev.item_title ? `《${ev.item_title}》` : ''}
                     </span>
@@ -405,19 +408,6 @@ export function DashboardView({
               })}
             </div>
           )}
-        </div>
-
-        <div className="inspector-card">
-          <h3 className="inspector-title">
-            <Sparkles size={13} />
-            <span>跨频道推荐原则</span>
-          </h3>
-          <p className="mock-popover-sub" style={{ lineHeight: 1.65 }}>
-            切换动漫与电影频道时会自动保留当前主题偏好，并移除另一频道的集数或片长限制。
-          </p>
-          <p className="mock-popover-sub" style={{ lineHeight: 1.65 }}>
-            已看与收藏不等同于喜欢；跳过仅用于当前会话过滤。不同频道中的作品记录相互独立，互不影响。
-          </p>
         </div>
       </section>
     </div>

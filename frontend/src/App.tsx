@@ -15,17 +15,26 @@ import type {
   ServerFeedbackState,
   SessionState,
 } from './types/contract';
+import type { LibraryEntryView, MetadataProvider } from './types/presentation';
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
+import { parseDomainFromItemKey } from './presentation/domainRegistry';
+import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
 import { DashboardView } from './components/DashboardView';
 import { AssistantPanel } from './components/AssistantPanel';
+import { ItemDetailDrawer } from './components/ItemDetailDrawer';
+import { LibraryDrawer } from './components/LibraryDrawer';
 
 interface AppProps {
   client?: PrismApiClient;
   /** Override dev simulation popover visibility (defaults to true only in mock mode). */
   showDevTools?: boolean;
+  /** Optional frontend presentation metadata provider. Defaults to synthetic fixtures in mock mode ONLY. */
+  metadataProvider?: MetadataProvider | null;
+  /** Optional loading indicator for future asynchronous metadata integration. */
+  metadataLoading?: boolean;
 }
 
 type PendingRetryAction =
@@ -110,8 +119,20 @@ function deriveFallbackState(history: FeedbackRecord[]): {
   };
 }
 
-export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
+export function App({
+  client = defaultPrismClient,
+  showDevTools,
+  metadataProvider,
+  metadataLoading = false,
+}: AppProps) {
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
+  // Never fabricate metadata on real HTTP mode unless caller explicitly supplies a provider.
+  const effectiveMetadataProvider: MetadataProvider | null =
+    metadataProvider !== undefined
+      ? metadataProvider
+      : client.mode === 'mock'
+        ? syntheticMockMetadataProvider
+        : null;
 
   const [session, setSession] = useState<SessionState>(INITIAL_SESSION);
   const [loading, setLoading] = useState<boolean>(true);
@@ -119,6 +140,8 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
   const [faultMode, setFaultMode] = useState<MockFaultMode>('none');
   const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [detailItem, setDetailItem] = useState<Item | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
 
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
@@ -128,6 +151,7 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
   const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
+  const [knownItemsMap, setKnownItemsMap] = useState<Record<string, Item>>({});
 
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
@@ -164,6 +188,65 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
     }));
   }, [serverFeedback, feedbackHistory]);
 
+  const libraryEntries: LibraryEntryView[] = useMemo(() => {
+    const keys = Array.from(new Set([...savedKeys, ...likedKeys]));
+    const activeList = displayedHistory.filter(
+      (ev) => !ev.undone && ev.action !== 'undo' && activeEventIds.includes(ev.event_id),
+    );
+
+    return keys.map((itemKey) => {
+      const currentItem =
+        session.items.find((it) => it.item_key === itemKey) ?? knownItemsMap[itemKey];
+      const saveEvents = activeList.filter(
+        (ev) => ev.item_key === itemKey && ev.action === 'save',
+      );
+      const likeEvents = activeList.filter(
+        (ev) => ev.item_key === itemKey && ev.action === 'like',
+      );
+      const fallbackTitle =
+        saveEvents[saveEvents.length - 1]?.item_title ??
+        likeEvents[likeEvents.length - 1]?.item_title;
+
+      return {
+        item_key: itemKey,
+        domain: parseDomainFromItemKey(itemKey),
+        // Never fabricate a title if neither items nor server active_events provide one.
+        title: currentItem?.title ?? fallbackTitle,
+        item: currentItem,
+        isSaved: savedKeys.includes(itemKey),
+        isLiked: likedKeys.includes(itemKey),
+        saveEventIds: saveEvents.map((ev) => ev.event_id),
+        likeEventIds: likeEvents.map((ev) => ev.event_id),
+      };
+    });
+  }, [activeEventIds, displayedHistory, knownItemsMap, likedKeys, savedKeys, session.items]);
+
+  const libraryCount = libraryEntries.length;
+
+  const detailSaveEventId = useMemo(() => {
+    if (!detailItem) return undefined;
+    const matches = displayedHistory.filter(
+      (ev) =>
+        !ev.undone &&
+        ev.action === 'save' &&
+        ev.item_key === detailItem.item_key &&
+        activeEventIds.includes(ev.event_id),
+    );
+    return matches.length > 0 ? matches[matches.length - 1].event_id : undefined;
+  }, [activeEventIds, detailItem, displayedHistory]);
+
+  const detailLikeEventId = useMemo(() => {
+    if (!detailItem) return undefined;
+    const matches = displayedHistory.filter(
+      (ev) =>
+        !ev.undone &&
+        ev.action === 'like' &&
+        ev.item_key === detailItem.item_key &&
+        activeEventIds.includes(ev.event_id),
+    );
+    return matches.length > 0 ? matches[matches.length - 1].event_id : undefined;
+  }, [activeEventIds, detailItem, displayedHistory]);
+
   const showToast = useCallback((text: string, eventId?: string) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -196,6 +279,16 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
       }
       return next;
     });
+    if (next.items.length > 0) {
+      // Pure in-memory session cache for currently observed items (no localStorage).
+      setKnownItemsMap((prev) => {
+        const merged = { ...prev };
+        for (const item of next.items) {
+          merged[item.item_key] = item;
+        }
+        return merged;
+      });
+    }
     if (next.feedback) {
       // Server feedback is authoritative: replace wholesale instead of merging.
       setServerFeedback(sanitizeServerFeedback(next.feedback));
@@ -652,6 +745,9 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
     setHasLastFeedback(false);
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
+    setKnownItemsMap({});
+    setDetailItem(null);
+    setLibraryOpen(false);
     setError(null);
     setPendingRetry(null);
     setFeedbackHistory([]);
@@ -680,9 +776,15 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
         busy={loading}
         faultMode={faultMode}
         assistantOpen={assistantOpen}
+        libraryCount={libraryCount}
+        libraryOpen={libraryOpen}
         canDuplicateTest={hasLastFeedback}
         onDomainSwitch={handleDomainSwitch}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
+        onOpenLibrary={() => {
+          setDetailItem(null);
+          setLibraryOpen(true);
+        }}
         onSetFaultMode={handleSetFaultMode}
         onRefreshSession={() => void refreshSession()}
         onResetSession={handleResetSession}
@@ -690,7 +792,11 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
         onSendSamplePrompt={handleSendMessage}
       />
 
-      <div className={`prism-body ${assistantOpen ? '' : 'is-assistant-collapsed'}`}>
+      <div
+        className={`prism-body ${assistantOpen ? '' : 'is-assistant-collapsed'} ${
+          mobileDrawerOpen ? 'has-mobile-drawer' : ''
+        }`}
+      >
         <main
           ref={mainScrollRef}
           className="prism-main"
@@ -707,9 +813,14 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
             feedbackHistory={displayedHistory}
             activeEventIds={activeEventIds}
             isServerFeedback={serverFeedback !== null}
+            metadataProvider={effectiveMetadataProvider}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
+            onOpenDetail={(item) => {
+              setLibraryOpen(false);
+              setDetailItem(item);
+            }}
             onRefreshSession={() => void refreshSession()}
             onRetry={handleRetry}
             onDismissError={() => setError(null)}
@@ -744,18 +855,54 @@ export function App({ client = defaultPrismClient, showDevTools }: AppProps) {
       </div>
 
       {/* Mobile Floating Assistant Trigger */}
-      <button
-        type="button"
-        className="mobile-assistant-fab"
-        onClick={() => {
-          setAssistantOpen(true);
-          setMobileDrawerOpen(true);
+      {!mobileDrawerOpen && (
+        <button
+          type="button"
+          className="mobile-assistant-fab"
+          onClick={() => {
+            setAssistantOpen(true);
+            setMobileDrawerOpen(true);
+          }}
+          aria-label="打开 Prism 助手"
+        >
+          <MessageSquareText size={16} style={{ color: 'var(--accent-primary)' }} />
+          <span>Prism 助手</span>
+        </button>
+      )}
+
+      {/* Accessible Item Detail Drawer */}
+      <ItemDetailDrawer
+        item={detailItem}
+        metadata={
+          detailItem && effectiveMetadataProvider
+            ? effectiveMetadataProvider(detailItem)
+            : null
+        }
+        metadataLoading={metadataLoading}
+        filters={session.filters}
+        snapshotId={session.snapshot_id}
+        busy={loading}
+        isSaved={detailItem ? savedKeys.includes(detailItem.item_key) : false}
+        isLiked={detailItem ? likedKeys.includes(detailItem.item_key) : false}
+        activeSaveEventId={detailSaveEventId}
+        activeLikeEventId={detailLikeEventId}
+        onClose={() => setDetailItem(null)}
+        onFeedback={handleCardFeedback}
+        onUndoEvent={handleUndoEvent}
+      />
+
+      {/* Lightweight Personal Library Drawer */}
+      <LibraryDrawer
+        isOpen={libraryOpen}
+        entries={libraryEntries}
+        busy={loading}
+        onClose={() => setLibraryOpen(false)}
+        onOpenDetail={(item) => {
+          setLibraryOpen(false);
+          setDetailItem(item);
         }}
-        aria-label="打开 Prism 助手"
-      >
-        <MessageSquareText size={16} style={{ color: 'var(--accent-primary)' }} />
-        <span>Prism 助手</span>
-      </button>
+        onUndoEvent={handleUndoEvent}
+      />
 
       {/* Floating Feedback / Undo Toast */}
       {toast && (

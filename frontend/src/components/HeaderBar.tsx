@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   CopyCheck,
   Film,
   FlaskConical,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Domain, MockFaultMode, SessionState } from '../types/contract';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
+import { DOMAIN_REGISTRY, SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
@@ -21,9 +23,12 @@ interface HeaderBarProps {
   busy: boolean;
   faultMode: MockFaultMode;
   assistantOpen: boolean;
+  libraryCount: number;
+  libraryOpen: boolean;
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
   onToggleAssistant: () => void;
+  onOpenLibrary: () => void;
   onSetFaultMode: (mode: MockFaultMode) => void;
   onRefreshSession: () => void;
   onResetSession: () => void;
@@ -48,9 +53,12 @@ export function HeaderBar({
   busy,
   faultMode,
   assistantOpen,
+  libraryCount,
+  libraryOpen,
   canDuplicateTest,
   onDomainSwitch,
   onToggleAssistant,
+  onOpenLibrary,
   onSetFaultMode,
   onRefreshSession,
   onResetSession,
@@ -79,39 +87,50 @@ export function HeaderBar({
         </div>
         <div className="prism-brand-copy">
           <span className="prism-wordmark">PRISM</span>
-          <span className="prism-tagline">光栅多领域娱乐空间</span>
+          <span className="prism-tagline">个性化娱乐发现空间</span>
         </div>
       </div>
 
       <nav className="domain-switcher" role="tablist" aria-label="频道切换">
         <div className="domain-switcher-thumb" data-active={domain} aria-hidden="true" />
-        <button
-          type="button"
-          role="tab"
-          aria-selected={domain === 'anime'}
-          className="domain-tab"
-          onClick={() => {
-            if (domain !== 'anime') onDomainSwitch('anime');
-          }}
-        >
-          <Sparkles size={14} />
-          <span>动漫</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={domain === 'movie'}
-          className="domain-tab"
-          onClick={() => {
-            if (domain !== 'movie') onDomainSwitch('movie');
-          }}
-        >
-          <Film size={14} />
-          <span>电影</span>
-        </button>
+        {SUPPORTED_DOMAINS.map((domainId) => {
+          const descriptor = DOMAIN_REGISTRY[domainId];
+          return (
+            <button
+              key={domainId}
+              type="button"
+              role="tab"
+              aria-selected={domain === domainId}
+              className="domain-tab"
+              onClick={() => {
+                if (domain !== domainId) onDomainSwitch(domainId);
+              }}
+            >
+              {domainId === 'anime' ? <Sparkles size={14} /> : <Film size={14} />}
+              <span>{descriptor.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <div className="prism-header-actions">
+        <button
+          type="button"
+          className={`icon-btn ${libraryOpen ? 'is-active' : ''}`}
+          aria-pressed={libraryOpen}
+          aria-label="打开我的片库"
+          data-testid="open-library-btn"
+          onClick={onOpenLibrary}
+        >
+          <Bookmark size={14} />
+          <span className="header-btn-text">片库</span>
+          {libraryCount > 0 && (
+            <span className="header-count-pill mono-num" data-testid="library-count-pill">
+              {libraryCount}
+            </span>
+          )}
+        </button>
+
         {showDevTools && (
           <div className="mock-menu-anchor" ref={menuRef}>
             <button
