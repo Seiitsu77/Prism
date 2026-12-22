@@ -1,4 +1,4 @@
-# Phase 2.1 媒体模型与接入边界
+# Phase 2.1.1 媒体模型与接入边界
 
 ## 内部记录
 
@@ -25,6 +25,7 @@ python -m ml.ingest bangumi .\subject.jsonlines --snapshot approved-archive-1
 python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1
 python -m ml.ingest movielens .\movies.csv --snapshot research-32m
 python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --after 100
+python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --database
 ```
 
 - 合成 JSONL 每行一个构造参数对象，例如 `{"item_key":"movie:synthetic:8","title":"光之匣","tags":["谜题"],"minutes":98}`。合成来源限 demo、synthetic、test。仅对原创合成字段启用语义文本。
@@ -33,6 +34,14 @@ python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --a
 - MovieLens 只读取表头严格为 `movieId,title,genres` 的 UTF-8 CSV。末尾括号年份与片名拆开。输出研究专用 ResearchMovie，带 research_only 标记，不能作为 Media 使用。保持独立目录、访问权限和保留策略，不接入公开 CatalogProvider。
 - 诊断只输出逻辑记录号与问题类别到标准错误。记录号从 1 开始，CSV 不计表头。首次有效键胜出，重复或坏行不覆盖，已知非动画条目跳过。正常退出 0，重复或坏行退出 1，文件、表头、致命 CSV 格式或参数问题退出 2。失败时可能已经流出部分结果，核对后才能发布完整批次。
 - 增量设计以不可变文件、来源、snapshot、模式版本和最后已确认逻辑记录号为检查点。`--after N` 重扫前 N 条重建去重集合，仅发出后续记录，内存随不同键数增长。调用方应核验文件摘要并原子保存进度。换快照从头读取，以来源和键对比变化，在暂存区处理新增、更新与删除。当前没有持久写入或自动删除。
+
+## 数据库导出
+
+默认 `Media.record()` 与 CLI 保留原始记录中的零时长、JSON 字符串和未分类关联。`Media.to_database_record()` 与 CLI 的 `--database` 输出可直接序列化的 `media_items` 列值，按 API 分支提交 `6421fb2` 的迁移 0001 核对，不连接或写入数据库。数据库负责时间戳，API 团队负责实际导入、事务及授权检查。
+
+- 未知和零集数、分钟数输出 JSON null，正数不变。原始零值在 `provenance.raw_durations` 另存。评分次数为 0 时保持 0。
+- `metadata_json` 解析为对象，缺省为 `{}`。`creators` 和各个文本数组输出列表。保留来源及外部编号，`provenance` 保留 snapshot 与 semantic_fields，补充 dataset（来源名）与 source_revision（调用方提供的 snapshot）。传入可追溯的来源修订号。
+- 不导出 semantic_text 列。未分类的关联键放在 `provenance.untyped_relations`。没有明确方向和关系词时不生成 `media_relations` 行。MovieLens 研究记录不能使用数据库导出模式。
 
 ## 推荐接口
 
@@ -47,11 +56,13 @@ python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --a
 | ScoringStrategy | Media → Score(value, evidence) | 默认 prior 保留示例顺序。TagSimilarity 对兴趣集合与作品标签集合计算 Jaccard，空并集得 0。证据只保留实际命中的类型、主题和标签 |
 | RerankingStrategy | 有序 Hit 列表 → Hit 迭代器 | 默认原序。distinct_families 按系列保留首个合格作品，不合并系列未知项。未来 MMR 若改变顺序，须先处理 v2 对分数顺序的约束 |
 
-检索后重新检查频道、完整排除键、长度和主题。非空主题要求至少一个精确命中。重复键保留最高分，同键同分保留首条。按分数降序、完整键升序，随后可选系列筛选，再截断。当前只把满足 v2 排序的策略用于公开接口。
+检索后重新检查频道、完整排除键、长度和主题。`match_themes` 在 themes、genres、tags 的并集中做 NFC 与空白规范化后的精确匹配，保留大小写，不查标题或简介，不推断同义词。三个字段保持独立。非空主题至少命中一个，证据只列实际命中的请求词，去重后按码点排序。无主题过滤时，评分器证据也必须存在于上述字段中。重复键保留最高分，同键同分保留首条。按分数降序、完整键升序，随后可选系列筛选，再截断。当前只把满足 v2 排序的策略用于公开接口。
+
+API 可从 `backend.domains` 导入 `MODEL_VERSION`，将公开排序规则与内置目录版本 `prism-prior-2.1.1` 记入快照。改变这些规则或目录时显式更新常量，独立于 schema_version 和每批来源修订号。公开 items 结构不变。
 
 ## PostgreSQL 与 pgvector 提案
 
-以下是交接给 Claude Code 的设计建议，尚未建表或修改 API。
+以下保留早期设计建议供讨论。实际导出以本页“数据库导出”所述迁移为准。推荐模块不建表或修改 API。
 
 | 建议表 | 键、列及边界 |
 | --- | --- |

@@ -136,6 +136,28 @@ class Media:
     def record(self) -> dict:
         return asdict(self)
 
+    def to_database_record(self) -> dict:
+        """JSON-compatible media_items values, without mutating the source record."""
+        row = self.record()
+        # Neither generated text nor untyped links are media_items columns.
+        del row["semantic_text"]
+        relations = row.pop("relations")
+        provenance = row["provenance"]
+        provenance["dataset"] = self.source
+        provenance["source_revision"] = self.provenance.snapshot
+        provenance["semantic_fields"] = list(self.provenance.semantic_fields)
+        if relations:
+            provenance["untyped_relations"] = list(relations)
+        for name in ("episodes", "minutes"):
+            if row[name] == 0:
+                provenance.setdefault("raw_durations", {})[name] = 0
+                row[name] = None
+        row["metadata_json"] = json.loads(self.metadata_json) if self.metadata_json else {}
+        for name in ("alternative_titles", "genres", "themes", "tags", "creators",
+                     "studios", "platforms"):
+            row[name] = list(row[name])
+        return row
+
 
 def build_semantic_text(item: Media) -> str | None:
     """Stable field order. Neither input records nor free-form JSON grant permission."""

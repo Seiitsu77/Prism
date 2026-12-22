@@ -6,7 +6,7 @@ from math import isfinite
 from typing import NamedTuple, Protocol
 
 from .catalog import CatalogProvider
-from .media import Media
+from .media import Media, clean
 
 LENGTH_FIELDS = {"anime": "episodes", "movie": "minutes"}
 
@@ -34,6 +34,14 @@ def prior(item: Media) -> Score:
 
 def features(item: Media) -> frozenset[str]:
     return frozenset(item.themes + item.genres + item.tags)
+
+
+def match_themes(item: Media, requested: Iterable[str]) -> tuple[str, ...]:
+    """Return exact catalog labels using the same NFC and whitespace rules as Media."""
+    if not requested:
+        return ()
+    matches = features(item).intersection(clean(label) for label in requested)
+    return tuple(sorted(matches))
 
 
 @dataclass(frozen=True)
@@ -92,7 +100,7 @@ def rank(
         length = getattr(item, length_field)
         if maximum is not None and (not length or length > maximum):
             continue
-        matched = themes.intersection(item.themes)
+        matched = match_themes(item, themes)
         if themes and not matched:
             continue
         result = score(item)
@@ -100,8 +108,8 @@ def rank(
             raise ValueError("non-finite recommendation score")
         if key in best and best[key].score.value >= result.value:
             continue
-        evidence = matched | (set(result.evidence) & features(item))
-        best[key] = Hit(item, Score(result.value, tuple(sorted(evidence))))
+        evidence = matched or match_themes(item, result.evidence)
+        best[key] = Hit(item, Score(result.value, evidence))
 
     ordered = sorted(best.values(), key=lambda h: (-h.score.value, h.item.item_key))
     selected = rerank(ordered) if rerank is not None else ordered

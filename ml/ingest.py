@@ -9,6 +9,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
+from backend.domains.media import Media
+
 from .adapters import ADAPTERS, MovieLensAdapter
 
 
@@ -29,9 +31,11 @@ def _rows(stream: TextIO, source: str) -> Iterator[tuple[int, dict | None]]:
 
 def ingest(
     stream: TextIO, *, source: str, snapshot: str, output: TextIO, errors: TextIO,
-    after: int = 0,
+    after: int = 0, database: bool = False,
 ) -> Counter:
     """Resume an immutable snapshot by rebuilding the seen-key set through 'after'."""
+    if database and source == "movielens":
+        raise ValueError("MovieLens is research-only")
     seen: set[str] = set()
     stats = Counter(accepted=0, duplicate=0, malformed=0, skipped=0)
     adapter = ADAPTERS[source]
@@ -52,7 +56,13 @@ def ingest(
                 seen.add(record.item_key)
                 issue = "accepted"
                 if number > after:
-                    print(json.dumps(record.record(), ensure_ascii=False, sort_keys=True,
+                    if database:
+                        if not isinstance(record, Media):
+                            raise ValueError("expected catalog media")
+                        payload = record.to_database_record()
+                    else:
+                        payload = record.record()
+                    print(json.dumps(payload, ensure_ascii=False, sort_keys=True,
                                      allow_nan=False), file=output)
         if number > after:
             stats[issue] += 1
@@ -69,14 +79,18 @@ def main() -> int:
     parser.add_argument("path", type=Path)
     parser.add_argument("--snapshot", required=True, help="immutable source revision")
     parser.add_argument("--after", type=int, default=0, help="last processed record")
+    parser.add_argument("--database", action="store_true",
+                        help="emit normalized media_items JSONL without connecting to a database")
     args = parser.parse_args()
+    if args.database and args.source == "movielens":
+        parser.error("MovieLens is research-only and cannot be exported to media_items")
     if args.after < 0 or not args.snapshot.strip():
         parser.error("expected nonnegative offset and nonempty snapshot")
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         with args.path.open(encoding="utf-8-sig", newline="") as stream:
-            stats = ingest(stream, source=args.source, snapshot=args.snapshot,
-                           after=args.after, output=sys.stdout, errors=sys.stderr)
+            stats = ingest(stream, source=args.source, snapshot=args.snapshot, after=args.after,
+                           database=args.database, output=sys.stdout, errors=sys.stderr)
     except (OSError, csv.Error, ValueError):
         parser.error("check local file, encoding, CSV format and checkpoint")
     print(json.dumps(stats, sort_keys=True), file=sys.stderr)

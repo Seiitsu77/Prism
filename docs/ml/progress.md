@@ -1,3 +1,41 @@
+# Phase 2.1.1 · 主题匹配与媒体导出兼容性
+
+起点为 `feature/recommendation` 的 `b9855bd`，工作区干净。修改前用两条自建记录复现了 Bangumi 标签和 TMDB 类型查询均返回空列表，以及零分钟、缺失元数据不能直接入库的问题。
+
+## 修复与集成
+
+- `backend/domains/ranking.py` 新增共享函数 `match_themes`。查询和目录采用相同的 NFC 与空白规范化。区分大小写，在独立存储的 themes、genres、tags 中任一精确命中即可入选。有主题时只展示实际命中的筛选词，没有主题时验证评分器所给的证据。没有语义扩展或模型调用。
+- `backend/domains/media.py` 的 `Media.to_database_record()` 与 `ml/ingest.py` 的 `--database` 按迁移 0001 输出 media_items 列值。零时长转空，零评分次数保留。元数据和创建者分别导出为对象和列表。保留来源、修订号、原始零时长与未分类关联键，不推断关系或写关联表。原始记录不变，MovieLens 拒绝数据库导出。
+- `backend/domains/__init__.py` 暴露 `MODEL_VERSION = "prism-prior-2.1.1"` 供快照记录，v2 items 不加字段。API 团队按[模式说明](schema.md)接入版本和导出结果。当前没有共享契约修改请求。
+- `tests/ml/test_compatibility.py` 增加 8 项回归测试，包含从两个真实适配器到公开 recommend 的合成记录、限制条件、证据、版本、导出列、命令行及研究记录隔离。另更新 `docs/ml/schema.md` 和本报告。
+
+## 复现记录
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch --no-tags --no-recurse-submodules origin main:refs/remotes/origin/main feature/recommendation:refs/remotes/origin/feature/recommendation
+git fetch --no-write-fetch-head --no-tags --no-recurse-submodules --refmap= origin 6421fb2f34a56ad159f56d0e20e7ab09da38f2af
+git show 6421fb2f34a56ad159f56d0e20e7ab09da38f2af:app/migrations/versions/0001_initial.py
+$env:Path = "$PWD\ml\.venv\Scripts;$env:Path"
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -S -c "import hashlib,subprocess,sys; data=subprocess.check_output([sys.executable,'-S','-m','ml.evaluate']); print(len(data),hashlib.sha256(data).hexdigest())"
+git show 6421fb2f34a56ad159f56d0e20e7ab09da38f2af:app/migrations/versions/0001_initial.py | python -S -c "import sys; from backend.domains.catalog import CATALOG; block=sys.stdin.read().split('CREATE TABLE media_items (',1)[1].split('CONSTRAINT',1)[0]; columns={line.split()[0] for line in block.splitlines() if line.strip()}-{'created_at','updated_at'}; assert columns and all(set(item.to_database_record())==columns for item in CATALOG); print(len(columns),'columns match')"
+python -S -m unittest discover -s tests/ml -p test_compatibility.py -v
+python -S -m unittest discover -s tests/ml -v
+python -m pytest -q -p no:cacheprovider tests/ml tests/agent tests/api tests/integration
+python scripts/check_scope.py
+git diff --cached --check
+git diff --cached --stat
+git diff --check origin/main...HEAD
+```
+
+35 项 ML 测试在禁用 site 加载后通过。完整 Python 套件 466 项和 59 个子测试通过，含既有 Phase 1 契约与跨频道流程。范围检查通过。改动前后本机基准输出均为 4146 字节，SHA-256 均为 `a666007d7cc2f0520a3e1df42e8ecdcb6e8f475cef1e7eb2f11897c9bd90e1a8`。
+
+首次沙箱启动 PowerShell 出现 CreateProcessWithLogonW 错误 3，获准在沙箱外重试。无测试失败。保留既有 Starlette TestClient 关于 httpx 的弃用警告。当前 main 尚无 PostgreSQL 迁移。只读对照 API 已提交的 `6421fb2`，三个合成作品的 24 个导出列名均与 media_items 一致，两个自动时间戳列由数据库生成。没有连接或写入实际数据库。下一步由集成方在迁移环境用合成数据验证插入及快照版本回读。
+
+---
+
 # Phase 2.1 · 统一媒体记录、离线适配与评估
 
 分支 `feature/recommendation` 从 `8c00b14` 干净快进至 `origin/main` 的 `7d3029e`。已确认集成提交在当前历史中。本阶段只推送本功能分支。

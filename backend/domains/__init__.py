@@ -5,7 +5,10 @@ from .ranking import (
     LENGTH_FIELDS, CandidateRetriever, RerankingStrategy, ScoringStrategy, prior, rank, scan,
 )
 
-__all__ = ["recommend"]
+# Snapshot identity for the public ranking rules and bundled catalog.
+MODEL_VERSION = "prism-prior-2.1.1"
+
+__all__ = ["MODEL_VERSION", "recommend"]
 
 
 def _strings(values: list[str], name: str) -> set[str]:
