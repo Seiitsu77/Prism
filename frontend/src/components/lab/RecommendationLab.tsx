@@ -33,7 +33,12 @@ import {
   getAvailableBudgets,
   getAvailableModels,
   getModelColor,
+  getModelFamilyLabel,
   getModelLabel,
+  getModelMetaMap,
+  hasModelFamilyMetadata,
+  hasPopulationFlagMetadata,
+  hasResourceMetrics,
   LATENCY_DEFINITIONS,
   METRIC_DEFINITIONS,
   summarizeLabeledUsers,
@@ -41,10 +46,13 @@ import {
   summarizeUserPopulation,
   type BenchmarkReport,
   type MetricKey,
+  type ModelFamily,
 } from '../../lab/reportSchema';
 import { SYNTHETIC_DEMO_REPORT } from '../../lab/syntheticFixture';
 import { ReportImporter } from './ReportImporter';
 import { ResultsTable } from './ResultsTable';
+import { ResourceEfficiencyCard } from './ResourceEfficiencyCard';
+import { ReferenceComparisonCard } from './ReferenceComparisonCard';
 
 interface RecommendationLabProps {
   onBackToDashboard: () => void;
@@ -71,6 +79,9 @@ const COMPARISON_METRICS: readonly MetricKey[] = [
   'diversity_at_10',
 ];
 
+type FamilyFilter = 'all' | ModelFamily | 'unspecified';
+type PopulationFilter = 'all' | 'yes' | 'no' | 'unspecified';
+
 export function RecommendationLab({
   onBackToDashboard,
   initialReport = null,
@@ -79,16 +90,24 @@ export function RecommendationLab({
   const [activeMetric, setActiveMetric] = useState<MetricKey>('ndcg_at_10');
   const [showCi, setShowCi] = useState<boolean>(true);
   const [selectedBudget, setSelectedBudget] = useState<number>(5);
-  const [visibleModels, setVisibleModels] = useState<Set<string>>(() =>
+  const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
+  const [populationFilter, setPopulationFilter] = useState<PopulationFilter>('all');
+  const [selectedModels, setSelectedModels] = useState<Set<string>>(() =>
     initialReport ? new Set(getAvailableModels(initialReport)) : new Set(),
   );
 
   const models = useMemo(() => (report ? getAvailableModels(report) : []), [report]);
   const budgets = useMemo(() => (report ? getAvailableBudgets(report) : []), [report]);
+  const modelMetaMap = useMemo(() => (report ? getModelMetaMap(report) : new Map()), [report]);
+  const showFamilyFilter = useMemo(() => (report ? hasModelFamilyMetadata(report) : false), [report]);
+  const showPopFilter = useMemo(() => (report ? hasPopulationFlagMetadata(report) : false), [report]);
+  const showResources = useMemo(() => (report ? hasResourceMetrics(report) : false), [report]);
 
   useEffect(() => {
     if (!report) return;
-    setVisibleModels(new Set(getAvailableModels(report)));
+    setSelectedModels(new Set(getAvailableModels(report)));
+    setFamilyFilter('all');
+    setPopulationFilter('all');
     const available = getAvailableBudgets(report);
     if (available.length > 0 && !available.includes(selectedBudget)) {
       setSelectedBudget(available.includes(5) ? 5 : available[available.length - 1]);
@@ -96,8 +115,32 @@ export function RecommendationLab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report]);
 
+  // Effective visible models intersect manual toggles with family & population interaction filters
+  const visibleModels = useMemo(() => {
+    const set = new Set<string>();
+    for (const modelId of models) {
+      if (!selectedModels.has(modelId)) continue;
+      const meta = modelMetaMap.get(modelId);
+      if (familyFilter !== 'all') {
+        const fam = meta?.family ?? 'unspecified';
+        if (fam !== familyFilter) continue;
+      }
+      if (populationFilter !== 'all') {
+        const pop: PopulationFilter =
+          meta?.usesPopulation === true
+            ? 'yes'
+            : meta?.usesPopulation === false
+              ? 'no'
+              : 'unspecified';
+        if (pop !== populationFilter) continue;
+      }
+      set.add(modelId);
+    }
+    return set;
+  }, [models, selectedModels, modelMetaMap, familyFilter, populationFilter]);
+
   const toggleModel = (modelId: string) => {
-    setVisibleModels((prev) => {
+    setSelectedModels((prev) => {
       const next = new Set(prev);
       if (next.has(modelId)) {
         next.delete(modelId);
@@ -319,6 +362,20 @@ export function RecommendationLab({
             </div>
           )}
 
+          {report.evaluation_split === 'validation' && (
+            <div
+              className="lab-banner lab-banner--dev"
+              role="status"
+              data-testid="lab-validation-banner"
+            >
+              <Info size={16} style={{ flexShrink: 0 }} />
+              <span>
+                <strong>Validation split — not final test results.</strong>{' '}
+                当前为验证集结果，仅用于配置对比与诊断，不代表最终测试集结论。
+              </span>
+            </div>
+          )}
+
           {report.evaluation_mode === 'sampled_negatives' && (
             <div
               className="lab-banner lab-banner--protocol"
@@ -364,6 +421,32 @@ export function RecommendationLab({
                 <span className="lab-stat-label">评估协议</span>
                 <span className="lab-stat-value">{EVAL_MODE_LABELS[report.evaluation_mode]}</span>
               </div>
+              {report.protocol_id && (
+                <div className="lab-stat">
+                  <span className="lab-stat-label">协议 ID</span>
+                  <span className="lab-stat-value mono-num">{report.protocol_id}</span>
+                </div>
+              )}
+              {report.evaluation_split && (
+                <div className="lab-stat">
+                  <span className="lab-stat-label">评估划分</span>
+                  <span className="lab-stat-value" data-testid="lab-eval-split">
+                    {report.evaluation_split === 'validation'
+                      ? 'Validation (验证集)'
+                      : report.evaluation_split === 'test'
+                        ? 'Test (测试集)'
+                        : report.evaluation_split}
+                  </span>
+                </div>
+              )}
+              {report.reference_model && (
+                <div className="lab-stat">
+                  <span className="lab-stat-label">参考模型</span>
+                  <span className="lab-stat-value" data-testid="lab-reference-model">
+                    {getModelLabel(report.reference_model)}
+                  </span>
+                </div>
+              )}
               <div className="lab-stat">
                 <span className="lab-stat-label">数据模式</span>
                 <span className="lab-stat-value">{DATA_MODE_LABELS[report.data_mode]}</span>
@@ -401,13 +484,65 @@ export function RecommendationLab({
             </div>
           </section>
 
-          {/* Shared Controls: Model Toggles & Feedback Budget Selector */}
+          {/* Shared Controls: Family, Population, Model Toggles & Feedback Budget Selector */}
           <section className="lab-controls-bar" aria-label="模型与预算筛选">
+            {showFamilyFilter && (
+              <div className="lab-control-group">
+                <span className="lab-control-label">模型家族分组</span>
+                <div className="lab-chip-row" role="group" aria-label="按模型家族筛选">
+                  {(['all', 'collaborative', 'content', 'popularity', 'hybrid', 'unspecified'] as const).map(
+                    (fam) => (
+                      <button
+                        key={fam}
+                        type="button"
+                        className={`filter-chip ${familyFilter === fam ? 'is-selected' : ''}`}
+                        aria-pressed={familyFilter === fam}
+                        data-testid={`lab-family-${fam}`}
+                        onClick={() => setFamilyFilter(fam)}
+                      >
+                        {fam === 'all'
+                          ? '全部'
+                          : fam === 'unspecified'
+                            ? '未标注'
+                            : getModelFamilyLabel(fam)}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showPopFilter && (
+              <div className="lab-control-group">
+                <span className="lab-control-label">群体交互依赖</span>
+                <div className="lab-chip-row" role="group" aria-label="按是否使用群体交互筛选">
+                  {(
+                    [
+                      { key: 'all', label: '全部' },
+                      { key: 'yes', label: '使用群体交互' },
+                      { key: 'no', label: '仅内容特征' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`filter-chip ${populationFilter === opt.key ? 'is-selected' : ''}`}
+                      aria-pressed={populationFilter === opt.key}
+                      data-testid={`lab-pop-${opt.key}`}
+                      onClick={() => setPopulationFilter(opt.key)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="lab-control-group">
               <span className="lab-control-label">模型可见性</span>
               <div className="lab-chip-row">
                 {models.map((modelId) => {
-                  const active = visibleModels.has(modelId);
+                  const active = selectedModels.has(modelId);
                   return (
                     <button
                       key={modelId}
@@ -685,6 +820,7 @@ export function RecommendationLab({
                         return (
                           <div className="lab-tooltip">
                             <div className="lab-tooltip-title">{getModelLabel(pt.model)}</div>
+                            <div>反馈预算：{selectedBudget} 条</div>
                             <div>NDCG@10：{formatMetricValue(pt.y)}</div>
                             <div>P95 延迟：{formatLatencyValue(pt.x)}</div>
                             <div>P50 延迟：{formatLatencyValue(pt.p50)}</div>
@@ -712,6 +848,18 @@ export function RecommendationLab({
               )}
             </section>
           </div>
+
+          {/* Resource Efficiency (deduplicated per model, never summed across budgets) */}
+          {showResources && (
+            <ResourceEfficiencyCard report={report} visibleModels={visibleModels} />
+          )}
+
+          {/* Reference Model Comparison (ratio + paired delta vs reference_model) */}
+          <ReferenceComparisonCard
+            report={report}
+            visibleModels={visibleModels}
+            selectedBudget={selectedBudget}
+          />
 
           {/* Paired NDCG@10 difference vs ALS (shown only when provided) */}
           {deltaData.hasAnyDelta && (

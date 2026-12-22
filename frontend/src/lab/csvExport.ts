@@ -1,7 +1,8 @@
 import type { BenchmarkReport } from './reportSchema';
 
-function escapeCsvCell(value: string | number | null): string {
+function escapeCsvCell(value: string | number | boolean | null): string {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'number') {
     return Number.isFinite(value) ? String(value) : '';
   }
@@ -22,7 +23,12 @@ export const CSV_HEADERS = [
   'data_mode',
   'run_id',
   'evaluation_mode',
+  'protocol_id',
+  'evaluation_split',
+  'reference_model',
   'model',
+  'model_family',
+  'uses_population_interactions',
   'feedback_budget',
   'n_users',
   'n_labeled',
@@ -33,12 +39,18 @@ export const CSV_HEADERS = [
   'ndcg_delta_vs_als',
   'delta_ci_low',
   'delta_ci_high',
+  'ndcg_delta_vs_reference',
+  'delta_vs_reference_ci_low',
+  'delta_vs_reference_ci_high',
   'recall_at_10',
   'hit_rate_at_10',
   'coverage_at_10',
   'diversity_at_10',
   'latency_p50_ms',
   'latency_p95_ms',
+  'training_seconds',
+  'model_size_mb',
+  'peak_memory_mb',
 ] as const;
 
 /**
@@ -56,7 +68,12 @@ export function buildResultsCsv(report: BenchmarkReport): string {
         report.data_mode,
         report.run_id,
         report.evaluation_mode,
+        report.protocol_id,
+        report.evaluation_split,
+        report.reference_model,
         row.model,
+        row.model_family,
+        row.uses_population_interactions,
         row.feedback_budget,
         row.n_users,
         row.n_labeled,
@@ -67,12 +84,18 @@ export function buildResultsCsv(report: BenchmarkReport): string {
         row.ndcg_delta_vs_als,
         row.delta_ci_low,
         row.delta_ci_high,
+        row.ndcg_delta_vs_reference,
+        row.delta_vs_reference_ci_low,
+        row.delta_vs_reference_ci_high,
         row.recall_at_10,
         row.hit_rate_at_10,
         row.coverage_at_10,
         row.diversity_at_10,
         row.latency_p50_ms,
         row.latency_p95_ms,
+        row.training_seconds,
+        row.model_size_mb,
+        row.peak_memory_mb,
       ]
         .map(escapeCsvCell)
         .join(','),
