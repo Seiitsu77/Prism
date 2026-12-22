@@ -132,7 +132,7 @@ HTTP 路由 main.py
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 265 通过 | 265 通过 |
+| 单元测试 `tests/agent` | 300 通过 | 300 通过 |
 | API，内存存储 `tests/api` | 174 通过 | 174 通过 |
 | API，PostgreSQL 存储（同一套测试） | 174 通过 | 174 通过 |
 | 数据库专项 `tests/integration/postgres` | 80 通过 | 80 通过 |

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -31,6 +32,8 @@ class Settings:
 
 def _hours(name: str, value: str) -> timedelta:
     """Whole hours, up to a year: a skip is temporary, so there is no setting for "forever"."""
-    if not (value.isascii() and value.isdigit() and 1 <= int(value[:9]) <= 8760):
+    # At most four digits after any leading zeros, so nothing long is ever converted.
+    number = re.fullmatch(r"0*([1-9][0-9]{0,3})", value)
+    if not number or (hours := int(number[1])) > 8760:
         raise ValueError(f"{name} must be a whole number of hours from 1 to 8760")
-    return timedelta(hours=int(value))
+    return timedelta(hours=hours)

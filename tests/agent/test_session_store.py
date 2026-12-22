@@ -67,9 +67,30 @@ def test_memory_mode_needs_no_database_packages():
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
-def test_skip_duration_defaults_to_a_day_and_must_be_sensible():
+def skip_ttl(value):
+    return Settings.from_env({"PRISM_SKIP_TTL_HOURS": value}).skip_ttl
+
+
+def test_skip_duration_defaults_to_a_day():
     assert Settings().skip_ttl == Settings.from_env({}).skip_ttl == timedelta(hours=24)
-    assert Settings.from_env({"PRISM_SKIP_TTL_HOURS": "8760"}).skip_ttl == timedelta(days=365)
-    for bad in ("0", "-1", "1.5", "", " 24", "8761", "forever", "9" * 5000, "\u0664"):
-        with pytest.raises(ValueError, match="PRISM_SKIP_TTL_HOURS"):
-            Settings.from_env({"PRISM_SKIP_TTL_HOURS": bad})
+
+
+@pytest.mark.parametrize("value, hours", [
+    ("1", 1), ("2", 2), ("8759", 8759), ("8760", 8760),
+    ("01", 1), ("024", 24), ("0000008760", 8760), ("0" * 5000 + "24", 24),
+])
+def test_skip_duration_is_read_as_a_whole_number(value, hours):
+    assert skip_ttl(value) == timedelta(hours=hours)
+
+
+@pytest.mark.parametrize("value", [
+    "0", "8761", "9999", "10000",
+    # The size counts, not how many digits come first.
+    "00", "0" * 5000, "0000008761", "000000001999999", "0" * 5000 + "8761",
+    # Longer than Python is willing to convert, or than a duration can hold.
+    "9" * 20, "9" * 5000, "000000001" + "0" * 5000,
+    "", " ", "-1", "+1", "1.5", "1e3", "1_0", "0x18", " 24", "24 ", "24\n", "24h", "forever", "\u0664", "\u00b2",
+], ids=lambda value: ascii(value[:16]) + f"-{len(value)}")
+def test_skip_duration_must_be_from_an_hour_to_a_year(value):
+    with pytest.raises(ValueError, match="^PRISM_SKIP_TTL_HOURS must be a whole number of hours from 1 to 8760$"):
+        skip_ttl(value)
