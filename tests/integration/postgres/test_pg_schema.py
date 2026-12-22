@@ -98,7 +98,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0003"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0004"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -113,6 +113,31 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                                       "FROM recommendation_snapshots ORDER BY state_version").all()
         assert rows == [(None, None, True), (None, "skip_ttl_seconds=86400", False)]  # Unknown is not made up.
         engine.dispose()
+
+
+def test_export_permissions_start_as_no_and_are_not_dropped_by_accident(library):
+    from alembic import command
+
+    from app.catalog.approval import approve
+    from app.db import alembic_config
+    config = alembic_config(library.shop.url)
+    permissions = "SELECT semantic_export FROM catalog_entries WHERE to_revision IS NULL"
+    library.publish(library.record("m1"))
+    command.downgrade(config, "0003")  # Nobody allowed anything yet, so nothing is lost.
+    command.upgrade(config, "head")
+    assert library.shop.sql(permissions) == [(False,)]
+    # Nothing changes for what was approved before, so it need not be approved again.
+    options = {"source": "synthetic", "basis": "b", "semantic_fields": ["title", "tags"]}
+    assert approve(library.engine, **options).unchanged == 1
+    assert approve(library.engine, **options, allow_export=True).updated == 1
+    with pytest.raises(RuntimeError, match="catalog_entries has export permissions"):
+        command.downgrade(config, "0003")
+    assert library.shop.sql(permissions) == [(True,)]
+    config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
+    command.downgrade(config, "0003")
+    config.cmd_opts = None
+    command.upgrade(config, "head")
+    assert library.shop.sql(permissions) == [(False,)]
 
 
 def expose(sql, session, snapshot, item_key):

@@ -216,6 +216,17 @@ def test_the_approved_hash_cannot_be_made_up(library):
                              "FROM catalog_entries", h=value)
 
 
+def test_one_index_for_each_domain_however_many_sources_it_has(library):
+    from app.db.__main__ import _index_embeddings
+    films = [library.record("m1"), library.record("m2", item_key="movie:test:2"), library.record("a1")]
+    library.publish(*films)
+    library.embed(*((film, [1, 0, 0]) for film in films))
+    assert [(c.domain, c.source) for c in coverage(library.engine)] == [
+        ("anime", "synthetic"), ("movie", "synthetic"), ("movie", "test")]
+    built = _index_embeddings(library.engine, library.space, "64MB")
+    assert {domain: message.split()[0] for domain, message in built.items()} == {"anime": "built", "movie": "built"}
+
+
 def test_command_line(library, monkeypatch, capsys, tmp_path):
     from app.db.__main__ import main
     monkeypatch.setenv("PRISM_DATABASE_URL", library.shop.url.render_as_string(hide_password=False))
@@ -235,7 +246,8 @@ def test_command_line(library, monkeypatch, capsys, tmp_path):
     code, printed = run("import-embeddings", path, *space)
     assert (code, printed["inserted"], printed["rejected"], printed["examples"]) == (0, 1, {}, [])
     # Only for domains that have vectors, and only once.
-    assert [run("index-embeddings", *space)[1]["movie"].split()[0] for _ in range(2)] == ["built", "exists"]
+    assert [{domain: message.split()[0] for domain, message in run("index-embeddings", *space)[1].items()}
+            for _ in range(2)] == [{"movie": "built"}, {"movie": "exists"}]
     rows = run("embeddings")[1]
     assert [(r["domain"], r["approved"], r["current"], r["missing"]) for r in rows] == [("anime", 1, 0, 1), ("movie", 1, 1, 0)]
     for arguments, message in ((("import-embeddings", tmp_path / "no.jsonl", *space), "Cannot read"),

@@ -14,6 +14,25 @@ _PLAIN = ("title", "original_title", "description", "release_year", "family_id",
 _LABELS = ("alternative_titles", "genres", "themes", "tags", "studios", "platforms")
 
 
+# Names the way in which Media.semantic_text is written: the order of the fields, the separators and
+# what is normalised. That code belongs to the recommendation module, and check_representation notices
+# if it changes. Then this needs a new name, and the items have to be approved again.
+REPRESENTATION = "semantic-text-1"
+_WRITTEN = "title: Café b\noriginal_title: o\nalternative_titles: A | a\nthemes: t\ngenres: g\ntags: 1 | 2\ndescription: x y"
+
+
+def check_representation() -> None:
+    """Raises ValueError if texts are no longer written the way that REPRESENTATION stands for."""
+    cleared = Provenance("probe", ("title", "original_title", "alternative_titles", "themes", "genres", "tags",
+                                   "description"))
+    full = Media(item_key="movie:probe:1", title=" Cafe\u0301  b", original_title="o", alternative_titles=("a", "A", "a"),
+                 themes=("t",), genres=("g",), tags=("2", "1"), description="x\ny ", provenance=cleared)
+    bare = Media(item_key="movie:probe:2", title="b", provenance=cleared)
+    if (full.semantic_text, bare.semantic_text) != (_WRITTEN, "title: b"):
+        raise ValueError(f"texts are no longer written as in {REPRESENTATION}: give REPRESENTATION in "
+                         "app/catalog/media.py a new name, then approve the items again")
+
+
 def content_hash(media: Media) -> str | None:
     """Identifies the text that vectors are computed from: its exact UTF-8 bytes. None if there is no text."""
     text = media.semantic_text

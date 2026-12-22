@@ -10,7 +10,7 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Engine, create_engine, make_url
+from sqlalchemy import URL, Connection, Engine, create_engine, make_url, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
@@ -56,6 +56,15 @@ def available() -> Iterator[None]:
         logger.error("PostgreSQL unavailable: %s", type(getattr(exc, "orig", None) or exc).__name__)
         telemetry.count_database_failure()
         raise StorageUnavailable() from None
+
+
+@contextmanager
+def reading(engine: Engine) -> Iterator[Connection]:
+    """For reports on the whole catalogue: all from one moment, unable to write, and without a time limit."""
+    moment = engine.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
+    with moment.begin() as db:
+        db.execute(text("SET LOCAL statement_timeout = 0"))
+        yield db
 
 
 def alembic_config(url: str | URL) -> Config:

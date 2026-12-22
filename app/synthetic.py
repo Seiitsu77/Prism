@@ -3,7 +3,8 @@
     python -m app.synthetic build/fixture --size 1000 --dimension 64
 
 writes catalog.jsonl, embeddings.jsonl and queries.jsonl. docs/agent/semantic-retrieval.md shows how
-to load them. No model is involved: works that share labels get similar vectors, so that searches
+to load them. With `--texts FILE` it takes the part of whoever computes vectors instead: it reads what
+`python -m app.db export-texts` wrote, and writes embeddings.jsonl for those texts only. No model is involved: works that share labels get similar vectors, so that searches
 have something to find, but nothing here says anything about how good real recommendations are.
 """
 from __future__ import annotations
@@ -46,16 +47,22 @@ class Vectors:
 
     def __init__(self, space: EmbeddingSpace) -> None:
         rng = random.Random(f"{space.model} {space.version} {space.dimension}")
-        self._dimension = space.dimension
+        self._space, self._dimension = space, space.dimension
         self._directions = {label: [rng.gauss(0, 1) for _ in range(space.dimension)] for label in LABELS}
         self._noise = [rng.gauss(0, 1.5) for _ in range(space.dimension + 200_000)]
 
     def of(self, labels: Iterable[str], seed: str) -> list[float]:
         start = random.Random(seed).randrange(len(self._noise) - self._dimension)
-        parts = [self._noise[start:start + self._dimension], *(self._directions[label] for label in sorted(set(labels)))]
+        parts = [self._noise[start:start + self._dimension], *map(self._direction, sorted(set(labels)))]
         total = [math.fsum(values) for values in zip(*parts)]
         length = math.sqrt(math.fsum(value * value for value in total))
         return [round(value / length, 6) for value in total]
+
+    def _direction(self, label: str) -> list[float]:
+        if label not in self._directions:  # Not one of LABELS, so the text is not from `records`.
+            rng = random.Random(f"{self._space.model} {self._space.version} {self._dimension} {label}")
+            self._directions[label] = [rng.gauss(0, 1) for _ in range(self._dimension)]
+        return self._directions[label]
 
 
 def content_hash(record: dict[str, Any], semantic_fields: Sequence[str]) -> str:
@@ -75,10 +82,26 @@ def embeddings(space: EmbeddingSpace, catalogue: Iterable[str],
     for line in catalogue:
         record = json.loads(line)
         labels = [*record["themes"], *record["genres"], *record["tags"]]
-        yield json.dumps({
-            "schema_version": "1.0", "item_key": record["item_key"], "embedding_model": space.model,
-            "model_version": space.version, "dimension": space.dimension,
-            "content_hash": content_hash(record, semantic_fields), "embedding": vectors.of(labels, record["item_key"])})
+        yield _line(space, record["item_key"], content_hash(record, semantic_fields),
+                    vectors.of(labels, record["item_key"]))
+
+
+def embed(space: EmbeddingSpace, exported: Iterable[str]) -> Iterator[str]:
+    """The same for the lines of an export, which hold the text instead of the record."""
+    vectors = Vectors(space)
+    for line in exported:
+        found = json.loads(line)
+        if hashlib.sha256(found["semantic_text"].encode("utf-8")).hexdigest() != found["content_hash"]:
+            raise ValueError(f"{found['item_key']}: the text does not match its content_hash")
+        parts = dict(part.split(": ", 1) for part in found["semantic_text"].split("\n"))
+        labels = [label for name in ("themes", "genres", "tags") if name in parts for label in parts[name].split(" | ")]
+        yield _line(space, found["item_key"], found["content_hash"], vectors.of(labels, found["item_key"]))
+
+
+def _line(space: EmbeddingSpace, item_key: str, content_hash: str, vector: list[float]) -> str:
+    return json.dumps({"schema_version": "1.0", "item_key": item_key, "embedding_model": space.model,
+                       "model_version": space.version, "dimension": space.dimension, "content_hash": content_hash,
+                       "embedding": vector})
 
 
 def queries(space: EmbeddingSpace, count: int) -> list[list[float]]:
@@ -95,14 +118,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", default="synthetic")
     parser.add_argument("--model-version", default="1")
     parser.add_argument("--queries", type=int, default=20)
+    parser.add_argument("--texts", type=Path, metavar="FILE", help="only compute vectors for these exported texts")
     args = parser.parse_args(argv)
     space = EmbeddingSpace(args.model, args.model_version, args.dimension)
     args.directory.mkdir(parents=True, exist_ok=True)
-    for name, lines in (("catalog", records(args.size)), ("embeddings", embeddings(space, records(args.size))),
-                        ("queries", map(json.dumps, queries(space, args.queries)))):
+    if args.texts:
+        files = {"embeddings": embed(space, args.texts.read_text("utf-8").splitlines())}
+    else:
+        files = {"catalog": records(args.size), "embeddings": embeddings(space, records(args.size)),
+                 "queries": map(json.dumps, queries(space, args.queries))}
+    for name, lines in files.items():
         with (args.directory / f"{name}.jsonl").open("w", encoding="utf-8", newline="\n") as file:
             file.writelines(line + "\n" for line in lines)
-    print(f"Clear these fields when approving: {' '.join(SEMANTIC_FIELDS)}")
+    if not args.texts:
+        print(f"Clear these fields when approving: {' '.join(SEMANTIC_FIELDS)}")
 
 
 if __name__ == "__main__":

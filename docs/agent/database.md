@@ -1,6 +1,6 @@
 # 数据库设计
 
-更新于 2026-12-21，分支 `feature/agent-backend`。PostgreSQL 16 + pgvector 0.8.7，SQLAlchemy 2（Core），Alembic。
+更新于 2026-12-22，分支 `feature/agent-backend`。PostgreSQL 16 + pgvector 0.8.7，SQLAlchemy 2（Core），Alembic。
 
 会话如何读写见 [persistence.md](persistence.md)。
 
@@ -50,6 +50,8 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | 写入并审核三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
 | 导入作品记录，格式见 [catalog-import.md](catalog-import.md) | `app\.venv\Scripts\python -m app.db import <文件>` |
 | 审核、撤下、查看目录，见 [model-serving.md](model-serving.md#作品怎样才能被推荐) | `… -m app.db approve`、`withdraw`、`catalog` |
+| 检查元数据是否适合语义用途，见 [metadata-readiness.md](metadata-readiness.md#质量诊断) | `… -m app.db metadata-quality` |
+| 导出文本、导入向量、查看向量是否过期，见 [semantic-retrieval.md](semantic-retrieval.md) | `… -m app.db export-texts`、`import-embeddings`、`index-embeddings`、`embeddings` |
 | 服务健康检查 | `GET http://127.0.0.1:8000/healthz`，正常 200，数据库不可用 503 |
 | 停止数据库，保留数据 | `docker compose -f app/infra/compose.yaml stop` |
 
@@ -69,12 +71,15 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | `0001` | 全部业务表 |
 | `0002` | 审核目录 `catalog_revisions`、`catalog_entries`，以及快照的 `catalog_revision`、`config_revision`、`ranked_at` |
 | `0003` | `catalog_entries.semantic_hash`（放行文本的哈希），`media_embeddings.domain`（由键生成），以及拒绝研究数据向量的约束 |
+| `0004` | `catalog_entries.semantic_export`（是否允许导出放行的文本），默认“否” |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
 `0003` 不改动任何已有内容。之前审核时已放行语义字段的作品，哈希为空，要用同样的命令**重新审核一次**才能导入向量。文本由 Python 代码拼接，迁移不去猜它。没有放行过字段的不受影响。
 
-回滚会删除数据，所以有数据时拒绝执行。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0004` 只加一列，不需要重新审核。以前没有问过审核人能否导出，所以已有的作品一律是“否”。单独加这一列，是因为导出与内部使用是两项许可，而审核记录里没有别的地方能保存它；它与审核过的内容一起成为不可修改的历史。
+
+回滚会删除数据，所以有数据时拒绝执行。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -118,7 +123,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 - `media_embeddings` 的主键是 `(item_key, embedding_model, model_version)`，新旧模型的向量可以并存，逐步切换后再删旧的。
 - 外键和检查约束保证维度一致，零向量和 NaN 会被拒绝。
 - 不同模型可能维度相同，数据库比较它们不会报错，但结果没有意义。所以 `app/db/embeddings.py` 的每个函数都要求指明空间。直接写 SQL 时必须同时按模型和版本筛选。
-- `content_hash` 是生成向量所用文本的哈希。只有等于 `catalog_entries.semantic_hash` 时，这个向量才会被使用。
+- `content_hash` 是生成向量所用文本的哈希。只有等于 `catalog_entries.semantic_hash` 时，这个向量才会被使用。失效的各种情况见[向量何时失效](semantic-retrieval.md#向量何时失效)。
 - `domain` 由 `item_key` 生成，用来按频道划分索引。
 - **HNSW 索引不在迁移里**，因为它们取决于用了哪些模型。用 `python -m app.db index-embeddings` 按空间和频道建立，名称以 `hnsw_` 开头。
 - `app/db/embeddings.py` 的 `nearest` 不检查审核，只供测试和诊断。面向用户的检索一律通过 `SemanticRetrieval`。
@@ -161,7 +166,7 @@ SELECT e.session_id, e.state_version, e.action, e.item_key, e.snapshot_id, e.cre
 1. **模型版本**：已提供 `MODEL_VERSION`，后端会记入每份快照。排序逻辑或自带作品变化时请更新它，否则旧列表无法复现。
 2. **目录入库**：已提供 `--database` 导出，可以直接导入。导入后还要审核才会被推荐。
 3. **作品关系**：请给出 `relation` 的词表。目前只接受 `sequel_of` 和 `adaptation_of`，方向为 `from` 具有 `relation` `to`，例如“第二季 sequel_of 第一季”。
-4. **向量**：按[约定的格式](semantic-retrieval.md#向量文件)提供文件，并告知模型名称、确切版本和维度。`content_hash` 按审核时放行的字段计算。
+4. **向量**：读取[导出的文本](semantic-retrieval.md#导出审核过的文本)，按[约定的格式](semantic-retrieval.md#向量文件)提供文件，并告知模型名称、确切版本和维度。版本要包含池化、截断长度等编码方式。
 5. **访问方式**：推荐模块不需要连接数据库，候选由后端读出后传给 `recommend_from`。离线训练请用只读账号。
 
 ## 后续扩展
@@ -195,4 +200,4 @@ $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\a
 $env:PRISM_TEST_CATALOG = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_CATALOG
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 254 项会跳过。
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 289 项会跳过。
