@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from heapq import nsmallest
 from math import isfinite
 from typing import NamedTuple, Protocol
 
@@ -80,6 +81,66 @@ def distinct_families(ordered: list[Hit]) -> Iterable[Hit]:
 
 
 def rank(
+    candidates: Iterable[Media],
+    *,
+    domain: str,
+    themes: set[str],
+    maximum: int | None,
+    excluded: set[str],
+    limit: int,
+    score: ScoringStrategy = prior,
+    rerank: RerankingStrategy | None = None,
+) -> list[dict]:
+    """Use exact top-k only for the built-in prior without a reranker."""
+    if score is not prior or rerank is not None or limit <= 0:
+        return _rank_general(
+            candidates, domain=domain, themes=themes, maximum=maximum,
+            excluded=excluded, limit=limit, score=score, rerank=rerank,
+        )
+
+    length_field = LENGTH_FIELDS[domain]
+    requested = None
+    best: dict[str, Media] = {}
+    for item in candidates:
+        key = item.item_key
+        if item.domain != domain or key in excluded:
+            continue
+        if maximum is not None:
+            length = getattr(item, length_field)
+            if not length or length > maximum:
+                continue
+        if themes:
+            # Keep the original validation order if no candidate passes the hard filters.
+            if requested is None:
+                requested = frozenset(map(clean, themes))
+            # Media labels are normalized on ingestion. Avoid per-item unions.
+            if (requested.isdisjoint(item.themes) and requested.isdisjoint(item.genres)
+                    and requested.isdisjoint(item.tags)):
+                continue
+        value = item.quality_prior or 0.0
+        if not isfinite(value):
+            raise ValueError("non-finite recommendation score")
+        previous = best.get(key)
+        # The first eligible record wins an equal-score duplicate.
+        if previous is None or value > (previous.quality_prior or 0.0):
+            best[key] = item
+
+    winners = nsmallest(
+        limit, best.values(), key=lambda i: (-(i.quality_prior or 0.0), i.item_key)
+    )
+    return [
+        {
+            "item_key": item.item_key,
+            "title": item.title,
+            "score": prior(item).value,
+            "evidence": sorted(requested.intersection(features(item))) if requested else [],
+            length_field: getattr(item, length_field) or None,
+        }
+        for item in winners
+    ]
+
+
+def _rank_general(
     candidates: Iterable[Media],
     *,
     domain: str,
