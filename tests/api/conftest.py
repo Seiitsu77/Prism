@@ -1,4 +1,8 @@
-"""Set PRISM_TEST_STORAGE=postgres to run every test here against PostgreSQL instead of memory."""
+"""Set PRISM_TEST_STORAGE=postgres to run every test here against PostgreSQL instead of memory.
+
+PRISM_TEST_CATALOG=postgres does the same for the catalogue: the three example works are imported,
+approved and served from the database. Both can be combined, and need PRISM_TEST_DATABASE_URL.
+"""
 import itertools
 import os
 from collections import defaultdict
@@ -66,32 +70,47 @@ def error_code(response):
     return response.status_code, body["error"]["code"]
 
 
+STORAGE, CATALOG = os.environ.get("PRISM_TEST_STORAGE", "memory"), os.environ.get("PRISM_TEST_CATALOG", "bundled")
+
+
 @pytest.fixture(scope="session")
 def database():
-    if os.environ.get("PRISM_TEST_STORAGE", "memory") == "memory":
+    if "postgres" not in (STORAGE, CATALOG):
         yield None
         return
     from app.db import make_engine
+    from app.db.__main__ import seed
     from app.db.testing import temporary_database
     with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
         engine = make_engine(url)
+        seed(engine)
         yield engine
         engine.dispose()
 
 
 @pytest.fixture
 def store(database):
-    if database is None:
+    if STORAGE == "memory":
         return InMemorySessionStore()
     from app.storage.postgres import PostgreSQLSessionStore
     return PostgreSQLSessionStore(database)
 
 
 @pytest.fixture
-def make_app(store):
+def make_app(store, database):
+    settings, apps = Settings(), []
+    if CATALOG == "postgres":
+        settings = Settings(engine="domains", catalog="postgres",
+                            database_url=database.url.render_as_string(hide_password=False))
+
     def build(**overrides):
-        return create_app(Settings(), store=store, **overrides)
-    return build
+        apps.append(create_app(settings, store=store, **overrides))
+        return apps[-1]
+
+    yield build
+    for app in apps:
+        if app.state.database is not None:
+            app.state.database.dispose()
 
 
 @pytest.fixture

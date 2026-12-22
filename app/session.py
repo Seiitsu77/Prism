@@ -16,11 +16,16 @@ def utcnow() -> datetime:
 
 
 @dataclass(frozen=True)
-class EngineSource:
-    """Which engine ranked a list, so that experiments can tell their results apart."""
+class ServingIdentity:
+    """What ranked a list. With its filters, limit and `ranked_at`, enough to compute it again.
 
-    name: str = "unknown"
-    model_version: str | None = None  # None while the engine does not publish one.
+    Internal: none of this is part of a response.
+    """
+
+    engine: str = "unknown"
+    model_version: str | None = None  # None if the engine does not publish one.
+    catalog_revision: int | None = None  # None if the catalogue comes with the engine.
+    config_revision: str | None = None  # The settings that affect which items are hidden.
 
 
 @dataclass(frozen=True)
@@ -31,7 +36,8 @@ class Snapshot:
     filters: AnimeFilters | MovieFilters
     items: tuple[Item, ...]
     limit: int = DEFAULT_LIMIT
-    source: EngineSource = EngineSource()
+    identity: ServingIdentity = ServingIdentity()
+    ranked_at: datetime | None = None  # Decides which skips still counted.
 
 
 @dataclass(frozen=True)
@@ -64,9 +70,12 @@ class Exclusions:
     skip_ttl: timedelta = timedelta(hours=24)
     clock: Callable[[], datetime] = utcnow
 
-    def keys(self, domain: str, active: Iterable[FeedbackEvent]) -> list[str]:
+    @property
+    def revision(self) -> str:
+        return f"skip_ttl_seconds={int(self.skip_ttl.total_seconds())}"
+
+    def keys(self, domain: str, active: Iterable[FeedbackEvent], now: datetime) -> list[str]:
         """Hidden item keys in one domain. Other domains are none of the engine's business."""
-        now = self.clock()
         hidden = {
             e.item_key for e in active
             if e.action == "watched" or (e.action == "skip" and now < e.created_at + self.skip_ttl)
@@ -81,6 +90,8 @@ class Proposal:
     filters: AnimeFilters | MovieFilters
     limit: int
     items: tuple[Item, ...]
+    identity: ServingIdentity
+    ranked_at: datetime
     event: FeedbackEvent | None = None
 
 

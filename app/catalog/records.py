@@ -26,7 +26,7 @@ RELATION_TYPES = frozenset({"sequel_of", "adaptation_of"})
 # Licensed for research, so they must never reach a catalogue that serves users.
 RESEARCH_SOURCES = ("movielens",)
 
-ItemKey = Annotated[str, StringConstraints(max_length=128, pattern=r"^(anime|movie|tv|game):[a-z0-9_-]+:\S+$")]
+ItemKey = Annotated[str, StringConstraints(max_length=128, pattern=r"^(anime|movie|tv|game):[a-z0-9_-]+:[^:\s]+$")]
 Text = Annotated[str, StringConstraints(pattern=r"\S")]  # Anything but blank.
 Label = Annotated[Text, StringConstraints(max_length=200)]  # Indexed, and index entries have a size limit.
 Length = Annotated[int, Field(gt=0, lt=2**31)]
@@ -133,7 +133,7 @@ def _parse(number: int, line: str | bytes) -> Accepted | Rejected:
         return Rejected(number, None, "invalid", ("expected a JSON object",))
     key = data.get("item_key")
     key = key[:128] if isinstance(key, str) else None
-    if problem := _research_only(data, key):
+    if problem := research_only(data, key):
         return Rejected(number, key, "research_only", (problem,))
     if problem := _unstorable(data):
         return Rejected(number, key, "invalid", (problem,))
@@ -148,8 +148,11 @@ def _parse(number: int, line: str | bytes) -> Accepted | Rejected:
     return Accepted(number, media, data["provenance"])
 
 
-def _research_only(data: dict[str, Any], key: str | None) -> str | None:
-    """Looked at first, so that a research record is named as such whatever else is wrong with it."""
+def research_only(data: dict[str, Any], key: str | None) -> str | None:
+    """Why this must stay out of a catalogue that serves users, or None.
+
+    Looked at first, so that a research record is named as such whatever else is wrong with it.
+    """
     provenance = data.get("provenance")
     provenance = provenance if isinstance(provenance, dict) else {}
     if any(owner.get("research_only", False) is not False for owner in (data, provenance)):

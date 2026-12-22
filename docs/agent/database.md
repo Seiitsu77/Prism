@@ -38,7 +38,7 @@ Get-Content app\infra\.env | Where-Object { $_ -match '^\w+=' } | ForEach-Object
 app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
 ```
 
-6. 启动服务。接真实推荐引擎时先设置 `$env:PRISM_ENGINE = 'domains'`。
+6. 启动服务。默认推荐示例作品，改用数据库目录见 [model-serving.md](model-serving.md)。
 
 ```powershell
 app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
@@ -47,8 +47,9 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | 用途 | 命令 |
 |---|---|
 | 检查连接和表结构版本 | `app\.venv\Scripts\python -m app.db check` |
-| 写入三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
+| 写入并审核三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
 | 导入作品记录，格式见 [catalog-import.md](catalog-import.md) | `app\.venv\Scripts\python -m app.db import <文件>` |
+| 审核、撤下、查看目录，见 [model-serving.md](model-serving.md#作品怎样才能被推荐) | `… -m app.db approve`、`withdraw`、`catalog` |
 | 服务健康检查 | `GET http://127.0.0.1:8000/healthz`，正常 200，数据库不可用 503 |
 | 停止数据库，保留数据 | `docker compose -f app/infra/compose.yaml stop` |
 
@@ -63,7 +64,14 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 - 迁移文件里的 SQL 是固定的。修改 `app/db/tables.py` 后要另写新迁移，测试会比对两者的列、约束和索引。
 - 初始迁移会执行 `CREATE EXTENSION vector`，本地容器的账号有此权限。托管数据库可能要由管理员先启用。
 
-回滚初始迁移会删除全部业务表。只要会话、作品目录或向量空间中有数据，它就会拒绝执行：
+| 迁移 | 内容 |
+|---|---|
+| `0001` | 全部业务表 |
+| `0002` | 审核目录 `catalog_revisions`、`catalog_entries`，以及快照的 `catalog_revision`、`config_revision`、`ranked_at` |
+
+从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
+
+回滚会删除数据，所以有数据时拒绝执行。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -81,7 +89,9 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | `interaction_events` | 反馈与撤销的完整历史 | 使用中 |
 | `idempotency_records` | 已处理请求的指纹和原响应 | 使用中 |
 | `impressions` | 客户端上报的实际曝光 | 已建表，**无写入方** |
-| `media_items` `media_sources` `media_relations` | 作品目录、来源、作品间关系 | 可导入，推荐引擎**尚未读取** |
+| `media_items` `media_sources` `media_relations` | 导入的作品、来源、作品间关系 | 使用中，**待审核**，推荐不读取 |
+| `catalog_revisions` | 审核目录的每个版本：操作、依据、时间 | 使用中 |
+| `catalog_entries` | 审核过的作品内容，以及它在哪些目录版本中有效 | 使用中，推荐只读这张表 |
 | `embedding_spaces` `media_embeddings` | 向量空间登记、作品向量 | 已建表，仅测试使用 |
 | `users` `user_profiles` | 注册用户、长期偏好 | **未建**，见[后续扩展](#后续扩展) |
 
@@ -89,10 +99,13 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 
 - **当前列表不单独存指针。** 每次写入恰好产生一个版本和一份快照，所以当前列表就是版本号等于会话版本的那份。
 - **单独的 `snapshot_items` 表。** 反馈和曝光都用外键指向它，因此数据库能保证：反馈的作品确实在该会话的那份列表里。它也让位置分析不必解析 JSON。
-- **历史只增不改。** 快照、列表项、事件和曝光四张表有触发器，禁止修改、删除和清空。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
+- **历史只增不改。** 快照、列表项、事件、曝光和目录版本有触发器，禁止修改、删除和清空。审核过的作品也一样，唯一允许的修改是结束一个版本。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
 - **普通列与 JSONB 的划分。** 会用来筛选的字段是普通列，`genres` 和 `themes` 是带 GIN 索引的文本数组。结构因来源或频道而异的内容用 JSONB：`creators`、`metadata_json`、`provenance`、快照的 `filters`，以及列表项的集数或片长。
 - **`item_key` 必须等于 `domain:source:id`。** 数据库逐段检查，来源不能含冒号，所以只有一种拆法。`game:`、`tv:` 等新频道不需要改表。
-- **推荐记录不外键到 `media_items`。** 推荐引擎目前用自己的内置目录，其中的作品不一定已入库。目录统一后再加。
+- **推荐记录不外键到 `media_items`。** 引擎自带的作品不一定入库。使用数据库目录时，快照用外键指向目录版本。
+- **审核目录与导入表分开。** `catalog_entries` 保存审核时的完整内容，重新导入不会改动它。每行有起止版本，所以能读出任何一个旧版本的目录。
+- **研究数据由约束挡住。** 来源以 `movielens` 开头或带 `research_only` 的内容无法写入 `catalog_entries`，绕过程序直接写 SQL 也不行。
+- **审核目录的索引只覆盖当前版本**：频道加长度的覆盖索引、标签的 GIN 索引。查询计划见 [performance.md](performance.md#查询计划)。
 
 ## 向量
 
@@ -149,11 +162,11 @@ SELECT e.session_id, e.state_version, e.action, e.item_key, e.snapshot_id, e.cre
 
 都不影响现有接口，也不阻塞当前功能。
 
-1. **模型版本**：在 `backend/domains/__init__.py` 定义 `MODEL_VERSION` 字符串，排序逻辑或数据变化时更新。后端会记入每份快照。现在没有这个常量，所以真实引擎的 `model_version` 是空值，实验无法区分版本。
-2. **目录入库**：后端已提供导入命令。请按[字段差距](catalog-import.md#与推荐模块输出的字段差距)转换后导出，并先审核来源授权。
+1. **模型版本**：已提供 `MODEL_VERSION`，后端会记入每份快照。排序逻辑或自带作品变化时请更新它，否则旧列表无法复现。
+2. **目录入库**：已提供 `--database` 导出，可以直接导入。导入后还要审核才会被推荐。
 3. **作品关系**：请给出 `relation` 的词表。目前只接受 `sequel_of` 和 `adaptation_of`，方向为 `from` 具有 `relation` `to`，例如“第二季 sequel_of 第一季”。
 4. **向量**：选定模型后告知名称、版本、维度，以及 `content_hash` 由哪些字段计算。
-5. **访问方式**：运行时的 `recommend()` 不需要连接数据库。离线训练请用只读账号。
+5. **访问方式**：推荐模块不需要连接数据库，候选由后端读出后传给 `recommend_from`。离线训练请用只读账号。
 
 ## 后续扩展
 
@@ -180,4 +193,10 @@ app\.venv\Scripts\python -m pytest tests\integration\postgres
 $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_STORAGE
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 79 项会跳过，只剩一项数据库不可用的测试会运行。
+同样，让推荐来自数据库目录：
+
+```powershell
+$env:PRISM_TEST_CATALOG = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_CATALOG
+```
+
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 130 项会跳过。

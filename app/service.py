@@ -12,7 +12,7 @@ from app.agent.orchestrator import Agent
 from app.agent.tools import Toolbox, ToolContext
 from app.errors import InvalidRequest, SnapshotNotFound, StaleState
 from app.schemas import ChatRequest, ItemFeedbackRequest, RecommendRequest, UndoFeedbackRequest
-from app.session import Answer, EngineSource, Proposal, SessionState, Snapshot
+from app.session import Answer, Proposal, SessionState, Snapshot
 from app.storage import Loaded, RequestKey, SessionStore, Write
 
 Outcome = tuple[Proposal | None, dict[str, Any]]
@@ -21,12 +21,11 @@ Reply = tuple[str, Answer]
 
 
 class PrismService:
-    def __init__(self, store: SessionStore, agent: Agent, toolbox: Toolbox, source: EngineSource,
+    def __init__(self, store: SessionStore, agent: Agent, toolbox: Toolbox,
                  new_id: Callable[[str], str]) -> None:
         self._store = store
         self._agent = agent
         self._toolbox = toolbox
-        self._source = source
         self._new_id = new_id
 
     def state(self, token: str | None) -> Reply:
@@ -89,6 +88,6 @@ class PrismService:
         event = None
         if proposal:
             after, event = before.advance(
-                Snapshot(self._new_id("s"), proposal.filters, proposal.items, proposal.limit, self._source),
-                proposal.event)
+                Snapshot(self._new_id("s"), proposal.filters, proposal.items, proposal.limit, proposal.identity,
+                         proposal.ranked_at), proposal.event)
         return self._store.commit(token, Write(key, before.version, after, event, after.answer(**extra)))

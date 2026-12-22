@@ -1,6 +1,9 @@
 """Opening the database and deciding whether it is fit to serve."""
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
@@ -8,7 +11,13 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import URL, Engine, create_engine, make_url
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+from app import telemetry
+from app.errors import StorageUnavailable
+
+logger = logging.getLogger("prism.database")
 
 ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
 
@@ -32,8 +41,21 @@ def make_engine(url: str | URL) -> Engine:
     """Connects lazily, so creating an engine never fails because the database is down."""
     return create_engine(
         database_url(url), pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
+        hide_parameters=True,  # Errors end up in logs, and parameters say what somebody watched.
         connect_args={"connect_timeout": 5, "options": " ".join(f"-c {k}={v}" for k, v in _LIMITS.items())},
     )
+
+
+@contextmanager
+def available() -> Iterator[None]:
+    """Connection loss, lock waits and timeouts are outages. Anything else is a bug and stays one."""
+    try:
+        yield
+    except (OperationalError, InterfaceError, PoolTimeout) as exc:
+        # Type only: driver messages can include the statement and its values.
+        logger.error("PostgreSQL unavailable: %s", type(getattr(exc, "orig", None) or exc).__name__)
+        telemetry.count_database_failure()
+        raise StorageUnavailable() from None
 
 
 def alembic_config(url: str | URL) -> Config:

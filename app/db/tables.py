@@ -71,8 +71,13 @@ recommendation_snapshots = Table(
     Column("state_version", Integer, nullable=False),
     Column("filters", JSONB, nullable=False),
     Column("item_limit", Integer, nullable=False),
+    # What ranked it. Null means unknown, or for the catalogue: the one that comes with the engine.
     Column("engine", Text, nullable=False),
     Column("model_version", Text),
+    Column("catalog_revision", BigInteger, ForeignKey("catalog_revisions.revision")),
+    Column("config_revision", Text),
+    # The application's time, which decides whether a skip still counts. created_at is the database's.
+    Column("ranked_at", DateTime(timezone=True)),
     _now("created_at"),
     PrimaryKeyConstraint("session_id", "snapshot_id"),
     UniqueConstraint("session_id", "state_version"),
@@ -232,6 +237,47 @@ media_relations = Table(
     CheckConstraint("from_item_key <> to_item_key", name="distinct"),
     CheckConstraint("relation ~ '^[a-z][a-z_]*$'", name="relation"),
     Index(None, "to_item_key"),
+)
+
+# The approved catalogue. Recommendations are served from here, never from media_items.
+
+# Every change to what is served, in order. The highest revision is the current one.
+catalog_revisions = Table(
+    "catalog_revisions", metadata,
+    Column("revision", BigInteger, primary_key=True, autoincrement=False),
+    Column("action", Text, nullable=False),
+    # Why it was allowed, in the reviewer's words.
+    Column("basis", Text, nullable=False),
+    _now("created_at"),
+    CheckConstraint("action IN ('create', 'approve', 'withdraw')", name="action"),
+    CheckConstraint(r"basis ~ '\S'", name="basis"),
+)
+
+# One row per approved version of an item, served from from_revision until before to_revision.
+catalog_entries = Table(
+    "catalog_entries", metadata,
+    Column("item_key", Text, ForeignKey("media_items.item_key"), nullable=False),
+    Column("from_revision", BigInteger, ForeignKey("catalog_revisions.revision", name="fk_catalog_entries_from"),
+           nullable=False),
+    Column("to_revision", BigInteger, ForeignKey("catalog_revisions.revision", name="fk_catalog_entries_to")),
+    # For filtering. `labels` holds themes, genres and tags as the recommendation module matches them.
+    Column("domain", Text, nullable=False),
+    Column("labels", ARRAY(Text), nullable=False),
+    Column("episodes", Integer),
+    Column("minutes", Integer),
+    # Which texts the reviewer cleared for semantic use. What the record itself claims does not count.
+    _labels("semantic_fields"),
+    # The media_items row and its typed relations, exactly as they were reviewed.
+    Column("record", JSONB, nullable=False),
+    PrimaryKeyConstraint("item_key", "from_revision"),
+    CheckConstraint("to_revision > from_revision", name="to_revision"),
+    CheckConstraint("record @> jsonb_build_object('item_key', item_key, 'domain', domain, 'episodes', episodes, "
+                    "'minutes', minutes)", name="record"),
+    CheckConstraint("split_part(item_key, ':', 2) !~* '^movielens' AND NOT record ? 'research_only'", name="research"),
+    Index("uq_catalog_entries_current", "item_key", unique=True, postgresql_where=text("to_revision IS NULL")),
+    Index(None, "domain", "episodes", "minutes", postgresql_include=["item_key", "from_revision"],
+          postgresql_where=text("to_revision IS NULL")),
+    Index(None, "labels", postgresql_using="gin", postgresql_where=text("to_revision IS NULL")),
 )
 
 # Embeddings

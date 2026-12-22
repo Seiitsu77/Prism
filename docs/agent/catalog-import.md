@@ -2,7 +2,7 @@
 
 更新于 2026-12-21，分支 `feature/agent-backend`。格式版本 `schema_version = 1`。
 
-把整理好的 JSON 记录校验后写入 `media_items`、`media_sources` 和 `media_relations`。导入只写数据库：推荐引擎目前仍用自己的内置目录，所以**导入的作品不会出现在推荐里**。
+把整理好的 JSON 记录校验后写入 `media_items`、`media_sources` 和 `media_relations`。**导入的作品不会直接出现在推荐里**，需要先审核，见 [model-serving.md](model-serving.md#作品怎样才能被推荐)。
 
 ## 使用
 
@@ -18,7 +18,13 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl
 app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
 ```
 
-在代码中调用 `app.catalog.importer.import_records(engine, lines, strict=False)`，返回同样的报告。
+在同一个事务里导入并审核，引号里写依据：
+
+```powershell
+app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数据"
+```
+
+在代码中调用 `app.catalog.importer.import_records(engine, lines, strict=False, approve=None)`，返回同样的报告。
 
 最小的记录：
 
@@ -33,7 +39,7 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
 | 字段 | 要求 |
 |---|---|
 | `schema_version` | **必填**，整数 1 |
-| `item_key` | **必填**，`domain:source:id`，最多 128 个字符。`domain` 为 `anime`、`movie`、`tv` 或 `game`；`source` 用小写字母、数字、`_`、`-`；`id` 不含空白 |
+| `item_key` | **必填**，`domain:source:id`，最多 128 个字符。`domain` 为 `anime`、`movie`、`tv` 或 `game`；`source` 用小写字母、数字、`_`、`-`；`id` 不含空白和冒号 |
 | `domain` `source` `external_id` | 可省略。写了就必须与 `item_key` 一致 |
 | `title` | **必填**，不能为空白 |
 | `original_title` `description` | 非空白文本或 `null` |
@@ -107,7 +113,7 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
 
 ## 报告
 
-命令输出一个 JSON 对象。全部合格时退出码为 0，有记录被拒绝时为 1。数据库出错时退出码也是 1，但输出的是 `Nothing was written: …`，没有报告。
+命令输出一个 JSON 对象。全部合格时退出码为 0，有记录被拒绝或审核没通过时为 1。数据库出错时退出码也是 1，但输出的是 `Nothing was written: …`，没有报告。
 
 | 字段 | 含义 |
 |---|---|
@@ -116,26 +122,28 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
 | `relations_added` `relations_removed` | 新增和删除的关系数 |
 | `rejected` | 被拒绝的记录：行号、键、原因、具体问题。原因为 `invalid_json`、`invalid`、`research_only` 或 `duplicate` |
 | `skipped_relations` | 未写入的关系：行号、键、类型、目标、原因 |
+| `approval` | 使用 `--approve` 时的审核结果：目录版本，新增、更新、不变的数量，以及被拒绝的作品和原因。否则为 `null` |
 
 问题说明只写字段和规则，不重复数据内容。
 
-## 与推荐模块输出的字段差距
+## 与推荐模块的导出配合
 
-对照 `feature/recommendation` 提交 `b9855bd` 的 `docs/ml/schema.md`。该分支尚未合并，这里没有引用它的代码。它的输出不能直接导入，需要由该模块的导出步骤完成以下转换：
+推荐模块的导出可以直接导入。`<来源>` 不能是 `movielens`，它会拒绝导出研究数据：
 
-| 字段 | 现在的输出 | 需要的转换 |
-|---|---|---|
-| `metadata_json` | JSON **字符串**或 `null` | 解析成对象；`null` 时省略 |
-| `semantic_text` | 文本或 `null` | 删除。数据库没有对应的列 |
-| `episodes` `minutes` | 允许 0 | 0 表示未知时改为 `null` |
-| `relations` | 只有作品键，没有类型 | 改成带类型的对象，否则只会报告为 `no_type` |
-| `provenance` | `snapshot`、`semantic_fields` | 可直接导入。建议补上 `retrieved_at`、`license`、`url` 和 `content_hash` |
+```powershell
+$env:PYTHONUTF8 = '1'; cmd /c "app\.venv\Scripts\python -m ml.ingest <来源> .\raw.jsonl --snapshot <快照> --database > records.jsonl"
+```
 
-其余字段的名称和类型一致。MovieLens 的输出带 `research_only: true`，会被拒绝，符合预期。
+这里通过 `cmd` 重定向，因为 Windows PowerShell 的 `>` 会写成 UTF-16，无法导入。
+
+不带 `--database` 的输出不能导入：`metadata_json` 是字符串，长度可能是 0，还多一个 `semantic_text` 字段。
+
+导出的关系没有类型，保存在 `provenance.untyped_relations`。它们不写入 `media_relations`，但审核后会作为 `Media.relations` 交给推荐模块。
+
+`provenance.semantic_fields` 只作为声明保存，是否可用由审核人决定。
 
 **待推荐模块确认**：
 
 1. 关系词表，以及哪些来源能提供类型。
-2. `family_id` 是否只在同一频道、同一来源内有意义。数据库按原样保存，没有加这个限制。
-3. 是否需要区分“未知”和“已确认没有”。需要的话要改格式版本和表结构。
-4. 作品从来源撤回时如何通知。目前没有删除入口。
+2. 是否需要区分“未知”和“已确认没有”。需要的话要改格式版本和表结构。
+3. 作品从来源撤回时如何通知。后端已有[撤下和彻底删除](model-serving.md#彻底删除)的办法，但要有人发起。

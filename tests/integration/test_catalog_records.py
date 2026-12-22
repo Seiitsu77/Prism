@@ -30,7 +30,7 @@ def test_a_minimal_record_leaves_everything_else_unknown():
     {"quality_prior": 0, "popularity": 1e300, "rating_count": 2**63 - 1, "release_year": 9999},
     {"provenance": {"snapshot": "s", "retrieved_at": "2026-03-01T08:00:00+08:00", "anything": {"else": [1]}}},
     {"domain": "anime", "source": "synthetic", "external_id": "1"}, {"research_only": False},
-    {"item_key": "game:synthetic:a:b"}, {"item_key": "tv:synthetic:" + "x" * 115},
+    {"item_key": "game:synthetic:a-b.c"}, {"item_key": "tv:synthetic:" + "x" * 115},
 ])
 def test_valid_values(changes):
     assert hasattr(parse_one(**changes), "media")
@@ -40,7 +40,7 @@ def test_valid_values(changes):
     *(("schema_version", v) for v in (OMIT, 0, 2, "1", True, 1.0)),
     *(("item_key", v) for v in (OMIT, None, 1, "anime:1", "anime::1", "anime:synthetic:", "book:synthetic:1",
                                 "anime:Synthetic:1", "anime:synthetic:a b", "anime:synthetic:1\n",
-                                "anime:synthetic:" + "x" * 113)),
+                                "anime:synthetic:" + "x" * 113, "anime:synthetic:a:b")),
     *(("title", v) for v in (OMIT, None, "", " \t")),
     *((f, v) for f in ("episodes", "minutes") for v in (0, -1, 1.5, 12.0, "12", True, 2**31)),
     *(("creators", v) for v in (None, "甲", {"name": "甲"})),

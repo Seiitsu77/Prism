@@ -1,0 +1,93 @@
+"""Numbers about recommendation requests, as JSON lines on the "prism.metrics" logger.
+
+Only durations, counts, versions and names from fixed sets are recorded. What a user typed, watched
+or was shown must never get here, and neither must filters, because themes come from what they typed.
+docs/agent/model-serving.md lists the fields. app/logging.json sends the lines to stderr.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from time import perf_counter
+from typing import Any
+
+logger = logging.getLogger("prism.metrics")
+
+_request: ContextVar[dict[str, Any] | None] = ContextVar("prism_request", default=None)
+
+
+class _Totals:
+    """Since this process started."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts = dict.fromkeys(("recommendations", "empty", "failed", "database_failures"), 0)
+
+    def add(self, *names: str) -> dict[str, Any]:
+        with self._lock:
+            for name in names:
+                self._counts[name] += 1
+            counts = dict(self._counts)
+        answered = counts["recommendations"] - counts["failed"]
+        return counts | {"empty_rate": round(counts["empty"] / answered, 4) if answered else None}
+
+
+_totals = _Totals()
+
+
+def totals() -> dict[str, Any]:
+    return _totals.add()
+
+
+@contextmanager
+def request(route: str) -> Iterator[None]:
+    """Writes one line if the request asked the engine for a list. Replays and questions do not."""
+    fields: dict[str, Any] = {}
+    outer = _request.set(fields)
+    start, outcome, failed = perf_counter(), "OK", False
+    try:
+        yield
+    except Exception as exc:
+        # Asking for a stale version is the client's business. Everything from 500 on is ours.
+        outcome, failed = getattr(exc, "code", "INTERNAL_ERROR"), getattr(exc, "status", 500) >= 500
+        raise
+    finally:
+        _request.reset(outer)
+        if "domain" in fields:  # Set as soon as the engine is asked.
+            total = _milliseconds(start)
+            empty = fields.get("returned") == 0 and not failed
+            _write("recommendation", route=route, outcome=outcome, total_ms=total, **fields, empty=empty,
+                   totals=_totals.add("recommendations", *["empty"] * empty, *["failed"] * failed))
+
+
+def note(**fields: Any) -> None:
+    """Adds to the current request's line. Does nothing outside a request."""
+    if (current := _request.get()) is not None:
+        current.update(fields)
+
+
+@contextmanager
+def timed(name: str) -> Iterator[None]:
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        note(**{name: _milliseconds(start)})
+
+
+def count_database_failure() -> None:
+    _write("database_failure", totals=_totals.add("database_failures"))
+
+
+def _milliseconds(start: float) -> float:
+    return round((perf_counter() - start) * 1000, 3)
+
+
+def _write(event: str, **fields: Any) -> None:
+    if logger.isEnabledFor(logging.INFO):
+        logger.info(json.dumps({"time": datetime.now(timezone.utc).isoformat(), "event": event, **fields}))

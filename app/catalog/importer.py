@@ -8,6 +8,7 @@ from typing import Any, Literal
 from sqlalchemy import ARRAY, Connection, Engine, Table, Text, any_, delete, func, literal, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
+from app.catalog.approval import ApprovalReport, approve_in
 from app.catalog.records import RELATION_TYPES, Accepted, Rejected, Relation, parse_records
 from app.db.tables import media_items, media_relations, media_sources
 
@@ -32,14 +33,19 @@ class ImportReport:
     relations_removed: int = 0
     rejected: tuple[Rejected, ...] = ()
     skipped_relations: tuple[SkippedRelation, ...] = ()
+    approval: ApprovalReport | None = None
 
 
-def import_records(engine: Engine, lines: Iterable[str | bytes], *, strict: bool = False) -> ImportReport:
+def import_records(engine: Engine, lines: Iterable[str | bytes], *, strict: bool = False,
+                   approve: str | None = None) -> ImportReport:
     """Checks JSON records, then stores the valid ones in a single transaction.
 
     A record replaces what its item had before, so a field it leaves out becomes unknown again. Items
     that are not mentioned stay as they are. If the database refuses anything, nothing is stored and
     the error is raised. With `strict`, a single rejected record also means that nothing is stored.
+
+    Imported records are not recommended until they are approved. `approve` does both at once: it is
+    the reviewer's basis for approving everything that this call stores.
     """
     accepted, rejected = parse_records(lines)
     total = len(accepted) + len(rejected)
@@ -53,9 +59,11 @@ def import_records(engine: Engine, lines: Iterable[str | bytes], *, strict: bool
                           updated_at=func.now())
         _store_sources(db, accepted)
         added, removed, skipped = _store_relations(db, accepted)
+        approval = None if approve is None else approve_in(
+            db, basis=approve, items=[r.media.item_key for r in accepted])
     inserted = sum(row.is_new for row in changed)
     return ImportReport(total, True, inserted, len(changed) - inserted, len(accepted) - len(changed),
-                        added, removed, tuple(rejected), tuple(skipped))
+                        added, removed, tuple(rejected), tuple(skipped), approval)
 
 
 def _item(record: Accepted) -> dict[str, Any]:

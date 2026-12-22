@@ -9,18 +9,14 @@ two queries of a load cannot mix two versions.
 from __future__ import annotations
 
 import hashlib
-import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
+from dataclasses import asdict, fields
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, exists, func, insert, select, update
-from sqlalchemy.exc import InterfaceError, OperationalError
-from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from app.db.connection import check_ready
+from app.db.connection import available, check_ready
 from app.db.tables import (
     idempotency_records,
     interaction_events,
@@ -28,16 +24,15 @@ from app.db.tables import (
     sessions,
     snapshot_items,
 )
-from app.errors import IdempotencyConflict, StaleState, StorageUnavailable
+from app.errors import IdempotencyConflict, StaleState
 from app.schemas import ITEM_MODEL, parse_filters
-from app.session import Answer, EngineSource, FeedbackEvent, SessionState, Snapshot, item_to_wire
+from app.session import Answer, FeedbackEvent, ServingIdentity, SessionState, Snapshot, item_to_wire
 from app.storage.base import Loaded, RequestKey, Write, new_token
-
-logger = logging.getLogger("prism.storage")
 
 # How precisely `last_seen_at` is kept, so that reading does not mean writing every time.
 _TOUCH_EVERY = timedelta(minutes=5)
 _ITEM_COLUMNS = ("item_key", "title", "score", "evidence")
+_IDENTITY_COLUMNS = tuple(f.name for f in fields(ServingIdentity))
 _EVENT_COLUMNS = [interaction_events.c[name] for name in (
     "event_id", "action", "item_key", "title", "snapshot_id", "target_event_id", "state_version", "created_at")]
 
@@ -48,7 +43,7 @@ class PostgreSQLSessionStore:
         self._ttl = ttl
 
     def create(self) -> str:
-        with _available(), self._engine.begin() as db:
+        with available(), self._engine.begin() as db:
             token, _ = _new_session(db, version=0)
             return token
 
@@ -56,7 +51,7 @@ class PostgreSQLSessionStore:
              snapshot_id: str | None = None) -> Loaded | None:
         if not token:
             return None
-        with _available():
+        with available():
             # All reads see the same moment. Otherwise a copy of this request that is stored in between
             # would be half visible, and look like a different use of its id.
             snapshot = self._engine.execution_options(isolation_level="REPEATABLE READ")
@@ -79,7 +74,7 @@ class PostgreSQLSessionStore:
             return loaded
 
     def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
-        with _available(), self._engine.begin() as db:
+        with available(), self._engine.begin() as db:
             if token is None:
                 token, session_id = _new_session(db, write.state.version)
             else:
@@ -105,7 +100,7 @@ class PostgreSQLSessionStore:
         return token, write.answer
 
     def history(self, token: str) -> list[FeedbackEvent]:
-        with _available(), self._engine.begin() as db:
+        with available(), self._engine.begin() as db:
             rows = db.execute(select(*_EVENT_COLUMNS).join(sessions).where(*self._owned_by(token))
                               .order_by(interaction_events.c.state_version))
             return [FeedbackEvent(**row._mapping) for row in rows]
@@ -118,17 +113,6 @@ class PostgreSQLSessionStore:
 
     def _owned_by(self, token: str) -> tuple[Any, ...]:
         return sessions.c.token_hash == _hash(token), sessions.c.last_seen_at > func.now() - self._ttl
-
-
-@contextmanager
-def _available() -> Iterator[None]:
-    """Connection loss, lock waits and timeouts are outages. Anything else is a bug and stays a 500."""
-    try:
-        yield
-    except (OperationalError, InterfaceError, PoolTimeout) as exc:
-        # Type only: driver messages can include the statement and its values.
-        logger.error("PostgreSQL unavailable: %s", type(getattr(exc, "orig", None) or exc).__name__)
-        raise StorageUnavailable() from None
 
 
 def _hash(token: str) -> str:
@@ -187,7 +171,7 @@ def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
         row.snapshot_id, filters,
         tuple(ITEM_MODEL[filters.domain].model_validate(
             {name: getattr(item, name) for name in _ITEM_COLUMNS} | item.details) for item in items),
-        row.item_limit, EngineSource(row.engine, row.model_version),
+        row.item_limit, ServingIdentity(**{name: getattr(row, name) for name in _IDENTITY_COLUMNS}), row.ranked_at,
     )
 
 
@@ -196,7 +180,7 @@ def _insert_snapshot(db: Connection, session_id: UUID, state: SessionState) -> N
     ids = {"session_id": session_id, "snapshot_id": snapshot.snapshot_id}
     db.execute(insert(recommendation_snapshots).values(
         **ids, state_version=state.version, filters=snapshot.filters.to_wire(), item_limit=snapshot.limit,
-        engine=snapshot.source.name, model_version=snapshot.source.model_version))
+        ranked_at=snapshot.ranked_at, **asdict(snapshot.identity)))
     rows = []
     for position, item in enumerate(snapshot.items, start=1):
         wire = item_to_wire(item)
