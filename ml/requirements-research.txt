@@ -1,0 +1,3 @@
+# Python 3.13. Install the CUDA wheel separately from the PyTorch index.
+-r requirements-benchmark.txt
+transformers==4.57.6
