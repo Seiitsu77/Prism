@@ -2,7 +2,27 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.3B 已完成：审核过的语义文本可以导出给生成向量的程序，目录的元数据质量和向量是否过期可以用命令检查。它们都是离线工具，推荐结果不受影响。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+Phase 2.3C 已完成：用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 2.3C：由反馈驱动的个性化推荐
+
+规则、公式、版本和性能见 [personalization.md](personalization.md)，逐步演示见 [personalization-demo.md](personalization-demo.md)。
+
+- **偏好画像**：每次请求从仍有效的反馈和审核过的目录算出，不存储，所以没有新迁移。撤销、撤下作品和更正标签从下一次请求起生效，重启后结果相同。
+- **只有“喜欢”算喜欢。** 收藏、看过和跳过都不产生偏好。同一作品喜欢多次只算一次。看过的一直隐藏，跳过的仍是 24 小时。
+- **喜欢过的作品不再推荐**（产品负责人已决定）：只在开启个性化时生效，空位由后面的作品补上。它们仍计入偏好，也仍在 `liked_item_keys` 里。全部撤销后，没有其他隐藏理由时恢复。没有可推荐的就返回空列表。见 [personalization.md](personalization.md#喜欢过的作品不再推荐)。
+- **排序**：质量先验、与喜欢的作品的相似度、主题和类型偏好按权重相加，喜欢得越多，偏好的比重越大。仍由 `backend.domains.recommend_from` 执行，条件检查没有改动。
+- **几种兴趣并存**：相似度取与最接近的一部相比，不取平均。
+- **跨频道只共享主题**，类型、标签和长度条件留在原来的频道。
+- **可选的语义候选**：用喜欢的作品自己的向量查找相近的作品，只用当前审核过的文本和完全相同的向量空间。没有向量时退回标签排序。
+- **如实记录**：只有偏好确实影响了返回的列表，`model_version` 才会带上 `+taste-2`。推荐理由只列双方真实共有的标签。
+- **聊天和按钮效果相同**，因为两者共用同一组工具。
+
+**需要评审的行为变化**（都只在开启后出现）：
+
+- 点“喜欢”后，这部作品会立刻离开当前列表，与“看过”一样。前端若有依赖它留在原位的动画或高亮，需要确认。
+- 排序权重是工程默认值，**没有评估过**，上线前应由推荐模块离线评估。
+- **更慢**：有偏好的请求要逐个打分。本机 1 万部作品时约多 25 毫秒，单进程吞吐降到三分之一；新用户没有额外开销。见 [personalization.md](personalization.md#性能)。
 
 ## Phase 2.3B：语义元数据的导出与检查
 
@@ -131,6 +151,7 @@ Phase 2.3B 已完成：审核过的语义文本可以导出给生成向量的程
 - 推荐的版本记录和计时日志。
 - 文本向量的校验导入，以及内部的精确和近似语义检索。
 - 审核过的文本导出、元数据质量诊断和向量失效统计。
+- 可开关的个性化推荐，含偏好画像、可选的语义候选和固定的退路。
 
 ## 运行
 
@@ -149,6 +170,8 @@ python scripts\check_scope.py
 | `PRISM_ENGINE` | `fake` | 设为 `domains` 时使用推荐模块。加载不到就拒绝启动，不会悄悄退回假数据 |
 | `PRISM_CATALOG` | `bundled` | 设为 `postgres` 时使用审核过的数据库目录，要求引擎为 `domains`。组合见 [model-serving.md](model-serving.md#配置) |
 | `PRISM_STORAGE` | `memory` | 设为 `postgres` 时使用数据库，配置有误就拒绝启动 |
+| `PRISM_PERSONALIZATION` | `off` | 设为 `labels` 或 `semantic` 时，喜欢的作品影响排序。要求数据库目录，见 [personalization.md](personalization.md#开启) |
+| `PRISM_EMBEDDING_MODEL`、`PRISM_EMBEDDING_VERSION`、`PRISM_EMBEDDING_DIMENSION` | 无 | 上一项为 `semantic` 时必填，指明使用哪一套向量 |
 | `PRISM_DATABASE_URL` | 无 | 存储或目录为 `postgres` 时必填。含密码，不要写入代码或日志 |
 | `PRISM_SKIP_TTL_HOURS` | `24` | 跳过后隐藏多少小时，1 至 8760 的整数，其他值拒绝启动 |
 | `PRISM_COOKIE_SECURE` | `0` | HTTPS 环境必须设为 `1` |
@@ -166,8 +189,12 @@ HTTP 路由 main.py
       └ Toolbox agent/tools.py        recommend · record_feedback · undo_feedback
           └ EngineAdapter engine/adapter.py   调用引擎，检查返回，附上版本
               ├ fake.py 或 backend.domains.recommend   自带作品
-              └ CatalogEngine engine/catalog.py
-                  ├ PostgresCatalog catalog/serving.py   读取审核过的候选
+              ├ CatalogEngine engine/catalog.py          默认
+              └ PersonalizedEngine personalization/engine.py   开启个性化时
+                  ├ PostgresCatalog catalog/serving.py   读取审核过的候选，以及喜欢的作品
+                  ├ TasteProfile personalization/profile.py    从反馈算出偏好
+                  ├ SemanticRetrieval catalog/semantic.py      可选，查找相近的作品
+                  ├ TasteScore personalization/scoring.py      打分策略
                   └ backend.domains.recommend_from       匹配、打分、排序
 ```
 
@@ -178,6 +205,7 @@ HTTP 路由 main.py
 - **不确定就反问。** 下限、一次多部、“不喜欢”和未支持的频道都无法用契约准确表达，一律澄清且不改版本。
 - **写事件要求完全听懂。** 误写一条反馈比多问一句代价高，所以反馈和撤销采用白名单。条件类改动不产生事件，只排除非要求的语气，允许句中有听不懂的描述。
 - **主题跨频道，长度上限不跨。** 切走再切回时，原来的集数上限不会恢复。
+- **偏好不另存一份。** 反馈事件是唯一依据，偏好随用随算。这样撤销、重放和重启都不需要额外处理，也没有数据不一致的可能。
 - **不信任引擎输出。** 频道、数量、重复、排除项、排序和长度上限逐项检查，违反契约返回 503。
 - **身份只来自服务端 Cookie。** `prism_session` 为 HttpOnly、SameSite=Lax，路径 `/api/v2`。未知 Cookie 会换发新会话，不会沿用客户端的值。
 - **失败不占用编号。** 409 或 503 之后可以用同一个 `request_id` 重试。
@@ -194,36 +222,45 @@ HTTP 路由 main.py
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
 | `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选）。Phase 2.3A 新增 `embeddings.py`（向量导入、覆盖统计）和 `semantic.py`（语义检索）。Phase 2.3B 新增 `texts.py`（重建、核对和导出审核过的文本）和 `quality.py`（质量诊断） |
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
-| `app/benchmark.py`、`app/retrieval_benchmark.py` | 可重复的本地性能基准：推荐、语义检索 |
-| `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序 |
+| `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py` |
+| `app/benchmark.py`、`app/retrieval_benchmark.py`、`app/personalization_benchmark.py` | 可重复的本地性能基准：推荐、语义检索、个性化 |
+| `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品 |
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0004` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全） |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、语义检索、元数据就绪情况、性能说明和契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置） |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`） |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明和契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 320 通过 | 320 通过 |
+| 单元测试 `tests/agent` | 365 通过 | 365 通过 |
 | API，内存存储 `tests/api` | 174 通过 | 174 通过 |
 | API，PostgreSQL 会话（同一套测试） | 174 通过 | 174 通过 |
 | API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 296 通过 | 296 通过 |
+| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 174 通过 | 174 通过 |
+| 数据库专项 `tests/integration/postgres` | 354 通过 | 354 通过 |
 | 目录、向量与文本的格式，字段映射 | 220 通过 | 220 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
 
+开启个性化后，同一套 API 测试只有一处预期不同：喜欢一部作品后，它不再出现在列表里。
+
+[个性化演示](personalization-demo.md)的命令也在临时数据库上逐条执行过，文中的列表取自那次运行。启动容器、读取 `.env` 和在容器里运行 `psql` 这三条没有执行。
+
+**修正了一个偶尔失败的旧测试**：`test_pg_semantic.py` 在多套测试同时运行时出现过一次失败。原因是前一项测试删除的向量仍对更早开始的事务可见，新建的索引会把它们也收进去，因此找不全。在旧代码上用同样的条件也能重现。服务本身不受影响：索引找不够时会改用精确检索，结果一直正确。现在测试之间直接清空表，不再留下这些行。
+
 **尚未验证**：
 
+- 个性化只用自编作品和自编向量测试过。排序方向符合预期，但推荐质量没有评估。
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
 - 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
@@ -236,7 +273,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十轮共故意破坏 283 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十二轮共故意破坏 370 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -247,7 +284,8 @@ HTTP 路由 main.py
 - 问“怎么换频道”只会得到用法提示，不会真正解释功能。
 - 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
 - 模型和引擎调用没有超时。接入 Gemini 前必须补上，否则慢调用会占住工作线程。慢调用已不再占用锁和数据库连接。
-- 收藏和喜欢只记录和返回，不影响排序。
+- 收藏只记录和返回，不影响排序。喜欢默认也一样，[开启个性化](personalization.md#开启)后才影响排序。
+- 个性化的局限见 [personalization.md](personalization.md#局限)，其中最主要的是权重没有评估过，也没有用真实向量验证过。
 - 审核依据只是一段文字，程序不核实审核人的身份，权限取决于谁能连接数据库。
 - 统计计数只在各进程内累加，需要由日志系统汇总。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
@@ -269,6 +307,7 @@ HTTP 路由 main.py
 - `excluded` 只含当前频道的作品键。
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
+- 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -283,6 +322,7 @@ HTTP 路由 main.py
 - 网络重试须原样重发同一个编号和内容。收到 409 `STALE_STATE` 时先重新读取会话。
 - 手动切换频道调用 `/recommend`，不经过对话。
 - 建议所有请求都带 `?include=feedback`，并用返回的 `feedback` 整体替换本地的收藏、喜欢和操作记录。只有 `active_events` 里的事件才显示“撤销”按钮。
+- 开启个性化后，喜欢过的作品不在 `items` 里，只在 `liked_item_keys` 和 `active_events` 里。片库要以后两者为准。对已离开列表的作品再次反馈时，使用它最后一次出现的 `snapshot_id`。
 
 **部署**
 
@@ -305,6 +345,9 @@ HTTP 路由 main.py
 | `chat.domain` 与会话频道不同 | 以请求为准，视为用户已手动切换 | 写入契约 |
 | 对话推荐的数量 | 沿用上次 `/recommend` 的 `limit`，初始为 10 | 确认默认值 |
 | 未预期错误 | 500 `INTERNAL_ERROR`，格式不变 | 补入状态码列表 |
+| 推荐理由的含义（Phase 2.3C） | `evidence` 是一组标签，可能是命中的条件，也可能是与喜欢的作品共有的，前端分不清 | 增加可选参数 `include=reasons`，成功时附加 `reasons`：每个作品键对应 `kind`（`filter` 或 `liked`）、`labels`，以及 `liked` 时的 `because`（喜欢的作品键）。不带参数时响应不变 |
+| 喜欢过的作品是否继续推荐（已决定） | 开启个性化时不再推荐，关闭时照常显示 | 写入契约说明 |
+| 在对话中说出偏好（Phase 2.3C） | 不记录，“我喜欢科幻”只当作搜索条件或反问 | 需要新的事件类型，才能撤销和重放。例如 `prefer`，带 `label` 而不是 `item_key` |
 
 ## 建议的下一步
 
@@ -312,6 +355,6 @@ HTTP 路由 main.py
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
 4. 选定第一个可公开使用的作品来源，按 [metadata-readiness.md](metadata-readiness.md#权限要分开看) 逐项核实许可后导出、导入并审核，再与推荐模块核对结果。
-5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量。
+5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

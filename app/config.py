@@ -18,6 +18,13 @@ class Settings:
     database_url: str | None = field(default=None, repr=False)
     # How long skipping an item hides it.
     skip_ttl: timedelta = timedelta(hours=24)
+    # What likes do: nothing (`off`), or similar items come first, by `labels` or by `semantic` similarity
+    # as well, and the liked ones themselves are not recommended again. docs/agent/personalization.md
+    personalization: str = "off"
+    # The vectors to use for `semantic`.
+    embedding_model: str | None = None
+    embedding_version: str | None = None
+    embedding_dimension: int | None = None
     # Must be on wherever the site is served over HTTPS. Off by default for local HTTP.
     cookie_secure: bool = False
 
@@ -29,6 +36,10 @@ class Settings:
             catalog=env.get("PRISM_CATALOG", cls.catalog),
             database_url=env.get("PRISM_DATABASE_URL"),
             skip_ttl=_hours("PRISM_SKIP_TTL_HOURS", env.get("PRISM_SKIP_TTL_HOURS", "24")),
+            personalization=env.get("PRISM_PERSONALIZATION", cls.personalization),
+            embedding_model=env.get("PRISM_EMBEDDING_MODEL"),
+            embedding_version=env.get("PRISM_EMBEDDING_VERSION"),
+            embedding_dimension=_dimension("PRISM_EMBEDDING_DIMENSION", env.get("PRISM_EMBEDDING_DIMENSION")),
             cookie_secure=env.get("PRISM_COOKIE_SECURE", "0") == "1",
         )
 
@@ -40,15 +51,31 @@ class Settings:
         """Names the first setting that is wrong. docs/agent/model-serving.md lists what goes together."""
         for name, value, allowed in (("PRISM_ENGINE", self.engine, ("fake", "domains")),
                                      ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
-                                     ("PRISM_CATALOG", self.catalog, ("bundled", "postgres"))):
+                                     ("PRISM_CATALOG", self.catalog, ("bundled", "postgres")),
+                                     ("PRISM_PERSONALIZATION", self.personalization, ("off", "labels", "semantic"))):
             if value not in allowed:
                 raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
         if self.catalog == "postgres" and self.engine != "domains":
             raise ValueError("PRISM_CATALOG=postgres requires PRISM_ENGINE=domains: "
                              "the fake engine only knows its own three works")
+        if self.personalization != "off" and self.catalog != "postgres":
+            raise ValueError(f"PRISM_PERSONALIZATION={self.personalization} requires PRISM_CATALOG=postgres: "
+                             "what somebody likes is worked out from the approved catalogue")
+        if self.personalization == "semantic" and not (
+                self.embedding_model and self.embedding_version and self.embedding_dimension):
+            raise ValueError("PRISM_PERSONALIZATION=semantic requires PRISM_EMBEDDING_MODEL, PRISM_EMBEDDING_VERSION "
+                             "and PRISM_EMBEDDING_DIMENSION")
         if self.needs_database and not self.database_url:
             name = "PRISM_STORAGE" if self.storage == "postgres" else "PRISM_CATALOG"
             raise ValueError(f"{name}=postgres requires PRISM_DATABASE_URL")
+
+
+def _dimension(name: str, value: str | None) -> int | None:
+    if value is None:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", value) or int(value) > 16000:
+        raise ValueError(f"{name} must be a whole number from 1 to 16000")
+    return int(value)
 
 
 def _hours(name: str, value: str) -> timedelta:

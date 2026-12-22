@@ -2,6 +2,7 @@
 
 PRISM_TEST_CATALOG=postgres does the same for the catalogue: the three example works are imported,
 approved and served from the database. Both can be combined, and need PRISM_TEST_DATABASE_URL.
+With that catalogue, PRISM_TEST_PERSONALIZATION=labels turns on personalisation as well.
 """
 import itertools
 import os
@@ -71,6 +72,7 @@ def error_code(response):
 
 
 STORAGE, CATALOG = os.environ.get("PRISM_TEST_STORAGE", "memory"), os.environ.get("PRISM_TEST_CATALOG", "bundled")
+PERSONALIZATION = os.environ.get("PRISM_TEST_PERSONALIZATION", "off")
 
 
 @pytest.fixture(scope="session")
@@ -101,6 +103,7 @@ def make_app(store, database):
     settings, apps = Settings(), []
     if CATALOG == "postgres":
         settings = Settings(engine="domains", catalog="postgres",
+                            personalization=PERSONALIZATION,
                             database_url=database.url.render_as_string(hide_password=False))
 
     def build(**overrides):

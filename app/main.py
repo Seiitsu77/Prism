@@ -66,12 +66,25 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         if settings.catalog == "postgres":
             catalog = PostgresCatalog(database)
     sessions = store or InMemorySessionStore()
-    exclusions = Exclusions(settings.skip_ttl, clock)
+    personalized = settings.personalization != "off" and not engine
+    exclusions = Exclusions(settings.skip_ttl, clock, liked=personalized)
     identity = ServingIdentity("injected") if engine else describe_engine(settings.engine)
-    recommend_fn = engine or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
-    toolbox = Toolbox(EngineAdapter(recommend_fn, replace(identity, config_revision=exclusions.revision)), exclusions)
+    config, personal = exclusions.revision, None
+    if personalized:
+        from app.personalization.engine import PersonalizedEngine
+        personal = PersonalizedEngine(catalog)
+        if settings.personalization == "semantic":
+            from app.catalog.semantic import SemanticRetrieval
+            from app.db.embeddings import EmbeddingSpace
+            personal = PersonalizedEngine(catalog, SemanticRetrieval(database, catalog), EmbeddingSpace(
+                settings.embedding_model, settings.embedding_version, settings.embedding_dimension))
+        config += f";{personal.revision}"
+    recommend_fn = engine or personal or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
+    adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None)
+    toolbox = Toolbox(adapter, exclusions)
     service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, new_id)
-    logger.info("Prism engine: %s, catalogue: %s, storage: %s", identity.engine, settings.catalog, settings.storage)
+    logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
+                settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
 
     def check() -> None:
         sessions.check()
@@ -118,6 +131,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         await run_in_threadpool(check)
         if catalog:
             await run_in_threadpool(catalog.warn_if_empty)
+        if personal:
+            await run_in_threadpool(personal.check)
         yield
         sessions.close()
         if database:

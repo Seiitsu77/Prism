@@ -124,12 +124,12 @@ class Shop:
             result = db.execute(text(statement), values)
             return result.all() if result.returns_rows else result.rowcount
 
-    def boot(self, storage="postgres", **overrides):
+    def boot(self, storage="postgres", settings=(), **overrides):
         from app.config import Settings
         from app.main import create_app
         self.apps.append(create_app(Settings(
             engine="domains", catalog="postgres", storage=storage,
-            database_url=self.url.render_as_string(hide_password=False)), **overrides))
+            database_url=self.url.render_as_string(hide_password=False), **dict(settings)), **overrides))
         return self.apps[-1]
 
     def catalog(self, **options):
@@ -218,7 +218,9 @@ class Library:
     def clean(self):
         for (name,) in self.shop.sql("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'hnsw%'"):
             self.shop.sql(f"DROP INDEX {name}")
-        self.shop.sql("DELETE FROM media_embeddings")
+        # Not DELETE: as long as any older transaction could still see the deleted rows, the next test's
+        # index contains them too, and may then find less than there is.
+        self.shop.sql("TRUNCATE media_embeddings")
         self.shop.sql("DELETE FROM embedding_spaces")
 
 

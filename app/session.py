@@ -1,8 +1,8 @@
 """What a session is and how it changes. No storage, locks or I/O: see app/storage."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,7 +25,7 @@ class ServingIdentity:
     engine: str = "unknown"
     model_version: str | None = None  # None if the engine does not publish one.
     catalog_revision: int | None = None  # None if the catalogue comes with the engine.
-    config_revision: str | None = None  # The settings that affect which items are hidden.
+    config_revision: str | None = None  # The settings that affect which items are hidden and their order.
 
 
 @dataclass(frozen=True)
@@ -65,22 +65,45 @@ class Exclusions:
 
     Watching hides an item for good. Skipping means "not now": it hides the item for `skip_ttl` and
     says nothing about taste. The event itself stays in the history and can still be undone.
+
+    Liking hides an item only with personalisation, which looks for others like it instead. Saving
+    never does.
     """
 
     skip_ttl: timedelta = timedelta(hours=24)
     clock: Callable[[], datetime] = utcnow
+    liked: bool = False  # Whether liked items are hidden.
 
     @property
     def revision(self) -> str:
-        return f"skip_ttl_seconds={int(self.skip_ttl.total_seconds())}"
+        return f"skip_ttl_seconds={int(self.skip_ttl.total_seconds())}" + ";liked=hidden" * self.liked
 
     def keys(self, domain: str, active: Iterable[FeedbackEvent], now: datetime) -> list[str]:
         """Hidden item keys in one domain. Other domains are none of the engine's business."""
+        for_good = ("watched", "like") if self.liked else ("watched",)
         hidden = {
             e.item_key for e in active
-            if e.action == "watched" or (e.action == "skip" and now < e.created_at + self.skip_ttl)
+            if e.action in for_good or (e.action == "skip" and now < e.created_at + self.skip_ttl)
         }
         return sorted(k for k in hidden if k and k.startswith(domain + ":"))
+
+
+@dataclass(frozen=True)
+class Signals:
+    """What feedback says about taste, which is only what the user said: a like is a like, and nothing
+    else is. Two likes of one item are one, until both are undone.
+    """
+
+    liked: tuple[str, ...] = ()  # Item keys of all domains, the most recently liked first.
+    counts: Mapping[str, int] = field(default_factory=dict)  # Items with each kind of feedback.
+
+    @classmethod
+    def of(cls, active: Iterable[FeedbackEvent]) -> Signals:
+        items: dict[str, dict[str, None]] = {}
+        for event in reversed([*active]):
+            if event.item_key:
+                items.setdefault(event.action, {}).setdefault(event.item_key)
+        return cls(tuple(items.get("like", ())), {action: len(items[action]) for action in sorted(items)})
 
 
 @dataclass(frozen=True)
