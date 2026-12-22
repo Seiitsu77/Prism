@@ -35,10 +35,29 @@ import { parseDomainFromItemKey } from './presentation/domainRegistry';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
-import { DashboardView } from './components/DashboardView';
+import { DashboardView, type RequestErrorSource } from './components/DashboardView';
 import { AssistantPanel } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer } from './components/LibraryDrawer';
+import type { OnboardingStep } from './components/OnboardingFlow';
+
+const ONBOARDING_STORAGE_KEY = 'prism.onboarding.completed.v1';
+
+function readOnboardingCompleted(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeOnboardingCompleted(): void {
+  try {
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore storage quota/privacy mode failures.
+  }
+}
 
 const RecommendationLab = lazy(() =>
   import('./components/lab/RecommendationLab').then((mod) => ({
@@ -175,12 +194,20 @@ export function App({
   const [session, setSession] = useState<SessionState>(INITIAL_SESSION);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<PrismApiError | null>(null);
+  const [errorSource, setErrorSource] = useState<RequestErrorSource | null>(null);
   const [faultMode, setFaultMode] = useState<MockFaultMode>('none');
   const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [labOpen, setLabOpen] = useState<boolean>(false);
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(readOnboardingCompleted);
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('domain');
+  const [onboardingInProgress, setOnboardingInProgress] = useState<boolean>(false);
+  const [onboardingDomain, setOnboardingDomain] = useState<Domain>('anime');
+  const [onboardingSubmittingKeys, setOnboardingSubmittingKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
@@ -195,6 +222,13 @@ export function App({
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
+  const sessionRef = useRef<SessionState>(session);
+  sessionRef.current = session;
+  const observedItemsRef = useRef<Record<string, ObservedItemEntry>>({});
+  const sequentialQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const onboardingQueueEpochRef = useRef<number>(0);
+  const onboardingQueueAbortedEpochRef = useRef<number>(-1);
+  const onboardingInFlightCountRef = useRef<number>(0);
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -353,6 +387,7 @@ export function App({
   }, [client]);
 
   const applySessionState = useCallback((next: SessionState) => {
+    sessionRef.current = next;
     setSession((prev) => {
       if (next.filters.domain !== prev.filters.domain && mainScrollRef.current) {
         scrollPositionsRef.current[prev.filters.domain] = mainScrollRef.current.scrollTop;
@@ -362,17 +397,16 @@ export function App({
     if (next.items.length > 0) {
       // Pure in-memory session cache preserving each item's originating snapshot_id and filters.
       const snapshotCopy = cloneFilters(next.filters);
-      setObservedItemsMap((prev) => {
-        const merged = { ...prev };
-        for (const item of next.items) {
-          merged[item.item_key] = {
-            item,
-            snapshotId: next.snapshot_id,
-            filters: snapshotCopy,
-          };
-        }
-        return merged;
-      });
+      const updatedObserved = { ...observedItemsRef.current };
+      for (const item of next.items) {
+        updatedObserved[item.item_key] = {
+          item,
+          snapshotId: next.snapshot_id,
+          filters: snapshotCopy,
+        };
+      }
+      observedItemsRef.current = updatedObserved;
+      setObservedItemsMap(updatedObserved);
     }
     if (next.feedback) {
       // Server feedback is authoritative: replace wholesale instead of merging.
@@ -400,19 +434,20 @@ export function App({
 
   const invalidateSnapshot = useCallback((expiredSnapshotId: string) => {
     // Drop expired snapshot associations without corrupting session items, saved/liked state, or active events.
-    setObservedItemsMap((prev) => {
-      let changed = false;
-      const next: Record<string, ObservedItemEntry> = {};
-      for (const [key, entry] of Object.entries(prev)) {
-        if (entry.snapshotId === expiredSnapshotId) {
-          next[key] = { ...entry, snapshotId: null };
-          changed = true;
-        } else {
-          next[key] = entry;
-        }
+    let changed = false;
+    const next: Record<string, ObservedItemEntry> = {};
+    for (const [key, entry] of Object.entries(observedItemsRef.current)) {
+      if (entry.snapshotId === expiredSnapshotId) {
+        next[key] = { ...entry, snapshotId: null };
+        changed = true;
+      } else {
+        next[key] = entry;
       }
-      return changed ? next : prev;
-    });
+    }
+    if (changed) {
+      observedItemsRef.current = next;
+      setObservedItemsMap(next);
+    }
   }, []);
 
   const markEventUnavailable = useCallback((eventId: string) => {
@@ -452,6 +487,7 @@ export function App({
   const refreshSession = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setErrorSource(null);
     try {
       const res = await client.getSession();
       applySessionState(res.data);
@@ -463,6 +499,7 @@ export function App({
           ? err
           : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
       setError(apiErr);
+      setErrorSource('session');
       setPendingRetry(null);
     } finally {
       setLoading(false);
@@ -480,6 +517,7 @@ export function App({
     async (payload: ChatRequest, options?: { skipUserBubble?: boolean }) => {
       setLoading(true);
       setError(null);
+      setErrorSource(null);
 
       if (!options?.skipUserBubble) {
         setMessages((prev) => [
@@ -551,6 +589,7 @@ export function App({
             : new PrismApiError(0, 'UNKNOWN', '发送消息失败');
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
+        setErrorSource('chat');
         setPendingRetry(retryable ? { kind: 'chat', payload } : null);
 
         setMessages((prev) => [
@@ -599,6 +638,7 @@ export function App({
     async (payload: RecommendRequest, reasonText?: string) => {
       setLoading(true);
       setError(null);
+      setErrorSource(null);
       try {
         const result = await client.recommend(payload);
         setPendingRetry(null);
@@ -621,6 +661,7 @@ export function App({
             : new PrismApiError(0, 'UNKNOWN', '更新推荐失败');
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
+        setErrorSource('recommend');
         setPendingRetry(retryable ? { kind: 'recommend', payload } : null);
       } finally {
         setLoading(false);
@@ -691,17 +732,21 @@ export function App({
     async (
       payload: FeedbackRequest,
       itemTitle?: string,
-      options?: { isDuplicateProbe?: boolean },
-    ) => {
-      setLoading(true);
+      options?: { isDuplicateProbe?: boolean; manageLoading?: boolean },
+    ): Promise<boolean> => {
+      const manageLoading = options?.manageLoading !== false;
+      if (manageLoading) {
+        setLoading(true);
+      }
       setError(null);
+      setErrorSource(null);
       try {
         const result = await client.feedback(payload);
         setPendingRetry(null);
 
         if (result.staleIgnored) {
           showToast('已忽略较旧的反馈响应');
-          return;
+          return true;
         }
 
         const data = result.data;
@@ -762,6 +807,7 @@ export function App({
             options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
           );
         }
+        return true;
       } catch (err) {
         const apiErr =
           err instanceof PrismApiError
@@ -769,6 +815,7 @@ export function App({
             : new PrismApiError(0, 'UNKNOWN', '提交反馈失败');
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
+        setErrorSource('feedback');
         setPendingRetry(retryable ? { kind: 'feedback', payload, itemTitle } : null);
 
         if (payload.action === 'undo' && apiErr.code === 'EVENT_NOT_FOUND') {
@@ -780,8 +827,11 @@ export function App({
         ) {
           invalidateSnapshot(payload.snapshot_id);
         }
+        return false;
       } finally {
-        setLoading(false);
+        if (manageLoading) {
+          setLoading(false);
+        }
         syncDevFaultState();
       }
     },
@@ -864,17 +914,128 @@ export function App({
     [client, showToast],
   );
 
+  const handleOnboardingChooseDomain = useCallback(
+    (chosenDomain: Domain) => {
+      setOnboardingDomain(chosenDomain);
+      setOnboardingInProgress(true);
+      setOnboardingStep('preferences');
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: sessionRef.current.state_version,
+        filters: {
+          domain: chosenDomain,
+          themes: [],
+        },
+        limit: 6,
+      };
+      void executeRecommend(payload);
+    },
+    [executeRecommend],
+  );
+
+  const handleOnboardingLikeItem = useCallback(
+    (item: Item) => {
+      // Start a fresh queue epoch when no onboarding requests are currently active.
+      if (onboardingInFlightCountRef.current === 0) {
+        onboardingQueueEpochRef.current += 1;
+      }
+      const myEpoch = onboardingQueueEpochRef.current;
+      onboardingInFlightCountRef.current += 1;
+
+      setOnboardingSubmittingKeys((prev) => {
+        if (prev.has(item.item_key)) return prev;
+        const next = new Set(prev);
+        next.add(item.item_key);
+        return next;
+      });
+
+      const releaseItemKey = () => {
+        onboardingInFlightCountRef.current = Math.max(0, onboardingInFlightCountRef.current - 1);
+        setOnboardingSubmittingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(item.item_key);
+          return next;
+        });
+      };
+
+      sequentialQueueRef.current = sequentialQueueRef.current
+        .then(async () => {
+          // If an earlier queued feedback in this epoch failed, do not silently
+          // replay subsequent items against a stale or inconsistent state.
+          if (onboardingQueueAbortedEpochRef.current === myEpoch) {
+            return;
+          }
+
+          const latest = sessionRef.current;
+          const targetSnapshotId =
+            latest.snapshot_id && latest.items.some((it) => it.item_key === item.item_key)
+              ? latest.snapshot_id
+              : (observedItemsRef.current[item.item_key]?.snapshotId ?? null);
+
+          if (!targetSnapshotId) {
+            showToast('该作品缺少有效列表快照，暂不支持提交喜欢');
+            return;
+          }
+
+          const payload: FeedbackRequest = {
+            event_id: createId(),
+            state_version: latest.state_version,
+            action: 'like',
+            item_key: item.item_key,
+            snapshot_id: targetSnapshotId,
+          };
+
+          const ok = await executeFeedback(payload, item.title, { manageLoading: false });
+          if (!ok) {
+            onboardingQueueAbortedEpochRef.current = myEpoch;
+          }
+        })
+        .catch(() => {
+          onboardingQueueAbortedEpochRef.current = myEpoch;
+        })
+        .finally(releaseItemKey);
+    },
+    [executeFeedback, showToast],
+  );
+
+  const handleOnboardingFinish = useCallback(() => {
+    writeOnboardingCompleted();
+    setOnboardingCompleted(true);
+    setOnboardingInProgress(false);
+    setOnboardingStep('domain');
+  }, []);
+
+  const handleOnboardingBackToDomain = useCallback(() => {
+    setError(null);
+    setErrorSource(null);
+    setPendingRetry(null);
+    setOnboardingStep('domain');
+  }, []);
+
+  const handleOnboardingRetryDiscover = useCallback(() => {
+    handleOnboardingChooseDomain(onboardingDomain);
+  }, [handleOnboardingChooseDomain, onboardingDomain]);
+
   const handleResetSession = useCallback(() => {
     const fresh = client.resetMockSession();
     scrollPositionsRef.current = { anime: 0, movie: 0 };
     lastFeedbackRef.current = null;
+    sessionRef.current = fresh;
+    observedItemsRef.current = {};
+    onboardingQueueEpochRef.current += 1;
+    onboardingQueueAbortedEpochRef.current = -1;
+    onboardingInFlightCountRef.current = 0;
     setHasLastFeedback(false);
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
+    setOnboardingInProgress(false);
+    setOnboardingStep('domain');
+    setOnboardingSubmittingKeys(new Set());
     setDetailItem(null);
     setLibraryOpen(false);
     setError(null);
+    setErrorSource(null);
     setPendingRetry(null);
     setFeedbackHistory([]);
     setFaultMode('none');
@@ -883,6 +1044,14 @@ export function App({
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
+  const isFreshSession =
+    session.state_version === 0 &&
+    session.items.length === 0 &&
+    savedKeys.length === 0 &&
+    likedKeys.length === 0 &&
+    activeEventIds.length === 0;
+  const showOnboarding =
+    !onboardingCompleted && (onboardingInProgress || (isFreshSession && !error));
 
   return (
     <div className="prism-shell" data-domain={activeDomain}>
@@ -959,6 +1128,7 @@ export function App({
             session={session}
             loading={loading}
             error={error}
+            errorSource={errorSource}
             canRetry={pendingRetry !== null}
             savedKeys={savedKeys}
             likedKeys={likedKeys}
@@ -966,6 +1136,17 @@ export function App({
             activeEventIds={activeEventIds}
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
+            showOnboarding={showOnboarding}
+            onboardingStep={onboardingStep}
+            onboardingDomain={onboardingDomain}
+            onboardingSubmittingKeys={onboardingSubmittingKeys}
+            onOnboardingChooseDomain={handleOnboardingChooseDomain}
+            onOnboardingLikeItem={handleOnboardingLikeItem}
+            onOnboardingBackToDomain={handleOnboardingBackToDomain}
+            onOnboardingRetryDiscover={handleOnboardingRetryDiscover}
+            onOnboardingComplete={handleOnboardingFinish}
+            onOnboardingSkip={handleOnboardingFinish}
+            onSwitchDomain={handleDomainSwitch}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
@@ -975,7 +1156,10 @@ export function App({
             }}
             onRefreshSession={() => void refreshSession()}
             onRetry={handleRetry}
-            onDismissError={() => setError(null)}
+            onDismissError={() => {
+              setError(null);
+              setErrorSource(null);
+            }}
             onOpenAssistant={() => {
               setAssistantOpen(true);
               setMobileDrawerOpen(true);
@@ -1043,10 +1227,12 @@ export function App({
         onUndoEvent={handleUndoEvent}
       />
 
-      {/* Lightweight Personal Library Drawer */}
+      {/* Lightweight Personal Library & Preference Management Drawer */}
       <LibraryDrawer
         isOpen={libraryOpen}
         entries={libraryEntries}
+        activityEvents={displayedHistory}
+        activeEventIds={activeEventIds}
         busy={loading}
         onClose={() => setLibraryOpen(false)}
         onOpenDetail={(item) => {

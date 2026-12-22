@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   DirectFeedbackAction,
+  Domain,
   FeedbackRecord,
   Filters,
   Item,
@@ -21,11 +22,15 @@ import { DOMAIN_REGISTRY } from '../presentation/domainRegistry';
 import { FilterBar } from './FilterBar';
 import { RecommendationCard } from './RecommendationCard';
 import { PrismLogo } from './PrismLogo';
+import { OnboardingFlow, type OnboardingStep } from './OnboardingFlow';
+
+export type RequestErrorSource = 'session' | 'recommend' | 'feedback' | 'chat';
 
 interface DashboardViewProps {
   session: SessionState;
   loading: boolean;
   error: PrismApiError | null;
+  errorSource?: RequestErrorSource | null;
   canRetry: boolean;
   savedKeys: string[];
   likedKeys: string[];
@@ -33,6 +38,17 @@ interface DashboardViewProps {
   activeEventIds: string[];
   isServerFeedback: boolean;
   metadataProvider: MetadataProvider | null;
+  showOnboarding?: boolean;
+  onboardingStep?: OnboardingStep;
+  onboardingDomain?: Domain;
+  onboardingSubmittingKeys?: ReadonlySet<string>;
+  onOnboardingChooseDomain?: (domain: Domain) => void;
+  onOnboardingLikeItem?: (item: Item) => void;
+  onOnboardingBackToDomain?: () => void;
+  onOnboardingRetryDiscover?: () => void;
+  onOnboardingComplete?: () => void;
+  onOnboardingSkip?: () => void;
+  onSwitchDomain?: (domain: Domain) => void;
   onUpdateFilters: (next: Filters) => void;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onUndoEvent: (eventId: string) => void;
@@ -52,7 +68,10 @@ const ACTION_LABELS: Record<FeedbackRecord['action'], string> = {
   chat_event: '已应用对话操作',
 };
 
-function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
+export function describeError(
+  error: PrismApiError,
+  source?: RequestErrorSource | null,
+): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
   if (error.code === 'IDEMPOTENCY_CONFLICT') {
     return {
       title: '请求标识冲突，已阻止自动重试',
@@ -83,7 +102,12 @@ function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'e
   }
   if (error.status === 503 || error.code === 'SERVICE_UNAVAILABLE') {
     return {
-      title: '服务暂时不可用，请稍后重试',
+      title:
+        source === 'feedback'
+          ? '记录偏好失败：服务暂时不可用'
+          : source === 'recommend'
+            ? '加载初始推荐失败：服务暂时不可用'
+            : '服务暂时不可用，请稍后重试',
       tone: 'err',
       needsRefresh: false,
     };
@@ -96,7 +120,12 @@ function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'e
     };
   }
   return {
-    title: '操作未完成，请稍后重试',
+    title:
+      source === 'feedback'
+        ? '记录偏好失败，请稍后重试'
+        : source === 'recommend'
+          ? '加载推荐失败，请稍后重试'
+          : '操作未完成，请稍后重试',
     tone: 'err',
     needsRefresh: false,
   };
@@ -106,6 +135,7 @@ export function DashboardView({
   session,
   loading,
   error,
+  errorSource = null,
   canRetry,
   savedKeys,
   likedKeys,
@@ -113,6 +143,17 @@ export function DashboardView({
   activeEventIds,
   isServerFeedback,
   metadataProvider,
+  showOnboarding = false,
+  onboardingStep = 'domain',
+  onboardingDomain,
+  onboardingSubmittingKeys,
+  onOnboardingChooseDomain,
+  onOnboardingLikeItem,
+  onOnboardingBackToDomain,
+  onOnboardingRetryDiscover,
+  onOnboardingComplete,
+  onOnboardingSkip,
+  onSwitchDomain,
   onUpdateFilters,
   onFeedback,
   onUndoEvent,
@@ -125,13 +166,21 @@ export function DashboardView({
   const { domain } = session.filters;
   const descriptor = DOMAIN_REGISTRY[domain];
   const isAnime = domain === 'anime';
+  const otherDomain: Domain = isAnime ? 'movie' : 'anime';
 
   const hasFilters =
     session.filters.themes.length > 0 ||
     (isAnime && session.filters.max_episodes != null) ||
     (!isAnime && session.filters.max_minutes != null);
 
-  const errorMeta = error ? describeError(error) : null;
+  const errorMeta = error ? describeError(error, errorSource) : null;
+  const personalizationText =
+    likedKeys.length > 0
+      ? `已记录 ${likedKeys.length} 项明确喜欢${hasFilters ? ' · 已应用当前筛选' : ''}`
+      : hasFilters
+        ? '已按当前筛选条件展示'
+        : null;
+  const isOnboardingStep2 = showOnboarding && onboardingStep === 'preferences';
 
   return (
     <div className="prism-main-inner">
@@ -173,8 +222,8 @@ export function DashboardView({
       {/* Domain-specific Filter Bar */}
       <FilterBar filters={session.filters} busy={loading} onUpdateFilters={onUpdateFilters} />
 
-      {/* Error / Conflict Banner */}
-      {error && errorMeta && (
+      {/* Error / Conflict Banner (suppressed here during Onboarding Step 2 to avoid duplicates) */}
+      {!isOnboardingStep2 && error && errorMeta && (
         <div
           className={`alert-banner ${errorMeta.tone === 'warn' ? 'alert-banner--warn' : ''}`}
           role="alert"
@@ -223,17 +272,54 @@ export function DashboardView({
             {descriptor.layoutLabel}
           </span>
         </h2>
-        <span className="section-meta">
-          {loading
-            ? '正在更新推荐…'
-            : session.items.length > 0
-              ? `共 ${session.items.length} 部符合当前偏好 · 点击卡片查看详情`
-              : '等待筛选或对话指令'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {personalizationText && !isOnboardingStep2 && (
+            <span className="personalization-note" data-testid="personalization-note">
+              {personalizationText}
+            </span>
+          )}
+          <span className="section-meta">
+            {loading
+              ? '正在更新推荐…'
+              : session.items.length > 0
+                ? `共 ${session.items.length} 部符合当前偏好 · 点击卡片查看详情`
+                : '等待筛选或对话指令'}
+          </span>
+        </div>
       </div>
 
-      {/* Main Content Area: Loading / Empty / Cards */}
-      {loading ? (
+      {/* Main Content Area: Onboarding Step 2 / Loading / Empty (+ Onboarding Step 1) / Cards */}
+      {isOnboardingStep2 &&
+      onOnboardingChooseDomain &&
+      onOnboardingLikeItem &&
+      onOnboardingBackToDomain &&
+      onOnboardingRetryDiscover &&
+      onOnboardingComplete &&
+      onOnboardingSkip ? (
+        <OnboardingFlow
+          step="preferences"
+          selectedDomain={onboardingDomain ?? domain}
+          items={session.items}
+          snapshotId={session.snapshot_id}
+          likedKeys={likedKeys}
+          loading={loading}
+          submittingItemKeys={onboardingSubmittingKeys ?? new Set()}
+          error={error}
+          errorSource={errorSource}
+          canRetry={canRetry}
+          metadataProvider={metadataProvider}
+          onChooseDomain={onOnboardingChooseDomain}
+          onLikeItem={onOnboardingLikeItem}
+          onBackToDomain={onOnboardingBackToDomain}
+          onRetryDiscover={onOnboardingRetryDiscover}
+          onRetry={onRetry}
+          onRefreshSession={onRefreshSession}
+          onDismissError={onDismissError}
+          onComplete={onOnboardingComplete}
+          onSkip={onOnboardingSkip}
+          onOpenAssistant={onOpenAssistant}
+        />
+      ) : loading ? (
         <div
           className={`cards-layout--${domain}`}
           data-testid="loading-skeleton"
@@ -267,6 +353,35 @@ export function DashboardView({
           ))}
         </div>
       ) : session.items.length === 0 ? (
+        showOnboarding &&
+        !hasFilters &&
+        onOnboardingChooseDomain &&
+        onOnboardingLikeItem &&
+        onOnboardingBackToDomain &&
+        onOnboardingRetryDiscover &&
+        onOnboardingComplete &&
+        onOnboardingSkip ? (
+          <div data-testid="empty-state">
+            <OnboardingFlow
+              step="domain"
+              selectedDomain={onboardingDomain ?? domain}
+              items={session.items}
+              snapshotId={session.snapshot_id}
+              likedKeys={likedKeys}
+              loading={loading}
+              submittingItemKeys={onboardingSubmittingKeys ?? new Set()}
+              error={error}
+              metadataProvider={metadataProvider}
+              onChooseDomain={onOnboardingChooseDomain}
+              onLikeItem={onOnboardingLikeItem}
+              onBackToDomain={onOnboardingBackToDomain}
+              onRetryDiscover={onOnboardingRetryDiscover}
+              onComplete={onOnboardingComplete}
+              onSkip={onOnboardingSkip}
+              onOpenAssistant={onOpenAssistant}
+            />
+          </div>
+        ) : (
         <section className="empty-panel" data-testid="empty-state">
           <div className="empty-prism-ring">
             <PrismLogo domain={domain} size={30} />
@@ -281,10 +396,21 @@ export function DashboardView({
           </p>
           <div className="empty-actions">
             {!hasFilters ? (
-              <button type="button" className="accent-btn" onClick={onOpenAssistant}>
-                <MessageSquareText size={14} />
-                <span>打开 Prism 助手</span>
-              </button>
+              <>
+                <button type="button" className="accent-btn" onClick={onOpenAssistant}>
+                  <MessageSquareText size={14} />
+                  <span>打开 Prism 助手</span>
+                </button>
+                {onSwitchDomain && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => onSwitchDomain(otherDomain)}
+                  >
+                    去看看{DOMAIN_REGISTRY[otherDomain].label}
+                  </button>
+                )}
+              </>
             ) : (
               <>
                 {isAnime && session.filters.max_episodes != null && (
@@ -334,10 +460,20 @@ export function DashboardView({
                 >
                   重置全部条件
                 </button>
+                {onSwitchDomain && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => onSwitchDomain(otherDomain)}
+                  >
+                    去看看{DOMAIN_REGISTRY[otherDomain].label}
+                  </button>
+                )}
               </>
             )}
           </div>
         </section>
+        )
       ) : (
         <div className={`cards-layout--${domain}`} data-testid={`cards-grid-${domain}`}>
           {session.items.map((item, idx) => (

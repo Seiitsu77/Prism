@@ -59,7 +59,7 @@ export function RecommendationCard({
 
   return (
     <article
-      className={`rec-card rec-card--${domain}`}
+      className={`rec-card rec-card--${domain} ${isSaved ? 'is-saved' : ''} ${isLiked ? 'is-liked' : ''}`}
       data-testid={`rec-card-${item.item_key}`}
       style={{ animationDelay: `${Math.min(rank - 1, 5) * 45}ms` }}
     >

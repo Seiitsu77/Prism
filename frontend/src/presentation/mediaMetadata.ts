@@ -81,6 +81,19 @@ export function buildGroundedExplanations(
     }
   }
 
+  if (metadata?.genres && metadata.genres.length > 0) {
+    const matchedGenres = metadata.genres.filter(
+      (g) => item.evidence.includes(g) || filters.themes.includes(g),
+    );
+    if (matchedGenres.length > 0) {
+      lines.push({
+        id: 'genre-match',
+        label: '类型匹配',
+        text: `作品类型包含「${matchedGenres.join('、')}」，与当前推荐依据或筛选主题一致。`,
+      });
+    }
+  }
+
   if (filters.domain === 'anime' && item.episodes != null) {
     if (filters.max_episodes != null && item.episodes <= filters.max_episodes) {
       lines.push({
