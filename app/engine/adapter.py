@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from app.engine.fake import FakeEngine
 from app.errors import EngineUnavailable
 from app.schemas import ITEM_MODEL, LENGTH_FIELD, AnimeFilters, Item, MovieFilters
+from app.session import EngineSource
 
 logger = logging.getLogger("prism.engine")
 
@@ -30,6 +31,12 @@ def load_engine(name: str) -> RecommendFn:
         except (ImportError, AttributeError) as exc:
             raise RuntimeError("PRISM_ENGINE=domains requires backend.domains.recommend") from exc
     raise RuntimeError(f"Unknown PRISM_ENGINE: {name!r}")
+
+
+def describe_engine(name: str) -> EngineSource:
+    """The engine's own MODEL_VERSION, or None until it publishes one. Never a guess."""
+    module = import_module({"fake": "app.engine.fake", "domains": "backend.domains"}[name])
+    return EngineSource(name, getattr(module, "MODEL_VERSION", None))
 
 
 class EngineAdapter:

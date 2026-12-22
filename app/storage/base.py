@@ -1,0 +1,81 @@
+"""The storage interface. Both stores must behave the same: tests run against either."""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from pydantic import BaseModel
+
+from app.session import Answer, FeedbackEvent, SessionState, Snapshot
+
+
+@dataclass(frozen=True)
+class RequestKey:
+    """Identifies a request within its session. The same key must always carry the same content."""
+
+    kind: Literal["request", "event"]
+    id: str
+    fingerprint: str
+
+    @classmethod
+    def of(cls, kind: Literal["request", "event"], id: str, request: BaseModel) -> RequestKey:
+        # Hashed, so that stores never keep what the user typed.
+        content = json.dumps([type(request).__name__, request.model_dump(mode="json")], sort_keys=True)
+        return cls(kind, id, hashlib.sha256(content.encode()).hexdigest())
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """Everything one request needs, read at a single point in time."""
+
+    state: SessionState
+    original: Answer | None = None  # The first answer, if this request was handled before.
+    seen: Snapshot | None = None  # The snapshot asked for, if this session has it.
+
+
+@dataclass(frozen=True)
+class Write:
+    """The outcome of one request. An unchanged version means that only the answer is recorded."""
+
+    key: RequestKey
+    base_version: int
+    state: SessionState
+    event: FeedbackEvent | None
+    answer: Answer
+
+
+class SessionStore(Protocol):
+    """Sessions belong to whoever holds the token. Nothing is locked between `load` and `commit`."""
+
+    def create(self) -> str:
+        """Start an empty session and return its token."""
+
+    def load(self, token: str | None, key: RequestKey | None = None,
+             snapshot_id: str | None = None) -> Loaded | None:
+        """None if the token is missing, unknown or expired.
+
+        Raises IdempotencyConflict if `key` was used for something else.
+        """
+
+    def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
+        """Store all of `write` or nothing, and return the token and the answer to send.
+
+        Without a token this starts a session. If another copy of the request got there first, its
+        answer is returned instead. Raises StaleState if the session has moved on since `load`, and
+        IdempotencyConflict as `load` does.
+        """
+
+    def history(self, token: str) -> list[FeedbackEvent]:
+        """Every event in order, including undone ones and the undos themselves."""
+
+    def check(self) -> None:
+        """Raises if the store cannot serve requests."""
+
+    def close(self) -> None: ...
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(32)

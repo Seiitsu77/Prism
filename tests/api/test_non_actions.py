@@ -3,7 +3,6 @@ import pytest
 
 from app.agent.rules import NOT_UNDONE
 from app.engine.fake import FakeEngine
-from app.session import SessionStore
 
 REPORTED = [
     "撤销是什么意思？", "怎么撤销？", "可以撤销吗？", "我想知道如何撤销", "别把第二部标成看过", "第一部不需要收藏",
@@ -31,27 +30,26 @@ SEARCH = [
 class Watched:
     """A session with one saved item, so a stray undo has something to destroy."""
 
-    def __init__(self, make_app, helpers):
+    def __init__(self, make_app, store, helpers):
         self.engine_calls = 0
-        fake, store = FakeEngine(), SessionStore()
+        fake, self.store = FakeEngine(), store
 
         def engine(**kwargs):
             self.engine_calls += 1
             return fake(**kwargs)
 
-        self.api = helpers.Api(make_app(engine=engine, store=store))
+        self.api = helpers.Api(make_app(engine=engine))
         self.api.chat("想看心理博弈类电影，两小时以内")
         self.saved = self.api.feedback("save", "movie:demo:1").json()["event_id"]
-        self.session = store.find(self.api.http.cookies["prism_session"])
 
     def everything(self):
         return (self.api.session().json(), self.api.http.get("/api/v2/session?include=feedback").json(),
-                dict(self.session.events), self.engine_calls)
+                self.store.history(self.api.http.cookies["prism_session"]), self.engine_calls)
 
 
 @pytest.fixture
-def watched(make_app, helpers):
-    return Watched(make_app, helpers)
+def watched(make_app, store, helpers):
+    return Watched(make_app, store, helpers)
 
 
 @pytest.mark.parametrize("message", REPORTED + UNDO + FEEDBACK + SEARCH)
@@ -73,7 +71,7 @@ def test_a_whole_conversation_of_them_leaves_the_real_command_working(watched, h
     assert watched.api.chat("第二部看过了").json()["state_version"] == before[0]["state_version"] + 1
     assert helpers.keys(watched.api.session()) == ["movie:demo:1"]
     assert helpers.keys(watched.api.chat("撤销")) == ["movie:demo:1", "movie:demo:2"]
-    assert [e.event_id for e in watched.session.active_events()] == [watched.saved]
+    assert [e["event_id"] for e in sync_state(watched)[2]] == [watched.saved]
 
 
 def test_undo_that_names_other_feedback_asks(watched):

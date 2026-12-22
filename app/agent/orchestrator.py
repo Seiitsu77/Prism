@@ -18,7 +18,7 @@ from app.agent.intents import (
 from app.agent.tools import Toolbox, ToolContext
 from app.errors import ModelUnavailable
 from app.schemas import LIMIT_FIELD, AnimeFilters, Item, MovieFilters, make_filters
-from app.session import Proposal, Session, Snapshot
+from app.session import Proposal, SessionState, Snapshot
 
 logger = logging.getLogger("prism.agent")
 
@@ -41,19 +41,19 @@ class Agent:
         self._toolbox = toolbox
         self._new_id = new_id
 
-    def respond(self, session: Session, message: str, domain: str, seen: Snapshot | None) -> Turn:
+    def respond(self, state: SessionState, message: str, domain: str, seen: Snapshot | None) -> Turn:
         """`domain` is the page the user is on and `seen` the snapshot they were looking at."""
-        filters = switch_domain(session.current.filters, domain)
+        filters = switch_domain(state.current.filters, domain)
         items = seen.items if seen else ()
         intent = self._parse(message, IntentContext(filters, tuple(i.title for i in items)))
-        context = ToolContext(session, filters)
+        context = ToolContext(state, filters)
         try:
             if isinstance(intent, ClarifyIntent):
                 return Turn(intent.question)
             if isinstance(intent, SearchIntent):
                 return self._search(context, intent)
             if isinstance(intent, FeedbackIntent):
-                return self._record(context, intent, items)
+                return self._record(context, intent, seen)
             return self._undo(context, intent)
         except _Clarify as question:
             return Turn(str(question))
@@ -68,17 +68,18 @@ class Agent:
 
     def _search(self, context: ToolContext, intent: SearchIntent) -> Turn:
         proposal = self._toolbox.run("recommend", context, filters=_apply(context.filters, intent),
-                                     limit=context.session.limit)
+                                     limit=context.state.current.limit)
         return Turn(replies.found(proposal.filters, proposal.items), proposal)
 
-    def _record(self, context: ToolContext, intent: FeedbackIntent, items: tuple[Item, ...]) -> Turn:
-        item = _resolve(intent, items)
+    def _record(self, context: ToolContext, intent: FeedbackIntent, seen: Snapshot | None) -> Turn:
+        item = _resolve(intent, seen.items if seen else ())
         proposal = self._toolbox.run("record_feedback", context, event_id=self._new_id("e"),
-                                     action=intent.action, item_key=item.item_key, title=item.title)
+                                     action=intent.action, item_key=item.item_key, title=item.title,
+                                     snapshot_id=seen.snapshot_id)
         return Turn(replies.recorded(intent.action, proposal.filters, proposal.items), proposal)
 
     def _undo(self, context: ToolContext, intent: UndoIntent) -> Turn:
-        active = context.session.active_events()
+        active = context.state.active
         if not active:
             raise _Clarify("还没有可以撤销的反馈。")
         if intent.action not in (None, active[-1].action):

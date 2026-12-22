@@ -1,0 +1,33 @@
+# Local development only. See docs/agent/database.md.
+#   docker compose -f app/infra/compose.yaml up -d --wait
+name: prism
+
+x-postgres: &postgres
+  # The PostgreSQL major version and the pgvector version that the tests were run against.
+  image: pgvector/pgvector:0.8.7-pg16
+  environment:
+    POSTGRES_USER: prism
+    POSTGRES_DB: prism
+    POSTGRES_PASSWORD: ${PRISM_DB_PASSWORD:?Copy app/infra/.env.example to app/infra/.env and set a password}
+  healthcheck:
+    # Over TCP, because the image also starts a socket-only server while it initialises.
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "prism", "-d", "prism"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  db:
+    <<: *postgres
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+
+  # Separate server for tests. It lives in memory, so it never shares data with `db`.
+  test-db:
+    <<: *postgres
+    profiles: [test]
+    ports: ["127.0.0.1:15433:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+
+volumes:
+  pgdata:

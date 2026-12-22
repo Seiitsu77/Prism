@@ -1,6 +1,6 @@
 # 契约扩展提案：反馈状态同步
 
-状态：**已接受，后端已实现**（2026-12-21，feature/agent-backend）。`contracts/` 尚未更新，待契约负责人并入，文字见[文末](#待并入-contractsreadmemd-的文字)。前端尚未接入。
+状态：**已接受，后端已实现**（2026-12-21，feature/agent-backend）。`contracts/` 尚未更新，待契约负责人并入，文字见[文末](#待并入-contractsreadmemd-的文字)。前端已在其 Phase 1.2 接入。
 
 ## 要解决的问题
 
@@ -76,7 +76,7 @@ POST /api/v2/chat?include=feedback
 ## 实现影响
 
 - **后端**：已完成。事件记录增加了标题和版本，响应按参数附加 `feedback`，不影响引擎接口。
-- **前端**：待接入。用 `feedback` 替换本地推导的收藏、喜欢和操作记录。
+- **前端**：已接入，见 `docs/frontend/progress.md`。用 `feedback` 替换本地推导的收藏、喜欢和操作记录。
 - **ML**：无。
 
 ## 验收条件

@@ -1,0 +1,60 @@
+"""Opening the database and deciding whether it is fit to serve."""
+from __future__ import annotations
+
+from functools import cache
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import URL, Engine, create_engine, make_url
+from sqlalchemy.exc import SQLAlchemyError
+
+ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
+
+# Server-side limits. The last one ends any transaction left open while something else is awaited.
+_LIMITS = {"lock_timeout": "5s", "statement_timeout": "10s", "idle_in_transaction_session_timeout": "15s"}
+
+
+class DatabaseNotReady(RuntimeError):
+    """Unreachable, or not at the schema revision this code was written for."""
+
+
+def database_url(url: str | URL) -> URL:
+    """Accepts the usual postgresql:// form and always uses psycopg 3."""
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "postgresql":
+        raise ValueError("PRISM_DATABASE_URL must be a postgresql:// URL")
+    return parsed.set(drivername="postgresql+psycopg")
+
+
+def make_engine(url: str | URL) -> Engine:
+    """Connects lazily, so creating an engine never fails because the database is down."""
+    return create_engine(
+        database_url(url), pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
+        connect_args={"connect_timeout": 5, "options": " ".join(f"-c {k}={v}" for k, v in _LIMITS.items())},
+    )
+
+
+def alembic_config(url: str | URL) -> Config:
+    config = Config(ALEMBIC_INI)
+    config.attributes["url"] = database_url(url)
+    return config
+
+
+@cache
+def _expected_revision() -> str | None:
+    return ScriptDirectory.from_config(Config(ALEMBIC_INI)).get_current_head()
+
+
+def check_ready(engine: Engine) -> None:
+    """Never migrates by itself: changing a schema is a deliberate step."""
+    expected = _expected_revision()
+    try:
+        with engine.connect() as connection:
+            actual = MigrationContext.configure(connection).get_current_revision()
+    except SQLAlchemyError as exc:
+        raise DatabaseNotReady(f"PostgreSQL is unreachable ({type(exc).__name__})") from None
+    if actual != expected:
+        raise DatabaseNotReady(f"Database schema is at {actual}, expected {expected}. "
+                               "Run: python -m alembic -c app/alembic.ini upgrade head")

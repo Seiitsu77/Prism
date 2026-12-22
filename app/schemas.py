@@ -12,8 +12,10 @@ FeedbackAction = Literal["watched", "save", "like", "skip"]
 LIMIT_FIELD: dict[str, str] = {"anime": "max_episodes", "movie": "max_minutes"}
 LENGTH_FIELD: dict[str, str] = {"anime": "episodes", "movie": "minutes"}
 
-Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
-Theme = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+# PostgreSQL cannot store NUL characters, and nothing legitimate contains one.
+NO_NUL = r"^[^\x00]*$"
+Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128, pattern=NO_NUL)]
+Theme = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern=NO_NUL)]
 Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 Version = Annotated[int, Field(strict=True, ge=0)]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
@@ -57,12 +59,17 @@ Filters = Annotated[Union[AnimeFilters, MovieFilters], Field(discriminator="doma
 _filters_adapter: TypeAdapter[AnimeFilters | MovieFilters] = TypeAdapter(Filters)
 
 
+def parse_filters(wire: dict[str, Any]) -> AnimeFilters | MovieFilters:
+    """The inverse of to_wire."""
+    return _filters_adapter.validate_python(wire)
+
+
 def make_filters(domain: str, themes: tuple[str, ...] | list[str] = (),
                  length_limit: int | None = None) -> AnimeFilters | MovieFilters:
     data: dict[str, Any] = {"domain": domain, "themes": themes}
     if length_limit is not None:
         data[LIMIT_FIELD[domain]] = length_limit
-    return _filters_adapter.validate_python(data)
+    return parse_filters(data)
 
 
 class _Item(BaseModel):

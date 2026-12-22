@@ -78,3 +78,24 @@ def test_undoing_one_of_two_marks_keeps_the_item_hidden(movies, helpers):
 def test_feedback_backfills_using_the_last_requested_limit(api, helpers):
     api.recommend(MOVIE, limit=1)
     assert helpers.keys(api.feedback("watched", "movie:demo:1")) == ["movie:demo:2"]
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "\ud800"])
+def test_text_that_cannot_be_stored_is_rejected_by_every_store(movies, helpers, bad):
+    escaped = bad.replace("\x00", "\\u0000").replace("\ud800", "\\ud800")
+    for path, body in (
+        ("feedback", '"event_id": "%s", "action": "undo", "target_event_id": "x"'),
+        ("feedback", '"event_id": "x", "action": "undo", "target_event_id": "%s"'),
+        ("chat", '"request_id": "%s", "domain": "movie", "message": "换成动漫", "snapshot_id": null'),
+        ("chat", '"request_id": "x", "domain": "movie", "message": "换成动漫", "snapshot_id": "%s"'),
+        ("recommend", '"request_id": "x", "limit": 5, "filters": {"domain": "movie", "themes": ["%s"]}'),
+    ):
+        content = '{"state_version": 1, ' + body % escaped + "}"
+        response = movies.http.post("/api/v2/" + path, content=content.encode(),
+                                    headers={"content-type": "application/json"})
+        assert helpers.error_code(response) == (422, "INVALID_REQUEST"), body
+
+
+def test_healthz_is_not_part_of_the_contract(api):
+    assert api.http.get("/healthz").json() == {"status": "ok"}
+    assert "/healthz" not in api.http.get("/openapi.json").json()["paths"]

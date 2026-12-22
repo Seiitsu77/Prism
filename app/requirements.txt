@@ -2,3 +2,9 @@
 fastapi>=0.162.5,<0.169
 pydantic>=2.14.4,<3
 uvicorn>=0.54,<0.59
+
+# Only used with PRISM_STORAGE=postgres. SQLAlchemy 2.1 needs Python 3.11, so 3.10 gets 2.0.
+sqlalchemy>=2.0.40,<2.2
+alembic>=1.16,<2
+psycopg[binary]>=3.2,<4
+pgvector>=0.4,<1

@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from app.agent.intents import IntentParser
@@ -14,8 +17,8 @@ from app.agent.orchestrator import Agent
 from app.agent.rules import RuleIntentParser
 from app.agent.tools import Toolbox
 from app.config import Settings
-from app.engine import EngineAdapter, RecommendFn, load_engine
-from app.errors import install_error_handlers
+from app.engine import EngineAdapter, RecommendFn, describe_engine, load_engine
+from app.errors import ServiceUnavailable, install_error_handlers
 from app.schemas import (
     ChatRequest,
     ChatResponse,
@@ -25,8 +28,9 @@ from app.schemas import (
     RecommendRequest,
     StateResponse,
 )
-from app.service import PrismService
-from app.session import Answer, Session, SessionStore
+from app.service import PrismService, Reply
+from app.session import EngineSource, Exclusions, utcnow
+from app.storage import SessionStore, make_store
 
 PREFIX = "/api/v2"
 COOKIE = "prism_session"
@@ -43,28 +47,25 @@ def random_id(kind: str) -> str:
 
 def create_app(settings: Settings | None = None, *, engine: RecommendFn | None = None,
                parser: IntentParser | None = None, store: SessionStore | None = None,
-               new_id: Callable[[str], str] = random_id) -> FastAPI:
-    """Builds an isolated app. Tests inject the engine, parser, store and id factory."""
+               new_id: Callable[[str], str] = random_id, clock: Callable[[], datetime] = utcnow) -> FastAPI:
+    """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock."""
     settings = settings or Settings.from_env()
-    sessions = store or SessionStore()
-    toolbox = Toolbox(EngineAdapter(engine or load_engine(settings.engine)))
-    service = PrismService(Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, new_id)
-    logger.info("Prism engine: %s", "injected" if engine else settings.engine)
+    sessions = store or make_store(settings)
+    source = EngineSource("injected") if engine else describe_engine(settings.engine)
+    toolbox = Toolbox(EngineAdapter(engine or load_engine(settings.engine)), Exclusions(settings.skip_ttl, clock))
+    service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, source, new_id)
+    logger.info("Prism engine: %s, storage: %s", source.name, "injected" if store else settings.storage)
 
-    def respond(session: Session, body: dict[str, Any], *, is_new: bool) -> JSONResponse:
+    def handle(request: Request, include: list[str] | None, action: Callable[[str | None], Reply]) -> JSONResponse:
+        # An unknown token is never adopted: the service answers with a new one instead.
+        sent = request.cookies.get(COOKIE)
+        token, answer = action(sent)
+        body = answer.to_wire(include_feedback="feedback" in (include or ()))
         response = JSONResponse(body, headers={"Cache-Control": "no-store"})
-        if is_new:
-            sessions.add(session)
-            response.set_cookie(COOKIE, session.token, path=PREFIX, httponly=True,
+        if token != sent:
+            response.set_cookie(COOKIE, token, path=PREFIX, httponly=True,
                                 samesite="lax", secure=settings.cookie_secure)
         return response
-
-    def handle(request: Request, include: list[str] | None, action: Callable[[Session], Answer]) -> JSONResponse:
-        # An unknown token is never adopted. If `action` fails, a new session is simply dropped.
-        known = sessions.find(request.cookies.get(COOKIE))
-        session = known or sessions.new()
-        body = action(session).to_wire(include_feedback="feedback" in (include or ()))
-        return respond(session, body, is_new=known is None)
 
     router = APIRouter(prefix=PREFIX)
     errors: dict[int | str, dict[str, Any]] = {
@@ -78,18 +79,36 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
 
     @router.post("/chat", response_model=ChatResponse, responses=errors)
     def chat(request: Request, body: ChatRequest, include: Include = None):
-        return handle(request, include, lambda session: service.chat(session, body))
+        return handle(request, include, lambda token: service.chat(token, body))
 
     @router.post("/recommend", response_model=StateResponse, responses=errors)
     def recommend(request: Request, body: RecommendRequest, include: Include = None):
-        return handle(request, include, lambda session: service.recommend(session, body))
+        return handle(request, include, lambda token: service.recommend(token, body))
 
     @router.post("/feedback", response_model=FeedbackResponse, responses=errors)
     def feedback(request: Request, body: Annotated[FeedbackRequest, Body()], include: Include = None):
-        return handle(request, include, lambda session: service.feedback(session, body))
+        return handle(request, include, lambda token: service.feedback(token, body))
 
-    app = FastAPI(title="Prism API", version="2")
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Refuse to start on a missing or outdated database rather than fail on the first request.
+        await run_in_threadpool(sessions.check)
+        yield
+        sessions.close()
+
+    app = FastAPI(title="Prism API", version="2", lifespan=lifespan)
     app.include_router(router)
+
+    # For operators, so it is outside the shared contract and its OpenAPI document.
+    @app.get("/healthz", include_in_schema=False)
+    def healthz():
+        try:
+            sessions.check()
+        except Exception as exc:
+            logger.error("Health check failed: %s", exc)
+            raise ServiceUnavailable() from None
+        return {"status": "ok"}
+
     install_error_handlers(app)
     return app
 
