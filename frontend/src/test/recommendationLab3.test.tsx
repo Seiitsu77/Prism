@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import {
   canCompareProtocols,
+  checkPopulationMatch,
   computeOracleGap,
   getModelFamilyLabel,
   getPopulationInteractionLabel,
+  partitionRowsByPopulation,
   validateBenchmarkReport,
   type BenchmarkResultRow,
 } from '../lab/reportSchema';
@@ -259,5 +261,184 @@ describe('Phase 2.3B Recommendation Lab 3.0', () => {
     expect(retrievalTable).toHaveTextContent('—');
     expect(retrievalTable).not.toHaveTextContent('0.000');
     expect(screen.queryByTestId('lab-ranking-card')).not.toBeInTheDocument();
+  });
+
+  it('separates mismatched n_users (e.g. bge_max 40 vs 32) across Retrieval, Ranking, and Reference cards', () => {
+    const report = {
+      ...SYNTHETIC_DEMO_REPORT,
+      reference_model: 'als_tuned',
+      results: [
+        makeRow({
+          model: 'als_tuned',
+          feedback_budget: 5,
+          n_users: 32,
+          n_labeled: 32,
+          without_labels: 0,
+          ndcg_at_10: 0.18,
+          recall_at_200: 0.62,
+          oracle_ndcg_at_10_from_200: 0.35,
+        }),
+        makeRow({
+          model: 'recvae',
+          feedback_budget: 5,
+          n_users: 32,
+          n_labeled: 32,
+          without_labels: 0,
+          ndcg_at_10: 0.2,
+          recall_at_200: 0.65,
+          oracle_ndcg_at_10_from_200: 0.36,
+          ndcg_delta_vs_reference: 0.02,
+          delta_vs_reference_ci_low: 0.005,
+          delta_vs_reference_ci_high: 0.035,
+        }),
+        makeRow({
+          model: 'bge_max',
+          feedback_budget: 5,
+          n_users: 40,
+          n_labeled: 40,
+          without_labels: 0,
+          ndcg_at_10: 0.24,
+          recall_at_200: 0.71,
+          oracle_ndcg_at_10_from_200: 0.41,
+          ndcg_delta_vs_reference: 0.06,
+          delta_vs_reference_ci_low: 0.01,
+          delta_vs_reference_ci_high: 0.11,
+        }),
+      ],
+    };
+
+    render(<RecommendationLab onBackToDashboard={() => {}} initialReport={report} />);
+
+    // ReferenceComparisonCard safeguard preserved
+    const refCard = screen.getByTestId('lab-reference-card');
+    const bgeRefRow = within(refCard).getByTestId('lab-ref-row-bge_max');
+    expect(bgeRefRow).toHaveTextContent('评估总人数不一致');
+    expect(bgeRefRow).not.toHaveTextContent('+0.060');
+    expect(bgeRefRow).not.toHaveTextContent('[+0.010, +0.110]');
+
+    // RetrievalDiagnosticsCard warns and splits into separate tables/groups
+    const retrievalCard = screen.getByTestId('lab-retrieval-card');
+    expect(within(retrievalCard).getByTestId('lab-retrieval-population-warning')).toHaveTextContent(
+      '评估总人数（n_users）',
+    );
+    expect(within(retrievalCard).queryByTestId('lab-retrieval-table')).not.toBeInTheDocument();
+    const retGroup32 = within(retrievalCard).getByTestId('lab-retrieval-group-32::32');
+    const retGroup40 = within(retrievalCard).getByTestId('lab-retrieval-group-40::40');
+    expect(retGroup32).toHaveTextContent('ALS (Tuned)');
+    expect(retGroup32).toHaveTextContent('RecVAE');
+    expect(retGroup32).not.toHaveTextContent('bge_max');
+    expect(retGroup40).toHaveTextContent('bge_max');
+    expect(retGroup40).toHaveTextContent('0.710');
+    expect(retGroup40).toHaveTextContent('仅独立查看');
+
+    // RankingDiagnosticsCard warns, splits into separate groups, and suppresses ref line on 40::40
+    const rankingCard = screen.getByTestId('lab-ranking-card');
+    expect(within(rankingCard).getByTestId('lab-ranking-population-warning')).toHaveTextContent(
+      '禁止直接横向比较',
+    );
+    expect(within(rankingCard).queryByTestId('lab-ranking-table')).not.toBeInTheDocument();
+    const rankGroup32 = within(rankingCard).getByTestId('lab-ranking-group-32::32');
+    const rankGroup40 = within(rankingCard).getByTestId('lab-ranking-group-40::40');
+    expect(rankGroup32).toHaveTextContent('含参考线');
+    expect(rankGroup32).not.toHaveTextContent('bge_max');
+    expect(rankGroup40).toHaveTextContent('已抑制参考线');
+    expect(rankGroup40).toHaveTextContent('bge_max');
+    expect(rankGroup40).toHaveTextContent('0.410');
+  });
+
+  it('separates mismatched n_labeled on equal n_users across diagnostic cards', () => {
+    const report = {
+      ...SYNTHETIC_DEMO_REPORT,
+      reference_model: 'als_tuned',
+      results: [
+        makeRow({
+          model: 'als_tuned',
+          feedback_budget: 5,
+          n_users: 32,
+          n_labeled: 32,
+          without_labels: 0,
+        }),
+        makeRow({
+          model: 'bge_max',
+          feedback_budget: 5,
+          n_users: 32,
+          n_labeled: 28,
+          without_labels: 4,
+          recall_at_200: 0.59,
+          oracle_ndcg_at_10_from_200: 0.33,
+        }),
+      ],
+    };
+
+    expect(checkPopulationMatch(report.results[0], report.results[1])).toEqual({
+      comparable: false,
+      reason: '有标签用户数不一致，不展示比较指标',
+    });
+
+    render(<RecommendationLab onBackToDashboard={() => {}} initialReport={report} />);
+
+    expect(screen.getByTestId('lab-retrieval-population-warning')).toHaveTextContent(
+      '有标签用户数（n_labeled）',
+    );
+    expect(screen.getByTestId('lab-ranking-population-warning')).toHaveTextContent(
+      '有标签用户数（n_labeled）',
+    );
+    expect(screen.getByTestId('lab-retrieval-group-32::32')).toBeInTheDocument();
+    expect(screen.getByTestId('lab-retrieval-group-32::28')).toBeInTheDocument();
+    expect(screen.getByTestId('lab-ranking-group-32::28')).toHaveTextContent('已抑制参考线');
+  });
+
+  it('handles missing reference rows safely and keeps compatible or legacy-null reports unified', () => {
+    // Case A: Missing reference row + compatible visible rows -> unified, no false warning
+    const missingRefCompatible = {
+      ...SYNTHETIC_DEMO_REPORT,
+      reference_model: 'als_tuned',
+      results: [
+        makeRow({ model: 'recvae', feedback_budget: 5, n_users: 32, n_labeled: 32, without_labels: 0 }),
+        makeRow({ model: 'bge_max', feedback_budget: 5, n_users: 32, n_labeled: 32, without_labels: 0 }),
+      ],
+    };
+    const partCompat = partitionRowsByPopulation(
+      missingRefCompatible.results,
+      missingRefCompatible.results,
+      'als_tuned',
+    );
+    expect(partCompat.referenceMissing).toBe(true);
+    expect(partCompat.hasPopulationMismatch).toBe(false);
+    expect(partCompat.groups[0].matchesReference).toBe(false);
+
+    // Case B: Missing reference row + mismatched visible rows -> still warns & separates
+    const missingRefMismatch = {
+      ...SYNTHETIC_DEMO_REPORT,
+      reference_model: 'als_tuned',
+      results: [
+        makeRow({ model: 'recvae', feedback_budget: 5, n_users: 32, n_labeled: 32, without_labels: 0 }),
+        makeRow({ model: 'bge_max', feedback_budget: 5, n_users: 40, n_labeled: 40, without_labels: 0 }),
+      ],
+    };
+    const partMismatch = partitionRowsByPopulation(
+      missingRefMismatch.results,
+      missingRefMismatch.results,
+      'als_tuned',
+    );
+    expect(partMismatch.referenceMissing).toBe(true);
+    expect(partMismatch.hasPopulationMismatch).toBe(true);
+    expect(partMismatch.groups).toHaveLength(2);
+
+    // Case C: Backward compatibility — same n_users with null vs non-null n_labeled stays unified
+    const legacyMixedNull = [
+      makeRow({ model: 'als_tuned', feedback_budget: 5, n_users: 32, n_labeled: 32, without_labels: 0 }),
+      makeRow({ model: 'popularity', feedback_budget: 5, n_users: 32, n_labeled: null, without_labels: null }),
+    ];
+    const partLegacy = partitionRowsByPopulation(legacyMixedNull, legacyMixedNull, 'als_tuned');
+    expect(partLegacy.hasPopulationMismatch).toBe(false);
+    expect(partLegacy.groups).toHaveLength(1);
+
+    // Compatible report renders single unified tables without mismatch warnings
+    render(<RecommendationLab onBackToDashboard={() => {}} initialReport={SYNTHETIC_DEMO_REPORT} />);
+    expect(screen.queryByTestId('lab-retrieval-population-warning')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lab-ranking-population-warning')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lab-retrieval-table')).toBeInTheDocument();
+    expect(screen.getByTestId('lab-ranking-table')).toBeInTheDocument();
   });
 });

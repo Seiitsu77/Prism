@@ -213,3 +213,8 @@
 - **剩余限制与集成请求**：
   - 当前内置演示数据为合成样例，真实 `phase_2_3b_v1` 实验结论待 ML 侧导出真实 `benchmark_report.json`（含 `recall_at_50/100/200`、`hit_rate_at_50/100/200`、`oracle_ndcg_at_10_from_50/100/200`）后导入验证。
   - 若 ML 侧未来新增 ANN 索引召回率字段，建议与 `recall_at_*` 严格分离命名（例如 `ann_recall_at_*`），避免语义混用。
+
+### Phase 2.3B 评审修复：诊断卡片评估人群一致性保护
+- 在 [reportSchema.ts](../../frontend/src/lab/reportSchema.ts) 抽离共享函数 `checkPopulationMatch` 与 `partitionRowsByPopulation`，与 `ReferenceComparisonCard` 共用同一套 `n_users` / `n_labeled` 兼容判定规则（并保留 `null` 与非 `null` `n_labeled` 混用的向后兼容性）。
+- 更新 `RetrievalDiagnosticsCard` 与 `RankingDiagnosticsCard`：检测到任意 `n_users` 或 `n_labeled` 不一致（无论是否声明或缺失 `reference_model`）时，展示显式 `role="alert"` 警告横幅，并按人群拆分为独立图表与独立表格以供单独查看，禁止跨人群直接横向对比；`RankingDiagnosticsCard` 仅在与参考模型人群一致的分组上绘制参考线。
+- 新增 3 项回归测试（`bge_max` `40` vs `32` `n_users` 不一致、`n_users=32` 下 `n_labeled` `32` vs `28` 不一致、缺失参考模型与兼容/旧版混合 `null` 报告），`npm test` 通过 **9 passed / 70 passed**，typecheck 与双配置构建通过，`Scope OK: feature/frontend`。

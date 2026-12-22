@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Info, SearchCheck } from 'lucide-react';
+import { AlertTriangle, Info, SearchCheck } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -17,8 +17,10 @@ import {
   getModelColor,
   getModelLabel,
   getRecallAtCutoff,
+  partitionRowsByPopulation,
   RETRIEVAL_CUTOFFS,
   type BenchmarkReport,
+  type BenchmarkResultRow,
   type RetrievalCutoff,
 } from '../../lab/reportSchema';
 
@@ -50,32 +52,135 @@ export function RetrievalDiagnosticsCard({
   const [metricKind, setMetricKind] = useState<RetrievalMetricKind>('recall');
   const [poolSelection, setPoolSelection] = useState<PoolSelection>('all');
 
-  const rowsAtBudget = useMemo(
-    () =>
-      report.results.filter(
-        (row) => row.feedback_budget === selectedBudget && visibleModels.has(row.model),
-      ),
-    [report.results, selectedBudget, visibleModels],
-  );
+  const partition = useMemo(() => {
+    const allAtBudget = report.results.filter((row) => row.feedback_budget === selectedBudget);
+    const visibleAtBudget = allAtBudget.filter((row) => visibleModels.has(row.model));
+    return partitionRowsByPopulation(allAtBudget, visibleAtBudget, report.reference_model);
+  }, [report.reference_model, report.results, selectedBudget, visibleModels]);
 
   const activeCutoffs: readonly RetrievalCutoff[] =
     poolSelection === 'all' ? RETRIEVAL_CUTOFFS : [poolSelection];
 
-  const chartData = useMemo(
-    () =>
-      rowsAtBudget.map((row) => ({
-        model: row.model,
-        label: getModelLabel(row.model),
-        color: getModelColor(row.model),
-        k10: metricKind === 'recall' ? row.recall_at_10 : row.hit_rate_at_10,
-        k50: metricKind === 'recall' ? row.recall_at_50 : row.hit_rate_at_50,
-        k100: metricKind === 'recall' ? row.recall_at_100 : row.hit_rate_at_100,
-        k200: metricKind === 'recall' ? row.recall_at_200 : row.hit_rate_at_200,
-      })),
-    [rowsAtBudget, metricKind],
-  );
-
   const metricLabel = metricKind === 'recall' ? 'Recall' : 'HitRate';
+
+  const renderGroupContent = (
+    rows: readonly BenchmarkResultRow[],
+    tableTestId: string,
+  ) => {
+    const chartData = rows.map((row) => ({
+      model: row.model,
+      label: getModelLabel(row.model),
+      color: getModelColor(row.model),
+      k10: metricKind === 'recall' ? row.recall_at_10 : row.hit_rate_at_10,
+      k50: metricKind === 'recall' ? row.recall_at_50 : row.hit_rate_at_50,
+      k100: metricKind === 'recall' ? row.recall_at_100 : row.hit_rate_at_100,
+      k200: metricKind === 'recall' ? row.recall_at_200 : row.hit_rate_at_200,
+    }));
+
+    return (
+      <>
+        <div className="lab-chart-box">
+          <ResponsiveContainer width="100%" height={330}>
+            <BarChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 52 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+              <XAxis
+                dataKey="label"
+                stroke="#8490a8"
+                tick={{ fill: '#b4bdd1', fontSize: 10.5 }}
+                interval={0}
+                angle={-16}
+                textAnchor="end"
+              />
+              <YAxis stroke="#8490a8" tick={{ fill: '#b4bdd1', fontSize: 12 }} domain={[0, 1]} />
+              <Tooltip
+                cursor={{ fill: 'rgba(255, 255, 255, 0.055)' }}
+                contentStyle={{
+                  background: 'rgba(11, 15, 26, 0.96)',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  borderRadius: 12,
+                  fontSize: 12,
+                  color: '#f4f6fc',
+                }}
+                formatter={(value, name) => {
+                  const num = typeof value === 'number' ? value : null;
+                  const cutoffLabel = String(name ?? '').replace('k', '@');
+                  return [formatMetricValue(num), `${metricLabel}${cutoffLabel}`];
+                }}
+              />
+              <Legend
+                verticalAlign="top"
+                iconType="circle"
+                iconSize={8}
+                itemSorter={null}
+                wrapperStyle={{ fontSize: 11, color: '#b4bdd1', paddingBottom: 12, lineHeight: '1.6' }}
+                formatter={(value) => `${metricLabel}${String(value).replace('k', '@')}`}
+              />
+              {activeCutoffs.map((cutoff) => {
+                const key = `k${cutoff}` as const;
+                return (
+                  <Bar
+                    key={`${poolSelection}-${cutoff}`}
+                    dataKey={key}
+                    fill={CUTOFF_COLORS[cutoff]}
+                    radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
+                  >
+                    {poolSelection !== 'all' &&
+                      chartData.map((entry) => <Cell key={entry.model} fill={entry.color} />)}
+                  </Bar>
+                );
+              })}
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Accessible Numeric Table */}
+        <div className="lab-table-scroll">
+          <table className="lab-table" data-testid={tableTestId}>
+            <thead>
+              <tr>
+                <th scope="col">模型</th>
+                <th scope="col">Recall@10</th>
+                <th scope="col">Recall@50</th>
+                <th scope="col">Recall@100</th>
+                <th scope="col">Recall@200</th>
+                <th scope="col">HitRate@10</th>
+                <th scope="col">HitRate@50</th>
+                <th scope="col">HitRate@100</th>
+                <th scope="col">HitRate@200</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.model}>
+                  <td>
+                    <span className="lab-model-cell">
+                      <span
+                        className="lab-model-dot"
+                        style={{ backgroundColor: getModelColor(row.model) }}
+                        aria-hidden="true"
+                      />
+                      <span>{getModelLabel(row.model)}</span>
+                    </span>
+                  </td>
+                  {RETRIEVAL_CUTOFFS.map((c) => (
+                    <td key={`r-${c}`} className="mono-num">
+                      {formatMetricValue(getRecallAtCutoff(row, c))}
+                    </td>
+                  ))}
+                  {RETRIEVAL_CUTOFFS.map((c) => (
+                    <td key={`h-${c}`} className="mono-num">
+                      {formatMetricValue(getHitRateAtCutoff(row, c))}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+  };
 
   return (
     <section
@@ -165,117 +270,54 @@ export function RetrievalDiagnosticsCard({
         </div>
       </div>
 
-      {chartData.length === 0 ? (
-        <p className="lab-chart-note">当前预算下无可见模型记录。</p>
-      ) : (
-        <div className="lab-chart-box">
-          <ResponsiveContainer width="100%" height={330}>
-            <BarChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 52 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-              <XAxis
-                dataKey="label"
-                stroke="#8490a8"
-                tick={{ fill: '#b4bdd1', fontSize: 10.5 }}
-                interval={0}
-                angle={-16}
-                textAnchor="end"
-              />
-              <YAxis stroke="#8490a8" tick={{ fill: '#b4bdd1', fontSize: 12 }} domain={[0, 1]} />
-              <Tooltip
-                cursor={{ fill: 'rgba(255, 255, 255, 0.055)' }}
-                contentStyle={{
-                  background: 'rgba(11, 15, 26, 0.96)',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  borderRadius: 12,
-                  fontSize: 12,
-                  color: '#f4f6fc',
-                }}
-                formatter={(value, name) => {
-                  const num = typeof value === 'number' ? value : null;
-                  const cutoffLabel = String(name ?? '').replace('k', '@');
-                  return [formatMetricValue(num), `${metricLabel}${cutoffLabel}`];
-                }}
-              />
-              <Legend
-                verticalAlign="top"
-                iconType="circle"
-                iconSize={8}
-                itemSorter={null}
-                wrapperStyle={{ fontSize: 11, color: '#b4bdd1', paddingBottom: 12, lineHeight: '1.6' }}
-                formatter={(value) => `${metricLabel}${String(value).replace('k', '@')}`}
-              />
-              {activeCutoffs.map((cutoff) => {
-                const key = `k${cutoff}` as const;
-                return (
-                  <Bar
-                    key={`${poolSelection}-${cutoff}`}
-                    dataKey={key}
-                    fill={CUTOFF_COLORS[cutoff]}
-                    radius={[4, 4, 0, 0]}
-                    isAnimationActive={false}
-                  >
-                    {poolSelection !== 'all' &&
-                      chartData.map((entry) => <Cell key={entry.model} fill={entry.color} />)}
-                  </Bar>
-                );
-              })}
-            </BarChart>
-          </ResponsiveContainer>
+      {partition.hasPopulationMismatch && partition.warningMessage && (
+        <div
+          className="lab-banner lab-banner--protocol"
+          role="alert"
+          data-testid="lab-retrieval-population-warning"
+        >
+          <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+          <span>{partition.warningMessage}</span>
         </div>
       )}
 
-      {/* Accessible Numeric Table */}
-      <div className="lab-table-scroll">
-        <table className="lab-table" data-testid="lab-retrieval-table">
-          <thead>
-            <tr>
-              <th scope="col">模型</th>
-              <th scope="col">Recall@10</th>
-              <th scope="col">Recall@50</th>
-              <th scope="col">Recall@100</th>
-              <th scope="col">Recall@200</th>
-              <th scope="col">HitRate@10</th>
-              <th scope="col">HitRate@50</th>
-              <th scope="col">HitRate@100</th>
-              <th scope="col">HitRate@200</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rowsAtBudget.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="lab-table-empty">
-                  当前预算下无可见模型记录。
-                </td>
-              </tr>
-            ) : (
-              rowsAtBudget.map((row) => (
-                <tr key={row.model}>
-                  <td>
-                    <span className="lab-model-cell">
-                      <span
-                        className="lab-model-dot"
-                        style={{ backgroundColor: getModelColor(row.model) }}
-                        aria-hidden="true"
-                      />
-                      <span>{getModelLabel(row.model)}</span>
-                    </span>
-                  </td>
-                  {RETRIEVAL_CUTOFFS.map((c) => (
-                    <td key={`r-${c}`} className="mono-num">
-                      {formatMetricValue(getRecallAtCutoff(row, c))}
-                    </td>
-                  ))}
-                  {RETRIEVAL_CUTOFFS.map((c) => (
-                    <td key={`h-${c}`} className="mono-num">
-                      {formatMetricValue(getHitRateAtCutoff(row, c))}
-                    </td>
-                  ))}
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {partition.groups.length === 0 ? (
+        <p className="lab-chart-note">当前预算下无可见模型记录。</p>
+      ) : !partition.hasPopulationMismatch ? (
+        renderGroupContent(partition.groups[0].rows, 'lab-retrieval-table')
+      ) : (
+        <div className="lab-pop-groups" data-testid="lab-retrieval-pop-groups">
+          {partition.groups.map((group, idx) => (
+            <div
+              key={group.key}
+              className={`lab-pop-group ${group.matchesReference ? '' : 'lab-pop-group--mismatch'}`}
+              data-testid={`lab-retrieval-group-${group.key}`}
+            >
+              <div className="lab-pop-group-head">
+                <span className="lab-pop-group-title mono-num">
+                  人群组 {idx + 1} · {group.label}
+                </span>
+                {partition.referenceRow ? (
+                  <span
+                    className={`lab-pop-badge ${
+                      group.matchesReference ? 'lab-pop-badge--ok' : 'lab-pop-badge--warn'
+                    }`}
+                  >
+                    {group.matchesReference
+                      ? `与参考模型 ${getModelLabel(partition.referenceRow.model)} 人群一致`
+                      : `与参考模型人群不一致 · 仅独立查看`}
+                  </span>
+                ) : (
+                  <span className="lab-pop-badge lab-pop-badge--warn">
+                    独立人群 · 禁止跨组横向对比
+                  </span>
+                )}
+              </div>
+              {renderGroupContent(group.rows, `lab-retrieval-group-table-${group.key}`)}
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
