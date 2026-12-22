@@ -13,6 +13,7 @@
 | `PRISM_ENGINE` | `fake`、`domains` | `fake` |
 | `PRISM_CATALOG` | `bundled`：引擎自带的作品；`postgres`：审核过的目录 | `bundled` |
 | `PRISM_STORAGE` | `memory`、`postgres` | `memory` |
+| `PRISM_PERSONALIZATION` | `off`、`labels`、`semantic`，后两者要求数据库目录。见 [personalization.md](personalization.md#开启) | `off` |
 
 | 引擎 | 目录 | 会话 | 结果 |
 |---|---|---|---|
@@ -98,7 +99,7 @@ COMMIT;
 
 ## 一次推荐
 
-1. 一个只读事务（`REPEATABLE READ`）里做两次查询：当前目录版本，以及符合条件的作品键和版本。
+1. 一个只读事务（`REPEATABLE READ`）里做两次查询：当前目录版本，以及符合条件的作品键和版本。开启个性化时，第一次查询顺带取得喜欢的作品的版本，不增加次数。
 2. 内存里没有的记录用**一次**查询补齐，与数量无关。
 3. 把全部候选交给 `recommend_from`，由它复查条件、匹配主题、打分和排序。
 4. 后端按契约检查结果，再写入快照。
@@ -138,9 +139,9 @@ SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了�
 | 列（`recommendation_snapshots`） | 内容 |
 |---|---|
 | `engine` | `domains` 或 `fake` |
-| `model_version` | 推荐模块的 `MODEL_VERSION` |
+| `model_version` | 推荐模块的 `MODEL_VERSION`。列表受用户偏好影响时后面加上 `+taste-1` 等，见 [personalization.md](personalization.md#版本与复现) |
 | `catalog_revision` | 审核目录的版本。为空表示用的是引擎自带的作品，由 `model_version` 确定 |
-| `config_revision` | 影响结果的配置，目前是 `skip_ttl_seconds=…` |
+| `config_revision` | 影响结果的配置，默认只有 `skip_ttl_seconds=…`，开启个性化时加上相应的设置 |
 | `ranked_at` | 计算时的应用时间，决定哪些跳过仍有效 |
 
 加上原有的 `filters`、`item_limit` 和事件历史，就能重新算出任何一份列表：
@@ -174,6 +175,8 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 | `engine` `model_version` `catalog_revision` `config_revision` | 版本 |
 | `totals` | 本进程启动以来的推荐次数、空结果数、失败数、数据库故障数，以及空结果率 `empty_rate` |
 
+开启个性化时还有 `strategy`、`fallback` 等字段，见 [personalization.md](personalization.md#观测)。
+
 日志不含用户说的话、筛选主题、作品键、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
 
 ## 以后接入训练好的模型
@@ -201,7 +204,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 
 **接入点**：`recommend_from` 的 `score`、`retrieve` 和 `rerank`，都由推荐模块实现。没有因子的新作品怎样打分，是混合模型的一部分，也由推荐模块决定。`SELECT` 和缓存不用改。
 
-**用户因子**：从会话当前有效的事件临时算出，不入库。撤销后重算即可更正。
+**用户因子**：从会话当前有效的事件临时算出，不入库。撤销后重算即可更正。[个性化推荐](personalization.md)已经这样做，可以沿用它的 `Signals`。
 
 **版本与回滚**：
 
@@ -304,6 +307,6 @@ app\.venv\Scripts\python -m app.db withdraw --item movie:synthetic:102 --basis "
 
 - 审核依据只是一段文字。命令不核实审核人身份，权限取决于谁能连接数据库。
 - 主题匹配区分大小写，也不认同义词。这是推荐模块的规则，两种目录一致。
-- 默认排序只看 `quality_prior`，不是个性化推荐。不同来源的先验没有校准过。
+- 默认排序只看 `quality_prior`，个性化要[主动开启](personalization.md#开启)。不同来源的先验没有校准过。
 - 旧的审核版本会一直保留，需要时按[彻底删除](#彻底删除)清理。
 - 接口只提供动漫和电影。剧集和游戏可以导入和审核，但不会被推荐。

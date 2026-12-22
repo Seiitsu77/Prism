@@ -1,6 +1,8 @@
 """Validation, feedback semantics and the error envelope."""
 import pytest
 
+from tests.api.conftest import PERSONALIZATION
+
 MOVIE = {"domain": "movie", "themes": ["心理博弈"]}
 
 
@@ -53,8 +55,10 @@ def test_every_error_uses_the_envelope_without_echoing_input(api, helpers):
 
 
 def test_saving_and_liking_keep_the_item_and_watching_and_skipping_hide_it(movies, helpers):
-    for action in ("save", "like"):
-        assert helpers.keys(movies.feedback(action, "movie:demo:1")) == ["movie:demo:1", "movie:demo:2"]
+    assert helpers.keys(movies.feedback("save", "movie:demo:1")) == ["movie:demo:1", "movie:demo:2"]
+    # With personalisation, the liked item stays as well, but what resembles it comes first.
+    assert helpers.keys(movies.feedback("like", "movie:demo:1")) == (
+        ["movie:demo:1", "movie:demo:2"] if PERSONALIZATION == "off" else ["movie:demo:2", "movie:demo:1"])
     assert helpers.keys(movies.feedback("skip", "movie:demo:1")) == ["movie:demo:2"]
     assert helpers.keys(movies.feedback("watched", "movie:demo:2")) == []
 

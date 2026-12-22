@@ -2,7 +2,7 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。比较的是**同一批作品、同样的条件**下，候选放在进程内存里和放在 PostgreSQL 里的差别。
 
-这些数字来自一台开发机、合成数据和本机数据库，只能用来比较两种做法、看随规模怎样变化，**不能当作生产性能**。语义检索有单独的基准，见 [semantic-retrieval.md](semantic-retrieval.md#基准)。
+这些数字来自一台开发机、合成数据和本机数据库，只能用来比较两种做法、看随规模怎样变化，**不能当作生产性能**。语义检索和个性化推荐有单独的基准，见 [semantic-retrieval.md](semantic-retrieval.md#基准) 和 [personalization.md](personalization.md#性能)。
 
 ## 重现
 

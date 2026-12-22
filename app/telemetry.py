@@ -31,10 +31,13 @@ class _Totals:
     def add(self, *names: str) -> dict[str, Any]:
         with self._lock:
             for name in names:
-                self._counts[name] += 1
+                self._counts[name] = self._counts.get(name, 0) + 1
             counts = dict(self._counts)
         answered = counts["recommendations"] - counts["failed"]
-        return counts | {"empty_rate": round(counts["empty"] / answered, 4) if answered else None}
+        rates = {"empty_rate": round(counts["empty"] / answered, 4) if answered else None}
+        if asked := counts.get("as_configured", 0) + counts.get("fallbacks", 0):  # Only with personalisation.
+            rates["fallback_rate"] = round(counts.get("fallbacks", 0) / asked, 4)
+        return counts | rates
 
 
 _totals = _Totals()
@@ -61,8 +64,9 @@ def request(route: str) -> Iterator[None]:
         if "domain" in fields:  # Set as soon as the engine is asked.
             total = _milliseconds(start)
             empty = fields.get("returned") == 0 and not failed
+            ranked = ["fallbacks" if fields["fallback"] else "as_configured"] if "strategy" in fields else []
             _write("recommendation", route=route, outcome=outcome, total_ms=total, **fields, empty=empty,
-                   totals=_totals.add("recommendations", *["empty"] * empty, *["failed"] * failed))
+                   totals=_totals.add("recommendations", *["empty"] * empty, *["failed"] * failed, *ranked))
 
 
 def note(**fields: Any) -> None:

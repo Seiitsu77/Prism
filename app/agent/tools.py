@@ -5,7 +5,7 @@ anywhere leaves the session untouched.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar, Protocol
@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from app.engine import EngineAdapter
 from app.errors import EventNotFound
 from app.schemas import AnimeFilters, FeedbackAction, Filters, Identifier, Limit, MovieFilters
-from app.session import Exclusions, FeedbackEvent, Proposal, SessionState
+from app.session import Exclusions, FeedbackEvent, Proposal, SessionState, Signals
 
 
 @dataclass(frozen=True)
@@ -59,13 +59,14 @@ class _EngineTool:
         self._engine = engine
         self._exclusions = exclusions
 
-    def _rank(self, filters: AnimeFilters | MovieFilters, limit: int, active: Iterable[FeedbackEvent],
+    def _rank(self, filters: AnimeFilters | MovieFilters, limit: int, active: Sequence[FeedbackEvent],
               now: datetime, event: FeedbackEvent | None = None) -> Proposal:
         """The list for these filters if `active` were the session's feedback at `now`."""
-        ranked = self._engine.recommend(filters, limit, self._exclusions.keys(filters.domain, active, now))
+        ranked = self._engine.recommend(filters, limit, self._exclusions.keys(filters.domain, active, now),
+                                        Signals.of(active))
         return Proposal(filters, limit, ranked.items, ranked.identity, now, event)
 
-    def _refresh(self, context: ToolContext, event: FeedbackEvent, active: Iterable[FeedbackEvent]) -> Proposal:
+    def _refresh(self, context: ToolContext, event: FeedbackEvent, active: Sequence[FeedbackEvent]) -> Proposal:
         """The current list again, at the time of the event."""
         return self._rank(context.filters, context.state.current.limit, active, event.created_at, event)
 

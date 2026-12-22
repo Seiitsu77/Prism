@@ -9,11 +9,11 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 
 from backend.domains.media import Media, clean
-from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, cast, func, literal, or_, select
+from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, or_, select
 
 from app.catalog.media import to_media
 from app.db.connection import available, check_ready
@@ -30,6 +30,7 @@ MAX_KEPT = 200_000
 class Candidates:
     revision: int  # Of the catalogue they were read from.
     items: list[Media]
+    named: list[Media] = field(default_factory=list)  # The ones asked for by name, whatever their domain.
 
 
 # "3 movie:synthetic:7" is what revision 3 approved for that item. Neither part contains a space.
@@ -40,6 +41,14 @@ def _item_key(version: str) -> str:
     return version.partition(" ")[2]
 
 
+def served(revision: int | None = None) -> list[ColumnElement[bool]]:
+    """Whether a version is approved now, or was at `revision`."""
+    entry = catalog_entries.c
+    if revision is None:
+        return [entry.to_revision.is_(None)]
+    return [entry.from_revision <= revision, or_(entry.to_revision.is_(None), entry.to_revision > revision)]
+
+
 def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
                excluded: Collection[str] = (), revision: int | None = None) -> list[ColumnElement[bool]]:
     """The conditions on catalog_entries that every kind of retrieval has in common.
@@ -47,11 +56,7 @@ def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None =
     They only save work where the engine repeats them. `revision` looks at the catalogue as it was then.
     """
     entry = catalog_entries.c
-    conditions = [entry.domain == domain]
-    if revision is None:
-        conditions.append(entry.to_revision.is_(None))
-    else:
-        conditions += [entry.from_revision <= revision, or_(entry.to_revision.is_(None), entry.to_revision > revision)]
+    conditions = [entry.domain == domain, *served(revision)]
     if themes:
         conditions.append(entry.labels.op("&&")(literal([clean(t) for t in themes], ARRAY(Text))))
     if maximum is not None:
@@ -72,21 +77,29 @@ class PostgresCatalog:
         self._loading = threading.Lock()
 
     def candidates(self, domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
-                   excluded: Collection[str] = (), revision: int | None = None) -> Candidates:
+                   excluded: Collection[str] = (), revision: int | None = None,
+                   named: Collection[str] = ()) -> Candidates:
         """Every item that can pass the engine's own checks, in no particular order.
 
-        Nothing is cut off here, because that would mean ranking before the engine does.
+        Nothing is cut off here, because that would mean ranking before the engine does. `named` are
+        read in addition, as far as they are approved, and need not qualify.
         """
         # A single array, because a row for each candidate would be thousands of objects per request.
         wanted = select(func.array_agg(VERSION)).where(
             *qualifying(domain, themes=themes, maximum=maximum, excluded=excluded, revision=revision))
+        columns = [select(func.max(catalog_revisions.c.revision)).scalar_subquery()]
+        if named:
+            columns.append(select(func.array_agg(VERSION)).where(
+                catalog_entries.c.item_key == any_(literal(list(named), ARRAY(Text))), *served(revision)
+            ).scalar_subquery())
         # Both reads see the same moment, so the revision is the one that the items belong to.
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
         with available():
             with moment.begin() as db:
-                current = db.execute(select(func.max(catalog_revisions.c.revision))).scalar_one()
+                current, *extra = db.execute(select(*columns)).one()
                 versions = db.execute(wanted).scalar_one() or []  # Null if there are none.
-            return Candidates(current if revision is None else revision, self.records(versions))
+            also = self.records(extra[0] or []) if named else []
+            return Candidates(current if revision is None else revision, self.records(versions), also)
 
     def check(self) -> None:
         check_ready(self._engine)

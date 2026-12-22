@@ -3,9 +3,12 @@
     python -m app.synthetic build/fixture --size 1000 --dimension 64
 
 writes catalog.jsonl, embeddings.jsonl and queries.jsonl. docs/agent/semantic-retrieval.md shows how
-to load them. With `--texts FILE` it takes the part of whoever computes vectors instead: it reads what
-`python -m app.db export-texts` wrote, and writes embeddings.jsonl for those texts only. No model is involved: works that share labels get similar vectors, so that searches
-have something to find, but nothing here says anything about how good real recommendations are.
+to load them. `--demonstration` writes works with recognisable genres instead, for
+docs/agent/personalization-demo.md. With `--texts FILE` it takes the part of whoever computes vectors:
+it reads what `python -m app.db export-texts` wrote, and writes embeddings.jsonl for those texts only.
+
+No model is involved. Works that share labels get similar vectors, so that searches have something to
+find, but nothing here says anything about how good real recommendations are.
 """
 from __future__ import annotations
 
@@ -40,6 +43,41 @@ def records(size: int) -> Iterator[str]:
             "release_year": rng.randint(1960, 2026), "quality_prior": rng.random() if rng.random() > 0.1 else None,
             unit: rng.randint(*lengths) if rng.random() > 0.1 else None,
             "provenance": {"snapshot": f"benchmark-{size}", "license": "CC0-1.0"}})
+
+
+# For each genre, the themes and the tags that its works choose from. Some themes occur in several.
+GENRES = {
+    "科幻": (("时间旅行", "人工智能", "星际探索", "末日求生"), ("太空站", "机器人", "平行宇宙", "硬科幻", "赛博朋克")),
+    "悬疑": (("心理博弈", "密室追凶", "身份之谜"), ("反转", "雨夜", "侦探", "小镇", "不可靠叙述")),
+    "爱情": (("久别重逢", "跨越阶层", "时间旅行"), ("书信", "海边", "夏天", "异国", "错过")),
+    "喜剧": (("阴差阳错", "小人物逆袭", "家庭和解"), ("方言", "婚礼", "公路", "冒牌货", "冷幽默")),
+    "恐怖": (("古宅诅咒", "身份之谜", "末日求生"), ("伪纪录片", "民俗", "地下室", "午夜", "玩偶")),
+    "战争": (("战友情谊", "绝境突围", "家国抉择"), ("战壕", "空战", "战地医院", "密电", "冬季")),
+    "奇幻": (("屠龙冒险", "异界穿越", "成长试炼"), ("魔法学院", "古老预言", "精灵", "会说话的动物", "王国")),
+    "犯罪": (("完美劫案", "卧底人生", "心理博弈"), ("黑帮", "码头", "法庭", "追车", "假钞")),
+    "历史": (("王朝更迭", "家国抉择", "跨越阶层"), ("宫廷", "商队", "变法", "史官", "古城")),
+    "音乐": (("乐队起落", "成长试炼", "小人物逆袭"), ("钢琴", "地下现场", "合唱团", "巡演", "唱片店")),
+}
+ANYWHERE = ("群像", "慢节奏", "双线叙事", "开放结局", "长镜头", "改编", "独立制作", "黑白")
+
+
+def demonstration(movies: int = 24, anime: int = 6) -> Iterator[str]:
+    """So many works for each genre. The titles only name the genre, so that a list explains itself."""
+    rng = random.Random(23)
+    number = 0
+    for domain, unit, lengths, count in (("movie", "minutes", (80, 170), movies), ("anime", "episodes", (6, 48), anime)):
+        for turn in range(1, count + 1):
+            for genre, (themes, tags) in GENRES.items():
+                number += 1
+                yield json.dumps({
+                    "schema_version": 1, "item_key": f"{domain}:taste:{number}",
+                    "title": f"合成{genre}{'片' if domain == 'movie' else '动漫'} {turn:02}",
+                    "description": f"自编的{genre}作品，用于演示。", "genres": [genre],
+                    "themes": rng.sample(themes, rng.randint(1, 2)),
+                    "tags": [*rng.sample(tags, 2), rng.choice(ANYWHERE)],
+                    "quality_prior": round(rng.uniform(0.3, 0.95), 2) if rng.random() > 0.05 else None,
+                    unit: rng.randint(*lengths) if rng.random() > 0.05 else None,
+                    "provenance": {"snapshot": "taste-demo-1", "license": "CC0-1.0"}}, ensure_ascii=False)
 
 
 class Vectors:
@@ -114,6 +152,8 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m app.synthetic", description=__doc__.partition("\n")[0])
     parser.add_argument("directory", type=Path, help="where to write; files of the same name are replaced")
     parser.add_argument("--size", type=int, default=1000, help="number of works, half of them movies")
+    parser.add_argument("--demonstration", action="store_true",
+                        help="works with recognisable genres, always the same 300, instead of --size works")
     parser.add_argument("--dimension", type=int, default=64)
     parser.add_argument("--model", default="synthetic")
     parser.add_argument("--model-version", default="1")
@@ -125,7 +165,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.texts:
         files = {"embeddings": embed(space, args.texts.read_text("utf-8").splitlines())}
     else:
-        files = {"catalog": records(args.size), "embeddings": embeddings(space, records(args.size)),
+        lines = list(demonstration() if args.demonstration else records(args.size))
+        files = {"catalog": lines, "embeddings": embeddings(space, lines),
                  "queries": map(json.dumps, queries(space, args.queries))}
     for name, lines in files.items():
         with (args.directory / f"{name}.jsonl").open("w", encoding="utf-8", newline="\n") as file:

@@ -284,7 +284,8 @@ def test_deleted_vectors_of_another_size_do_not_stop_an_index(library):
     library.embed((film, [1] * 5), space=EmbeddingSpace("synthetic", "1", 5))
     with library.engine.connect().execution_options(isolation_level="REPEATABLE READ") as reader:
         assert reader.execute(text("SELECT count(*) FROM media_embeddings")).scalar() == 1
-        library.clean()
+        for table in ("media_embeddings", "embedding_spaces"):
+            library.shop.sql(f"DELETE FROM {table}")
         library.embed((film, [1, 0, 0]))
         library.index()
     found = library.retrieval().search(library.space, [1, 0, 0], MOVIES, limit=1, approximate=INDEX)

@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Protocol
 from app.engine.fake import FakeEngine
 from app.errors import EngineUnavailable, ServiceUnavailable
 from app.schemas import ITEM_MODEL, LENGTH_FIELD, AnimeFilters, Item, MovieFilters
-from app.session import ServingIdentity
+from app.session import ServingIdentity, Signals
 from app.telemetry import note, timed
 
 logger = logging.getLogger("prism.engine")
@@ -28,12 +28,19 @@ class RecommendFn(Protocol):
 class Ranking(NamedTuple):
     items: list[dict[str, Any]]
     catalog_revision: int
+    variant: str = ""  # Added to the engine's version if something else than its default ranked the list.
 
 
 class CatalogRecommendFn(Protocol):
     """An engine over a catalogue that changes, so every list says which revision it came from."""
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str]) -> Ranking: ...
+
+
+class PersonalRecommendFn(Protocol):
+    """The same, for what somebody likes. Without `signals.liked` it has to be the default ranking."""
+
+    def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals) -> Ranking: ...
 
 
 @dataclass(frozen=True)
@@ -63,19 +70,24 @@ def describe_engine(name: str) -> ServingIdentity:
 class EngineAdapter:
     """Every failure ends here as an error. There is no second engine or catalogue to fall back to."""
 
-    def __init__(self, recommend: RecommendFn | CatalogRecommendFn,
-                 identity: ServingIdentity = ServingIdentity("injected")) -> None:
+    def __init__(self, recommend: RecommendFn | CatalogRecommendFn | PersonalRecommendFn,
+                 identity: ServingIdentity = ServingIdentity("injected"), *, personal: bool = False) -> None:
         self._recommend = recommend
         self._identity = identity
+        self._personal = personal  # Whether the engine is a PersonalRecommendFn. Others never learn of any taste.
 
-    def recommend(self, filters: AnimeFilters | MovieFilters, limit: int, excluded: Sequence[str]) -> Ranked:
+    def recommend(self, filters: AnimeFilters | MovieFilters, limit: int, excluded: Sequence[str],
+                  signals: Signals = Signals()) -> Ranked:
         note(domain=filters.domain, **vars(self._identity))
         identity = self._identity
+        taste = {"signals": signals} if self._personal else {}
         try:
             with timed("engine_ms"):
-                raw = self._recommend(filters=filters.to_wire(), limit=limit, excluded=list(excluded))
+                raw = self._recommend(filters=filters.to_wire(), limit=limit, excluded=list(excluded), **taste)
             if isinstance(raw, Ranking):
                 identity = replace(identity, catalog_revision=raw.catalog_revision)
+                if raw.variant:
+                    identity = replace(identity, model_version=(identity.model_version or "") + raw.variant)
                 raw = raw.items
             if not isinstance(raw, list):
                 raise ValueError("expected a list")
@@ -86,7 +98,7 @@ class EngineAdapter:
         except Exception as exc:
             logger.exception("Recommendation engine failed for domain %s", filters.domain)
             raise EngineUnavailable() from exc
-        note(returned=len(items), catalog_revision=identity.catalog_revision)
+        note(returned=len(items), catalog_revision=identity.catalog_revision, model_version=identity.model_version)
         return Ranked(items, identity)
 
 

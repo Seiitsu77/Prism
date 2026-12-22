@@ -7,14 +7,14 @@ to decide. docs/agent/semantic-retrieval.md describes the design.
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import hypot
 from typing import Any
 
 from backend.domains.media import Media
-from sqlalchemy import Connection, Engine, Row, func, literal, select, text
+from sqlalchemy import ARRAY, Connection, Engine, Row, Text, any_, func, literal, select, text
 
-from app.catalog.serving import VERSION, PostgresCatalog, qualifying
+from app.catalog.serving import VERSION, PostgresCatalog, qualifying, served
 from app.db.connection import available
 from app.db.embeddings import (
     EmbeddingSpace,
@@ -29,6 +29,8 @@ from app.db.tables import catalog_entries, catalog_revisions, media_embeddings
 from app.schemas import parse_filters
 
 MAX_LIMIT = 1000
+# The most items whose neighbours are looked for at a time. Each of them is a search of its own.
+MAX_INTERESTS = 5
 
 
 @dataclass(frozen=True)
@@ -57,10 +59,26 @@ class Matches:
     items: list[Match]  # The most similar first, and equally similar ones by key.
 
 
+@dataclass(frozen=True)
+class Neighbours:
+    revision: int  # Of the catalogue they were found in.
+    interests: int = 0  # How many of the given items had a usable vector and were searched for.
+    exact: bool = True
+    similarity: dict[str, float] = field(default_factory=dict)  # To the closest of them, by item key.
+
+
 class SemanticRetrieval:
     def __init__(self, engine: Engine, catalog: PostgresCatalog) -> None:
         self._engine = engine
         self._catalog = catalog
+
+    def knows(self, space: EmbeddingSpace) -> bool:
+        """Whether anybody has stored vectors in it. Raises ValueError if they have another dimension."""
+        with available(), self._engine.begin() as db:
+            dimension = db.scalar(select(registered_dimension(space)))
+        if dimension is not None:
+            check_dimension(space, dimension)
+        return dimension is not None
 
     def search(self, space: EmbeddingSpace, query: Sequence[float], filters: dict[str, Any], *, limit: int,
                excluded: Collection[str] = (), revision: int | None = None,
@@ -87,15 +105,59 @@ class SemanticRetrieval:
                     select(func.max(catalog_revisions.c.revision)).scalar_subquery(), registered_dimension(space),
                     func.to_regclass(index_name(space, wanted.domain)).is_not(None))).one()
                 check_dimension(space, dimension)
-                rows, exact = None, True
-                if approximate and has_index and _more_than(db, approximate.few, conditions):
-                    rows = nearest_by_index(db, space, wanted.domain, query, conditions, limit, approximate)
-                    exact = len(rows) < limit  # The index gave up too early, or there really are no more.
-                if exact:
-                    rows = nearest_exactly(db, space, wanted.domain, query, conditions, limit)
+                if not (approximate and has_index and _more_than(db, approximate.few, conditions)):
+                    approximate = None
+                rows, exact = _nearest(db, space, wanted.domain, query, conditions, limit, approximate)
             items = {media.item_key: media for media in self._catalog.records([row.version for row in rows])}
         return Matches(current if revision is None else revision, exact,
                        [Match(items[row.item_key], row.similarity) for row in rows])
+
+    def neighbours(self, space: EmbeddingSpace, items: Sequence[str], filters: dict[str, Any], *, limit: int,
+                   excluded: Collection[str] = (), revision: int | None = None,
+                   approximate: Approximate | None = None) -> Neighbours:
+        """What is similar to at least one of `items`: up to `limit` for each, and none of them themselves.
+
+        Only the first MAX_INTERESTS of `items` that have a vector of their approved text count, and
+        only those from the domain of `filters`. If there are none, or nobody ever stored a vector in
+        this space, nothing is found. The rest is as for `search`.
+        """
+        wanted = parse_filters(filters)
+        if not 1 <= limit <= MAX_LIMIT:
+            raise ValueError(f"limit must be from 1 to {MAX_LIMIT}")
+        conditions = qualifying(wanted.domain, themes=wanted.themes, maximum=wanted.length_limit,
+                                excluded=[*excluded, *items], revision=revision)
+        names, vector = literal(list(items), ARRAY(Text)), media_embeddings.c
+        # The filters are about what is looked for, not about what the user liked.
+        usable = _approved(select(vector.embedding), space, wanted.domain,
+                           [vector.item_key == any_(names), *served(revision)]).order_by(
+            func.array_position(names, vector.item_key)).limit(MAX_INTERESTS)
+        moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
+        best: dict[str, float] = {}
+        exact = True
+        with available(), moment.begin() as db:
+            current, has_index = db.execute(select(
+                select(func.max(catalog_revisions.c.revision)).scalar_subquery(),
+                func.to_regclass(index_name(space, wanted.domain)).is_not(None))).one()
+            queries = db.execute(usable).scalars().all() if items else []
+            if not (queries and approximate and has_index and _more_than(db, approximate.few, conditions)):
+                approximate = None
+            for query in queries:
+                rows, complete = _nearest(db, space, wanted.domain, query, conditions, limit, approximate)
+                exact = exact and complete
+                for row in rows:
+                    best[row.item_key] = max(best.get(row.item_key, -1.0), row.similarity)
+        return Neighbours(current if revision is None else revision, len(queries), exact, best)
+
+
+def _nearest(db: Connection, space: EmbeddingSpace, domain: str, query: Sequence[float], conditions: Sequence[Any],
+             limit: int, approximate: Approximate | None) -> tuple[Sequence[Row[Any]], bool]:
+    """The closest items, and whether that is certain."""
+    if approximate:
+        rows = nearest_by_index(db, space, domain, query, conditions, limit, approximate)
+        if len(rows) == limit:
+            return rows, False
+        # The index gave up too early, or there really are no more.
+    return nearest_exactly(db, space, domain, query, conditions, limit), True
 
 
 def nearest_exactly(db: Connection, space: EmbeddingSpace, domain: str, query: Sequence[float],
@@ -134,9 +196,14 @@ def nearest_by_index(db: Connection, space: EmbeddingSpace, domain: str, query: 
 
 
 def _eligible(space: EmbeddingSpace, domain: str, distance: Any, conditions: Sequence[Any]) -> Any:
+    return _approved(select(media_embeddings.c.item_key, VERSION.label("version"), (1 - distance).label("similarity")),
+                     space, domain, conditions)
+
+
+def _approved(columns: Any, space: EmbeddingSpace, domain: str, conditions: Sequence[Any]) -> Any:
     """Only vectors of exactly the text that is approved. Every search has to start from here."""
     vector, entry = media_embeddings.c, catalog_entries.c
-    return select(vector.item_key, VERSION.label("version"), (1 - distance).label("similarity")).join_from(
+    return columns.join_from(
         media_embeddings, catalog_entries,
         (entry.item_key == vector.item_key) & (entry.semantic_hash == vector.content_hash)
     ).where(*belongs_to(space), vector.domain == domain, *conditions)
