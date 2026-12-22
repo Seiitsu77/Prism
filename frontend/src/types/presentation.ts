@@ -23,18 +23,28 @@ export interface DomainDescriptor {
 /**
  * Separate optional frontend-only presentation metadata.
  * Kept strictly decoupled from contracts/README.md v2 API types.
- * Only populated when explicitly provided (e.g., synthetic mock fixtures or future API).
+ * Only populated when explicitly provided (e.g., synthetic mock fixtures or future approved adapter).
  */
 export interface MediaPresentationMetadata {
+  /** Optional localized display title; falls back to server-provided item.title. */
+  localized_title?: string;
   original_title?: string;
   release_year?: number;
   release_label?: string;
+  /** Optional runtime fallback in minutes if supplied by an approved metadata adapter. */
+  runtime_minutes?: number;
   description?: string;
   genres?: string[];
   themes?: string[];
   series_info?: string;
+  /** Optional approved image URL (same-origin relative or https://). Never fetched from TMDB directly. */
+  poster_url?: string | null;
+  poster_alt?: string | null;
   /** Optional synthetic artwork key; omit when no approved local poster exists. */
   poster_kind?: 'origami' | 'staircase' | 'chess';
+  /** Optional source name / attribution (e.g. "合成演示数据" in mock mode, or future approved provider). */
+  metadata_source?: string | null;
+  metadata_attribution?: string | null;
 }
 
 export type MetadataProvider = (

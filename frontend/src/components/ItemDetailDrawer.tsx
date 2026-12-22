@@ -7,6 +7,7 @@ import {
   FastForward,
   Heart,
   Layers,
+  Play,
   Sparkles,
   Undo2,
   X,
@@ -14,9 +15,15 @@ import {
 import type { DirectFeedbackAction, Filters, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
 import { DOMAIN_REGISTRY, parseDomainFromItemKey } from '../presentation/domainRegistry';
-import { buildGroundedExplanations, uniqueTags } from '../presentation/mediaMetadata';
+import {
+  buildGroundedExplanations,
+  resolveDisplayTitles,
+  resolveRuntimeMinutes,
+  uniqueTags,
+} from '../presentation/mediaMetadata';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ItemArtwork } from './ItemArtwork';
+import { MetadataAttribution } from './MetadataAttribution';
 
 interface ItemDetailDrawerProps {
   item: Item | null;
@@ -27,11 +34,13 @@ interface ItemDetailDrawerProps {
   busy: boolean;
   isSaved: boolean;
   isLiked: boolean;
+  isChosen?: boolean;
   activeSaveEventId?: string;
   activeLikeEventId?: string;
   onClose: () => void;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onUndoEvent: (eventId: string) => void;
+  onChooseItem?: (item: Item) => void;
 }
 
 export function ItemDetailDrawer({
@@ -43,11 +52,13 @@ export function ItemDetailDrawer({
   busy,
   isSaved,
   isLiked,
+  isChosen = false,
   activeSaveEventId,
   activeLikeEventId,
   onClose,
   onFeedback,
   onUndoEvent,
+  onChooseItem,
 }: ItemDetailDrawerProps) {
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -69,6 +80,8 @@ export function ItemDetailDrawer({
   const isAnime = domain === 'anime';
   const actionsDisabled = busy || !snapshotId;
 
+  const { primaryTitle, originalTitle } = resolveDisplayTitles(item, metadata);
+  const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
   const explanations = buildGroundedExplanations(item, { ...filters, domain }, metadata);
@@ -117,12 +130,20 @@ export function ItemDetailDrawer({
         <div className="drawer-scroll">
           <div className="detail-artwork-frame">
             <ItemArtwork
+              posterUrl={metadata?.poster_url}
+              posterAlt={metadata?.poster_alt}
               posterKind={metadata?.poster_kind}
               domain={domain}
-              title={item.title}
+              title={primaryTitle}
             />
             <div className="detail-artwork-scrim" aria-hidden="true" />
             <div className="detail-artwork-badges">
+              {isChosen && (
+                <span className="rec-state-badge rec-state-badge--chosen">
+                  <Play size={11} fill="currentColor" />
+                  本次已选
+                </span>
+              )}
               {isSaved && (
                 <span className="rec-state-badge">
                   <Bookmark size={11} fill="currentColor" />
@@ -141,10 +162,10 @@ export function ItemDetailDrawer({
           <div className="detail-content">
             <div>
               <h2 id={titleId} className="detail-title">
-                {item.title}
+                {primaryTitle}
               </h2>
-              {metadata?.original_title && (
-                <p className="detail-original-title">{metadata.original_title}</p>
+              {originalTitle && (
+                <p className="detail-original-title">{originalTitle}</p>
               )}
             </div>
 
@@ -155,10 +176,10 @@ export function ItemDetailDrawer({
                   全 {item.episodes} 集
                 </span>
               )}
-              {!isAnime && item.minutes != null && (
+              {!isAnime && runtimeMinutes != null && (
                 <span className="detail-fact mono-num">
                   <Clock size={13} />
-                  {item.minutes} 分钟
+                  {runtimeMinutes} 分钟
                 </span>
               )}
               {metadata?.release_year && (
@@ -219,6 +240,19 @@ export function ItemDetailDrawer({
                 <span>跳过</span>
               </button>
             </div>
+
+            {onChooseItem && (
+              <button
+                type="button"
+                className={`choose-cta-btn ${isChosen ? 'is-chosen' : ''}`}
+                data-testid="detail-choose-btn"
+                aria-pressed={isChosen}
+                onClick={() => onChooseItem(item)}
+              >
+                <Play size={14} fill="currentColor" aria-hidden="true" />
+                <span>{isChosen ? '已选定 · 查看决定' : '就看这个'}</span>
+              </button>
+            )}
 
             {!snapshotId && (
               <p className="detail-unavailable" data-testid="detail-snapshot-unavailable">
@@ -285,6 +319,7 @@ export function ItemDetailDrawer({
                   完整简介与发行元数据暂未提供，当前仅展示服务端返回的推荐信息。
                 </p>
               )}
+              <MetadataAttribution metadata={metadata} />
             </section>
 
             {/* Genres & Themes (only shown when available) */}

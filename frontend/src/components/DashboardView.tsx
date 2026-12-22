@@ -3,6 +3,7 @@ import {
   Film,
   History,
   MessageSquareText,
+  Play,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -48,6 +49,9 @@ interface DashboardViewProps {
   onOnboardingRetryDiscover?: () => void;
   onOnboardingComplete?: () => void;
   onOnboardingSkip?: () => void;
+  chosenItem?: { item: Item; domain: Domain } | null;
+  onChooseItem?: (item: Item) => void;
+  onClearChosenItem?: () => void;
   onSwitchDomain?: (domain: Domain) => void;
   onUpdateFilters: (next: Filters) => void;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
@@ -153,6 +157,9 @@ export function DashboardView({
   onOnboardingRetryDiscover,
   onOnboardingComplete,
   onOnboardingSkip,
+  chosenItem = null,
+  onChooseItem,
+  onClearChosenItem,
   onSwitchDomain,
   onUpdateFilters,
   onFeedback,
@@ -221,6 +228,48 @@ export function DashboardView({
 
       {/* Domain-specific Filter Bar */}
       <FilterBar filters={session.filters} busy={loading} onUpdateFilters={onUpdateFilters} />
+
+      {/* Local-only final selection confirmation banner */}
+      {chosenItem && (
+        <section
+          className="chosen-banner"
+          aria-label="本次已选定观看作品"
+          data-testid="chosen-banner"
+        >
+          <div className="chosen-banner-main">
+            <div className="chosen-banner-icon" aria-hidden="true">
+              <Play size={14} fill="currentColor" />
+            </div>
+            <div className="chosen-banner-copy">
+              <div className="chosen-banner-title">
+                本次已选定：《{chosenItem.item.title}》
+              </div>
+              <div className="chosen-banner-sub">
+                仅保存在当前页面内存，未写入服务端记录，可随时更改或返回继续浏览。
+              </div>
+            </div>
+          </div>
+          <div className="chosen-banner-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onOpenDetail(chosenItem.item)}
+            >
+              查看详情
+            </button>
+            {onClearChosenItem && (
+              <button
+                type="button"
+                className="icon-btn"
+                data-testid="chosen-banner-clear"
+                onClick={onClearChosenItem}
+              >
+                取消选择
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Error / Conflict Banner (suppressed here during Onboarding Step 2 to avoid duplicates) */}
       {!isOnboardingStep2 && error && errorMeta && (
@@ -487,8 +536,10 @@ export function DashboardView({
               busy={loading}
               isSaved={savedKeys.includes(item.item_key)}
               isLiked={likedKeys.includes(item.item_key)}
+              isChosen={chosenItem?.item.item_key === item.item_key}
               onFeedback={onFeedback}
               onOpenDetail={onOpenDetail}
+              onChooseItem={onChooseItem}
             />
           ))}
         </div>

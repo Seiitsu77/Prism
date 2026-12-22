@@ -12,6 +12,7 @@ import type {
  */
 const SYNTHETIC_PRESENTATION_METADATA: Readonly<Record<string, MediaPresentationMetadata>> = {
   'anime:demo:2': {
+    localized_title: '纸上迷宫',
     original_title: 'Paper Labyrinth',
     release_year: 2024,
     release_label: '2024 年秋季',
@@ -21,28 +22,88 @@ const SYNTHETIC_PRESENTATION_METADATA: Readonly<Record<string, MediaPresentation
     themes: ['心理博弈'],
     series_info: '原创季番 · 已完结',
     poster_kind: 'origami',
+    metadata_source: '合成演示数据',
+    metadata_attribution: '本地虚构演示元数据，非真实外部片库数据',
   },
   'movie:demo:1': {
+    localized_title: '倒数第七步',
     original_title: 'The Seventh Step Back',
     release_year: 2025,
     release_label: '2025 年',
+    runtime_minutes: 100,
     description:
       '一场看似普通的夜间审讯在倒计时第 70 分钟出现关键反转。双方在信息极不对称的密闭空间中重新推演七步之前的每一个选择。（合成演示简介）',
     genres: ['悬疑', '惊悚'],
     themes: ['心理博弈'],
     poster_kind: 'staircase',
+    metadata_source: '合成演示数据',
+    metadata_attribution: '本地虚构演示元数据，非真实外部片库数据',
   },
   'movie:demo:2': {
+    localized_title: '弈局尽头',
     original_title: 'End of the Gambit',
     release_year: 2023,
     release_label: '2023 年',
+    runtime_minutes: 112,
     description:
       '昔日对弈搭档在停摆的剧院重逢，用一盘未完成的残局复盘多年前的失约。棋盘之外的每一次试探都在改写结局。（合成演示简介）',
     genres: ['剧情', '悬疑'],
     themes: ['心理博弈'],
     poster_kind: 'chess',
+    metadata_source: '合成演示数据',
+    metadata_attribution: '本地虚构演示元数据，非真实外部片库数据',
   },
 };
+
+/**
+ * Only permit safe image URLs for future approved metadata adapters.
+ * Allows same-origin relative paths ("/...") and https:// URLs only.
+ */
+export function sanitizePosterUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve display title pair without fabricating missing values.
+ */
+export function resolveDisplayTitles(
+  item: Item,
+  metadata: MediaPresentationMetadata | null,
+): { primaryTitle: string; originalTitle: string | null } {
+  const localized = metadata?.localized_title?.trim();
+  const primaryTitle = localized || item.title;
+  const rawOriginal = metadata?.original_title?.trim() ?? null;
+  const originalTitle =
+    rawOriginal && rawOriginal !== primaryTitle ? rawOriginal : null;
+  return { primaryTitle, originalTitle };
+}
+
+/**
+ * Resolve runtime in minutes, preferring the authoritative server item.minutes field.
+ */
+export function resolveRuntimeMinutes(
+  item: Item,
+  metadata: MediaPresentationMetadata | null,
+): number | null {
+  if (item.minutes != null && Number.isFinite(item.minutes)) {
+    return item.minutes;
+  }
+  if (metadata?.runtime_minutes != null && Number.isFinite(metadata.runtime_minutes)) {
+    return metadata.runtime_minutes;
+  }
+  return null;
+}
 
 export const syntheticMockMetadataProvider: MetadataProvider = (item: Item) => {
   return SYNTHETIC_PRESENTATION_METADATA[item.item_key] ?? null;
