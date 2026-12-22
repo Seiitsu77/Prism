@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { MessageSquareText, Undo2, X } from 'lucide-react';
 import type {
   ActiveFeedbackEvent,
@@ -31,10 +40,18 @@ import { AssistantPanel } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer } from './components/LibraryDrawer';
 
+const RecommendationLab = lazy(() =>
+  import('./components/lab/RecommendationLab').then((mod) => ({
+    default: mod.RecommendationLab,
+  })),
+);
+
 interface AppProps {
   client?: PrismApiClient;
   /** Override dev simulation popover visibility (defaults to true only in mock mode). */
   showDevTools?: boolean;
+  /** Override Recommendation Lab visibility (defaults to VITE_ENABLE_RECOMMENDATION_LAB === 'true'). */
+  enableRecommendationLab?: boolean;
   /** Optional frontend presentation metadata provider. Defaults to synthetic fixtures in mock mode ONLY. */
   metadataProvider?: MetadataProvider | null;
   /** Optional loading indicator for future asynchronous metadata integration. */
@@ -140,10 +157,13 @@ function deriveFallbackState(history: FeedbackRecord[]): {
 export function App({
   client = defaultPrismClient,
   showDevTools,
+  enableRecommendationLab,
   metadataProvider,
   metadataLoading = false,
 }: AppProps) {
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
+  const labEnabled =
+    enableRecommendationLab ?? import.meta.env.VITE_ENABLE_RECOMMENDATION_LAB === 'true';
   // Never fabricate metadata on real HTTP mode unless caller explicitly supplies a provider.
   const effectiveMetadataProvider: MetadataProvider | null =
     metadataProvider !== undefined
@@ -160,6 +180,7 @@ export function App({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
+  const [labOpen, setLabOpen] = useState<boolean>(false);
 
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
@@ -611,6 +632,12 @@ export function App({
 
   const handleDomainSwitch = useCallback(
     (nextDomain: Domain) => {
+      if (labOpen) {
+        setLabOpen(false);
+        if (nextDomain === session.filters.domain) {
+          return;
+        }
+      }
       if (mainScrollRef.current) {
         scrollPositionsRef.current[session.filters.domain] = mainScrollRef.current.scrollTop;
       }
@@ -634,7 +661,7 @@ export function App({
         `已切换至${nextDomain === 'anime' ? '动漫' : '电影'}频道`,
       );
     },
-    [executeRecommend, session.filters.domain, session.filters.themes, session.state_version],
+    [executeRecommend, labOpen, session.filters.domain, session.filters.themes, session.state_version],
   );
 
   const handleUpdateFilters = useCallback(
@@ -872,6 +899,8 @@ export function App({
         domain={activeDomain}
         session={session}
         showDevTools={devToolsEnabled}
+        showRecommendationLab={labEnabled}
+        labOpen={labOpen}
         busy={loading}
         faultMode={faultMode}
         assistantOpen={assistantOpen}
@@ -880,6 +909,11 @@ export function App({
         canDuplicateTest={hasLastFeedback}
         onDomainSwitch={handleDomainSwitch}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
+        onToggleLab={() => {
+          setDetailItem(null);
+          setLibraryOpen(false);
+          setLabOpen((prev) => !prev);
+        }}
         onOpenLibrary={() => {
           setDetailItem(null);
           setLibraryOpen(true);
@@ -891,10 +925,25 @@ export function App({
         onSendSamplePrompt={handleSendMessage}
       />
 
+      {labEnabled && labOpen && (
+        <main className="prism-main" style={{ flex: 1 }} data-testid="lab-scroll-container">
+          <Suspense
+            fallback={
+              <div className="lab-page" style={{ color: 'var(--ink-muted)' }}>
+                正在加载 Recommendation Lab…
+              </div>
+            }
+          >
+            <RecommendationLab onBackToDashboard={() => setLabOpen(false)} />
+          </Suspense>
+        </main>
+      )}
+
       <div
         className={`prism-body ${assistantOpen ? '' : 'is-assistant-collapsed'} ${
           mobileDrawerOpen ? 'has-mobile-drawer' : ''
         }`}
+        hidden={labEnabled && labOpen}
       >
         <main
           ref={mainScrollRef}
@@ -954,7 +1003,7 @@ export function App({
       </div>
 
       {/* Mobile Floating Assistant Trigger */}
-      {!mobileDrawerOpen && (
+      {!mobileDrawerOpen && !(labEnabled && labOpen) && (
         <button
           type="button"
           className="mobile-assistant-fab"
