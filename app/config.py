@@ -12,6 +12,8 @@ from datetime import timedelta
 class Settings:
     engine: str = "fake"
     storage: str = "memory"
+    # `bundled` is whatever comes with the engine. `postgres` is the approved catalogue.
+    catalog: str = "bundled"
     # Holds a password, so it stays out of reprs and logs.
     database_url: str | None = field(default=None, repr=False)
     # How long skipping an item hides it.
@@ -24,10 +26,29 @@ class Settings:
         return cls(
             engine=env.get("PRISM_ENGINE", cls.engine),
             storage=env.get("PRISM_STORAGE", cls.storage),
+            catalog=env.get("PRISM_CATALOG", cls.catalog),
             database_url=env.get("PRISM_DATABASE_URL"),
             skip_ttl=_hours("PRISM_SKIP_TTL_HOURS", env.get("PRISM_SKIP_TTL_HOURS", "24")),
             cookie_secure=env.get("PRISM_COOKIE_SECURE", "0") == "1",
         )
+
+    @property
+    def needs_database(self) -> bool:
+        return "postgres" in (self.storage, self.catalog)
+
+    def validate(self) -> None:
+        """Names the first setting that is wrong. docs/agent/model-serving.md lists what goes together."""
+        for name, value, allowed in (("PRISM_ENGINE", self.engine, ("fake", "domains")),
+                                     ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
+                                     ("PRISM_CATALOG", self.catalog, ("bundled", "postgres"))):
+            if value not in allowed:
+                raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
+        if self.catalog == "postgres" and self.engine != "domains":
+            raise ValueError("PRISM_CATALOG=postgres requires PRISM_ENGINE=domains: "
+                             "the fake engine only knows its own three works")
+        if self.needs_database and not self.database_url:
+            name = "PRISM_STORAGE" if self.storage == "postgres" else "PRISM_CATALOG"
+            raise ValueError(f"{name}=postgres requires PRISM_DATABASE_URL")
 
 
 def _hours(name: str, value: str) -> timedelta:

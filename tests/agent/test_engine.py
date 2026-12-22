@@ -14,7 +14,7 @@ def movie(number, score=0.5, minutes=100, **extra):
 
 
 def recommend(raw, *, cap=120, limit=10, excluded=()):
-    return EngineAdapter(lambda **_: raw).recommend(make_filters("movie", length_limit=cap), limit, excluded)
+    return EngineAdapter(lambda **_: raw).recommend(make_filters("movie", length_limit=cap), limit, excluded).items
 
 
 def test_valid_result_drops_unknown_fields():

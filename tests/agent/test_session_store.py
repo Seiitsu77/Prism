@@ -6,9 +6,10 @@ from datetime import timedelta
 import pytest
 
 from app.config import Settings
+from app.main import create_app
 from app.schemas import make_filters
 from app.session import SessionState, Snapshot
-from app.storage import InMemorySessionStore, RequestKey, Write, make_store, memory
+from app.storage import InMemorySessionStore, RequestKey, Write, memory
 
 
 def test_idle_sessions_expire_and_active_ones_do_not():
@@ -47,13 +48,36 @@ def test_history_is_bounded_but_keeps_the_current_snapshot(monkeypatch):
 
 
 @pytest.mark.parametrize("settings, reason", [
-    (Settings(storage="postgres"), "PRISM_DATABASE_URL"),
+    (Settings(storage="postgres"), "^PRISM_STORAGE=postgres requires PRISM_DATABASE_URL$"),
+    (Settings(storage="postgres", database_url=""), "^PRISM_STORAGE=postgres requires PRISM_DATABASE_URL$"),
     (Settings(storage="postgres", database_url="sqlite:///x"), "postgresql://"),
-    (Settings(storage="redis"), "redis"),
+    (Settings(storage="redis"), "^Unknown PRISM_STORAGE: 'redis'. Use memory or postgres$"),
+    (Settings(engine="typo"), "^Unknown PRISM_ENGINE: 'typo'. Use fake or domains$"),
+    (Settings(catalog="synthetic"), "^Unknown PRISM_CATALOG: 'synthetic'. Use bundled or postgres$"),
+    (Settings(catalog=""), "^Unknown PRISM_CATALOG"),
+    # The fake engine cannot rank anything else, and must not look as if it did.
+    (Settings(catalog="postgres", database_url="postgresql://h/d"), "^PRISM_CATALOG=postgres requires PRISM_ENGINE=domains"),
+    (Settings(catalog="postgres", engine="domains"), "^PRISM_CATALOG=postgres requires PRISM_DATABASE_URL$"),
 ])
-def test_wrong_storage_settings_stop_startup(settings, reason):
-    with pytest.raises((RuntimeError, ValueError), match=reason):
-        make_store(settings)
+def test_wrong_settings_stop_startup(settings, reason):
+    with pytest.raises(ValueError, match=reason):
+        create_app(settings)
+
+
+@pytest.mark.parametrize("engine, catalog, storage", [
+    ("fake", "bundled", "memory"), ("fake", "bundled", "postgres"),
+    ("domains", "bundled", "memory"), ("domains", "bundled", "postgres"),
+    ("domains", "postgres", "memory"), ("domains", "postgres", "postgres"),
+])
+def test_every_documented_combination_can_be_configured(engine, catalog, storage):
+    settings = Settings.from_env({"PRISM_ENGINE": engine, "PRISM_CATALOG": catalog, "PRISM_STORAGE": storage,
+                                  "PRISM_DATABASE_URL": "postgresql://nobody@127.0.0.1:1/none"})
+    app = create_app(settings)  # Connects on startup, not here.
+    assert (app.state.database is not None) == ("postgres" in (catalog, storage))
+
+
+def test_settings_from_before_there_was_a_catalogue_choice_mean_the_same():
+    assert Settings.from_env({"PRISM_ENGINE": "domains"}).catalog == Settings().catalog == "bundled"
 
 
 def test_database_password_stays_out_of_the_settings_repr():

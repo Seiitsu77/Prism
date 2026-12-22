@@ -89,6 +89,71 @@ def session_id(sql):
     return find
 
 
+@pytest.fixture(scope="module")
+def catalogue_url(server):
+    """A second database: tests that approve records must not change what others see."""
+    from app.db.testing import temporary_database
+    with temporary_database(server) as url:
+        yield url
+
+
+class Shop:
+    """The operator's side of a catalogue, and the applications that serve it."""
+
+    def __init__(self, url):
+        from app.db import make_engine
+        self.url, self.engine, self.apps = url, make_engine(url), []
+
+    def load(self, *records, **options):
+        import json
+
+        from app.catalog.importer import import_records
+        report = import_records(self.engine, [json.dumps(r) for r in records], strict=True, **options)
+        assert report.written, report.rejected
+        return report
+
+    def publish(self, *records):
+        report = self.load(*records, approve="invented for this test")
+        assert report.approval.refused == ()
+        return report.approval
+
+    def sql(self, statement, purge=False, **values):
+        with self.engine.begin() as db:
+            if purge:
+                db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
+            result = db.execute(text(statement), values)
+            return result.all() if result.returns_rows else result.rowcount
+
+    def boot(self, storage="postgres", **overrides):
+        from app.config import Settings
+        from app.main import create_app
+        self.apps.append(create_app(Settings(
+            engine="domains", catalog="postgres", storage=storage,
+            database_url=self.url.render_as_string(hide_password=False)), **overrides))
+        return self.apps[-1]
+
+    def catalog(self, **options):
+        from app.catalog.serving import PostgresCatalog
+        return PostgresCatalog(self.engine, **options)
+
+    def clean(self):
+        for app in self.apps:
+            app.state.database.dispose()
+        for table in ("idempotency_records", "impressions", "interaction_events", "snapshot_items",
+                      "recommendation_snapshots", "sessions", "catalog_entries"):
+            self.sql(f"DELETE FROM {table}", purge=True)
+        self.sql("DELETE FROM catalog_revisions WHERE revision > 0", purge=True)
+        self.sql("DELETE FROM media_items")
+        self.engine.dispose()
+
+
+@pytest.fixture
+def shop(catalogue_url):
+    shop = Shop(catalogue_url)
+    yield shop
+    shop.clean()
+
+
 @pytest.fixture
 def helpers():
     class Helpers:

@@ -2,6 +2,7 @@
 import argparse
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 HISTORY = ["recommendation_snapshots", "snapshot_items", "interaction_events", "impressions"]
@@ -54,15 +55,63 @@ def test_downgrade_is_complete_and_refuses_to_destroy_data(server):
         assert catalogue(url) == fresh
 
         assert [seed(engine).inserted, seed(engine).inserted] == [3, 0]
-        with pytest.raises(RuntimeError, match="media_items is not empty"):
+        with pytest.raises(RuntimeError, match="catalog_entries is not empty"):
             command.downgrade(config, "base")
         check_ready(engine)
+        with engine.begin() as db:
+            db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
+            db.exec_driver_sql("DELETE FROM catalog_entries")
+        # Without approvals the first step is fine, and the second one protects what was imported.
+        command.downgrade(config, "0001")
+        with pytest.raises(RuntimeError, match="media_items is not empty"):
+            command.downgrade(config, "base")
         with engine.connect() as db:
             assert db.exec_driver_sql("SELECT count(*) FROM media_items").scalar() == 3
+        command.upgrade(config, "head")
+        assert catalogue(url) == fresh
+        check_ready(engine)
 
         config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
         command.downgrade(config, "base")
         assert catalogue(url) == set()
+        engine.dispose()
+
+
+def test_an_upgrade_keeps_sessions_from_before(server):
+    """The server refuses the old schema, then goes on with what the previous version had written."""
+    from alembic import command
+
+    from app.config import Settings
+    from app.db import DatabaseNotReady, alembic_config, check_ready, make_engine
+    from app.db.testing import temporary_database
+    from app.main import create_app
+    with temporary_database(server, migrate=False) as url:
+        engine = make_engine(url)
+        command.upgrade(alembic_config(url), "0001")
+        with engine.begin() as db:
+            for statement in (
+                "INSERT INTO sessions (token_hash, state_version) VALUES (encode(sha256('cookie'), 'hex'), 1)",
+                "INSERT INTO recommendation_snapshots (session_id, snapshot_id, state_version, filters, item_limit, "
+                "engine, model_version) SELECT id, 's-old', 1, '{\"domain\": \"movie\", \"themes\": []}', 10, 'fake', "
+                "'fake-1' FROM sessions",
+                "INSERT INTO snapshot_items (session_id, snapshot_id, position, item_key, title, score, evidence, details) "
+                "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
+            ):
+                db.exec_driver_sql(statement)
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0002"):
+            check_ready(engine)
+        command.upgrade(alembic_config(url), "head")
+        app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
+        with TestClient(app, cookies={"prism_session": "cookie"}) as http:
+            assert http.get("/api/v2/session").json()["snapshot_id"] == "s-old"
+            marked = http.post("/api/v2/feedback", json={
+                "event_id": "e", "state_version": 1, "action": "watched", "item_key": "movie:demo:2",
+                "snapshot_id": "s-old"}).json()
+            assert [i["item_key"] for i in marked["items"]] == ["movie:demo:1"]
+        with engine.connect() as db:
+            rows = db.exec_driver_sql("SELECT catalog_revision, config_revision, ranked_at IS NULL "
+                                      "FROM recommendation_snapshots ORDER BY state_version").all()
+        assert rows == [(None, None, True), (None, "skip_ttl_seconds=86400", False)]  # Unknown is not made up.
         engine.dispose()
 
 

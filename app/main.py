@@ -5,6 +5,7 @@ import logging
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -12,6 +13,7 @@ from fastapi import APIRouter, Body, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from app import telemetry
 from app.agent.intents import IntentParser
 from app.agent.orchestrator import Agent
 from app.agent.rules import RuleIntentParser
@@ -29,8 +31,8 @@ from app.schemas import (
     StateResponse,
 )
 from app.service import PrismService, Reply
-from app.session import EngineSource, Exclusions, utcnow
-from app.storage import SessionStore, make_store
+from app.session import Exclusions, ServingIdentity, utcnow
+from app.storage import InMemorySessionStore, SessionStore
 
 PREFIX = "/api/v2"
 COOKIE = "prism_session"
@@ -50,22 +52,43 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
                new_id: Callable[[str], str] = random_id, clock: Callable[[], datetime] = utcnow) -> FastAPI:
     """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock."""
     settings = settings or Settings.from_env()
-    sessions = store or make_store(settings)
-    source = EngineSource("injected") if engine else describe_engine(settings.engine)
-    toolbox = Toolbox(EngineAdapter(engine or load_engine(settings.engine)), Exclusions(settings.skip_ttl, clock))
-    service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, source, new_id)
-    logger.info("Prism engine: %s, storage: %s", source.name, "injected" if store else settings.storage)
+    settings.validate()
+    database = catalog = None
+    if settings.needs_database:
+        # Imported here so that memory mode works without the database packages.
+        from app.catalog.serving import PostgresCatalog
+        from app.db import make_engine
+        from app.engine.catalog import CatalogEngine
+        from app.storage.postgres import PostgreSQLSessionStore
+        database = make_engine(settings.database_url)
+        if settings.storage == "postgres":
+            store = store or PostgreSQLSessionStore(database)
+        if settings.catalog == "postgres":
+            catalog = PostgresCatalog(database)
+    sessions = store or InMemorySessionStore()
+    exclusions = Exclusions(settings.skip_ttl, clock)
+    identity = ServingIdentity("injected") if engine else describe_engine(settings.engine)
+    recommend_fn = engine or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
+    toolbox = Toolbox(EngineAdapter(recommend_fn, replace(identity, config_revision=exclusions.revision)), exclusions)
+    service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, new_id)
+    logger.info("Prism engine: %s, catalogue: %s, storage: %s", identity.engine, settings.catalog, settings.storage)
+
+    def check() -> None:
+        sessions.check()
+        if catalog:
+            catalog.check()
 
     def handle(request: Request, include: list[str] | None, action: Callable[[str | None], Reply]) -> JSONResponse:
-        # An unknown token is never adopted: the service answers with a new one instead.
-        sent = request.cookies.get(COOKIE)
-        token, answer = action(sent)
-        body = answer.to_wire(include_feedback="feedback" in (include or ()))
-        response = JSONResponse(body, headers={"Cache-Control": "no-store"})
-        if token != sent:
-            response.set_cookie(COOKIE, token, path=PREFIX, httponly=True,
-                                samesite="lax", secure=settings.cookie_secure)
-        return response
+        with telemetry.request(request.url.path):
+            # An unknown token is never adopted: the service answers with a new one instead.
+            sent = request.cookies.get(COOKIE)
+            token, answer = action(sent)
+            body = answer.to_wire(include_feedback="feedback" in (include or ()))
+            response = JSONResponse(body, headers={"Cache-Control": "no-store"})
+            if token != sent:
+                response.set_cookie(COOKIE, token, path=PREFIX, httponly=True,
+                                    samesite="lax", secure=settings.cookie_secure)
+            return response
 
     router = APIRouter(prefix=PREFIX)
     errors: dict[int | str, dict[str, Any]] = {
@@ -92,9 +115,13 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Refuse to start on a missing or outdated database rather than fail on the first request.
-        await run_in_threadpool(sessions.check)
+        await run_in_threadpool(check)
+        if catalog:
+            await run_in_threadpool(catalog.warn_if_empty)
         yield
         sessions.close()
+        if database:
+            database.dispose()
 
     app = FastAPI(title="Prism API", version="2", lifespan=lifespan)
     app.include_router(router)
@@ -103,13 +130,14 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         try:
-            sessions.check()
+            check()
         except Exception as exc:
             logger.error("Health check failed: %s", exc)
             raise ServiceUnavailable() from None
         return {"status": "ok"}
 
     install_error_handlers(app)
+    app.state.database = database
     return app
 
 

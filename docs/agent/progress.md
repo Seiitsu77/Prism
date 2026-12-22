@@ -1,13 +1,45 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-21，分支 `feature/agent-backend`。
+更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.1 与 2.1.1 已完成：会话可以保存在 PostgreSQL 中，重启不丢失，多个进程可以共用；作品目录可以校验后导入数据库。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在两种存储上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+Phase 2.2 已完成：推荐可以来自 PostgreSQL 里审核过的作品目录，每份列表都记录引擎、模型、目录和配置的版本。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 2.2：数据库目录与推荐服务
+
+详见 [model-serving.md](model-serving.md)（配置、审核、版本、观测、演示）和 [performance.md](performance.md)（基准）。
+
+- **数据库目录**：`PRISM_CATALOG=postgres` 时，候选从 PostgreSQL 读取，排序仍由 `backend.domains.recommend_from` 完成。默认 `bundled`，旧配置不受影响。无效组合拒绝启动。
+- **导入不等于可用**：作品要经过 `python -m app.db approve` 才会被推荐，依据和时间都有记录。研究数据在导入、审核和数据库约束三处被拒绝。记录自称的资格不起作用。
+- **更新立即生效**：审核或撤下提交后，下一次请求就用新目录，不需要重启。已发出的列表和重放结果不变。
+- **可复现**：快照记录引擎、模型版本、目录版本、配置和计算时间，测试据此重算过去的每份列表，结果一致。
+- **没有退路**：目录出错时返回 503，不会改用示例作品。
+- **观测**：每次推荐写一行 JSON，含各阶段耗时、候选数、空结果率和数据库故障数，不含个人内容。
+- **新迁移 `0002`**：两张目录表，快照加三列。旧会话保留。
+
+**需要评审的行为变化**：
+
+- 作品编号不能再含冒号。推荐模块的键规则不允许，以前能导入，但无法推荐。
+- `python -m app.db seed` 现在会同时审核那三部作品。
+- 使用数据库目录时，即使会话在内存里，`/healthz` 也会检查数据库，不可用就返回 503。
+
+### 集成评审后的修复
+
+评审在 `app/catalog/serving.py` 发现两个问题，都已复现并修复：
+
+- **不再改动全局垃圾回收。** 原来一次读入 1000 条以上时，会冻结整个进程里的对象并强制完整回收，无关的循环引用对象因此无法释放。现在请求路径不碰回收器，改为少创建对象：候选的键由数据库作为一个数组返回，同一快照的作品共用一份来源信息。
+- **缓存严格遵守容量。** 原来 `max_kept=100` 时，一次读入 1000 条会全部留下。现在任何时刻都不超过上限。候选超过上限时，全部候选照样参与排序，只是缓存一部分。
+
+**性能有得有失**，用同一份基准紧挨着测了两个版本，全部数字见 [performance.md](performance.md#去掉全局冻结之后)：
+
+- 变差：垃圾回收的停顿回来了。1 万条、无条件的 P99 从 13 毫秒升到 40 毫秒，HTTP 吞吐低 10% 到 14%。5 万条、无条件的 P95 从 83 毫秒升到 103 毫秒。
+- 变好：5 万条、无条件的中位数从 72 毫秒降到 56 毫秒，因为读取候选快了一半。
+- 候选超过缓存容量时，每次请求慢 6 到 12 倍。默认容量 20 万条，目前远未达到。
+
+回归测试覆盖超大批次、重复读取、交替频道、反复更新和并发读写，其中针对这两个问题的测试在旧代码上都会失败。接口、排序和数据库结构都没有改变。
 
 ## Phase 2.1.1：目录导入与跳过时长
 
 - **目录导入**：`python -m app.db import` 校验 JSON 记录后在一个事务里写入，可重复执行。不合格的记录、研究数据和无法确认的关系都会逐条报告。格式、规则和字段差距见 [catalog-import.md](catalog-import.md)。
-- **尚未接入推荐**：导入的作品只存在数据库里，推荐引擎仍用自己的内置目录。
 - **跳过时长可配置**：`PRISM_SKIP_TTL_HOURS`，默认 24，已由产品负责人确认。规则见 [persistence.md](persistence.md#跳过只隐藏-24-小时)。
 - **修复 Phase 2.1 的一个并发缺陷**：PostgreSQL 模式下，同一条反馈的两个副本几乎同时到达时，其中一个偶尔会收到 409 `IDEMPOTENCY_CONFLICT`，而不是相同的响应。数据没有写错，也没有重复写入。原因是一次读取分成几条语句，中间可能插入另一副本的提交；现在一次请求的读取都来自同一时刻。
 - **没有新迁移**：表结构和约束不变。没有实现永久不喜欢或偏好学习。
@@ -59,7 +91,8 @@ Phase 2.1 与 2.1.1 已完成：会话可以保存在 PostgreSQL 中，重启不
 - 可选返回收藏、喜欢和有效反馈，供前端刷新后恢复状态。
 - 可替换的引擎、解析器和存储接口。默认是假引擎、固定规则解析器和内存存储。
 - PostgreSQL 会话存储、数据库迁移、版本化向量存储和健康检查。
-- 作品目录的校验导入。
+- 作品目录的校验导入、审核、撤下，以及基于它的推荐。
+- 推荐的版本记录和计时日志。
 
 ## 运行
 
@@ -75,9 +108,10 @@ python scripts\check_scope.py
 
 | 环境变量 | 默认 | 作用 |
 |---|---|---|
-| `PRISM_ENGINE` | `fake` | 设为 `domains` 时加载 `backend.domains.recommend`。加载不到就拒绝启动，不会悄悄退回假数据 |
+| `PRISM_ENGINE` | `fake` | 设为 `domains` 时使用推荐模块。加载不到就拒绝启动，不会悄悄退回假数据 |
+| `PRISM_CATALOG` | `bundled` | 设为 `postgres` 时使用审核过的数据库目录，要求引擎为 `domains`。组合见 [model-serving.md](model-serving.md#配置) |
 | `PRISM_STORAGE` | `memory` | 设为 `postgres` 时使用数据库，配置有误就拒绝启动 |
-| `PRISM_DATABASE_URL` | 无 | `postgres` 模式必填。含密码，不要写入代码或日志 |
+| `PRISM_DATABASE_URL` | 无 | 存储或目录为 `postgres` 时必填。含密码，不要写入代码或日志 |
 | `PRISM_SKIP_TTL_HOURS` | `24` | 跳过后隐藏多少小时，1 至 8760 的整数，其他值拒绝启动 |
 | `PRISM_COOKIE_SECURE` | `0` | HTTPS 环境必须设为 `1` |
 
@@ -92,8 +126,11 @@ HTTP 路由 main.py
       ├ Agent agent/orchestrator.py   解析 → 校验 → 指代消解 → 选工具 → 回复
       │   └ IntentParser agent/rules.py   固定规则，日后换成 Gemini
       └ Toolbox agent/tools.py        recommend · record_feedback · undo_feedback
-          └ EngineAdapter engine/adapter.py   调用引擎并检查返回
-              └ fake.py 或 backend.domains
+          └ EngineAdapter engine/adapter.py   调用引擎，检查返回，附上版本
+              ├ fake.py 或 backend.domains.recommend   自带作品
+              └ CatalogEngine engine/catalog.py
+                  ├ PostgresCatalog catalog/serving.py   读取审核过的候选
+                  └ backend.domains.recommend_from       匹配、打分、排序
 ```
 
 ## 架构决策
@@ -117,43 +154,47 @@ HTTP 路由 main.py
 | `app/schemas.py` | v2 契约的 Pydantic 模型 |
 | `app/service.py`、`app/session.py` | 写入流程、不可变的会话状态与规则 |
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
-| `app/catalog/` | 目录记录的格式校验与导入 |
-| `app/db/` | 连接、表定义、向量存取、`check`、`seed` 与 `import` 命令、测试用临时库 |
-| `app/migrations/`、`app/alembic.ini` | Alembic 初始迁移 |
-| `app/infra/` | 本地 Docker Compose 与配置示例 |
+| `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选） |
+| `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
+| `app/benchmark.py` | 可重复的本地性能基准 |
+| `app/db/` | 连接、表定义、向量存取、数据库命令、测试用临时库 |
+| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001`、`0002` |
+| `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
-| `app/engine/` | 引擎适配与校验、假引擎 |
+| `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py` |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入 |
-| `docs/agent/` | 本文档、数据库、持久化与目录导入说明、契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py` |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，以及 Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`） |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、性能说明和契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 300 通过 | 300 通过 |
+| 单元测试 `tests/agent` | 320 通过 | 320 通过 |
 | API，内存存储 `tests/api` | 174 通过 | 174 通过 |
-| API，PostgreSQL 存储（同一套测试） | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 80 通过 | 80 通过 |
-| 目录记录格式 | 100 通过 | 100 通过 |
+| API，PostgreSQL 会话（同一套测试） | 174 通过 | 174 通过 |
+| API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
+| API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
+| 数据库专项 `tests/integration/postgres` | 143 通过 | 143 通过 |
+| 目录记录格式与字段映射 | 129 通过 | 129 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
-**数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。
+**数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
 
 **尚未验证**：
 
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
-- 目录导入只用自编的合成记录测试过，最大一批 4000 条。没有导入过真实来源的数据，也没有用推荐模块的实际输出测试。
-- 没有做压力测试，也没有测试数据库主备切换。
+- 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
+- 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的)。没有测试数据库主备切换。
 
 非命令消息的回归测试分两层：
 
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。五轮共故意破坏 74 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈），测试最终全部能发现。其中“去掉行锁”和“导入不按固定顺序写入”最初没被发现，为此各补了一个不依赖时机的测试。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。七轮共故意破坏 144 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -164,22 +205,25 @@ HTTP 路由 main.py
 - 问“怎么换频道”只会得到用法提示，不会真正解释功能。
 - 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
 - 模型和引擎调用没有超时。接入 Gemini 前必须补上，否则慢调用会占住工作线程。慢调用已不再占用锁和数据库连接。
-- 收藏和喜欢只记录和返回，不影响排序。还没有延迟与错误率统计。
+- 收藏和喜欢只记录和返回，不影响排序。
+- 审核依据只是一段文字，程序不核实审核人的身份，权限取决于谁能连接数据库。
+- 统计计数只在各进程内累加，需要由日志系统汇总。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
 - 读写耗时随单个会话的有效反馈数线性增长。本机实测：21 条时读 3 毫秒、写 7 毫秒，521 条时读 23 毫秒、写 28 毫秒。
 - 导入时未写入的关系只出现在报告里，不存入数据库。目标作品入库后要重新导入同一文件。
-- 导入无法判断快照新旧，也没有删除已撤回作品的入口。
-- 真实引擎没有提供 `MODEL_VERSION`，快照里的模型版本为空。
+- 导入无法判断快照新旧。撤回的作品要由人执行撤下，彻底删除需要手动运行 SQL。
 
 ## 集成要求
 
 **推荐引擎（feature/recommendation）**
 
-- 提供 `backend.domains.recommend(*, filters, limit, excluded)`，同步函数，返回 `list[dict]`，字段与契约的 `items` 一致。
+- 保持 `backend.domains.recommend`、`recommend_from(*, catalog, filters, limit, excluded, …)`、`MODEL_VERSION`、`ranking.features`，以及 `media` 中 `Media`、`Provenance`、`clean`、`TEXT_FIELDS` 的现有含义，后端依赖它们。
+- 返回 `list[dict]`，字段与契约的 `items` 一致。
 - 按分数降序、`item_key` 升序排列，先去重再截断。设了长度上限时不返回时长未知的作品。违反任一条，适配层返回 503。
 - `excluded` 只含当前频道的作品键。
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
-- Phase 2.1 新增的要求（模型版本、关系词表、向量）见 [database.md](database.md#对推荐模块的要求featurerecommendation)，目录字段的差距见 [catalog-import.md](catalog-import.md#与推荐模块输出的字段差距)。
+- 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
+- 其他要求（关系词表、向量）见 [database.md](database.md#对推荐模块的要求featurerecommendation)，训练模型的接入方式见 [model-serving.md](model-serving.md#以后接入训练好的模型)。
 
 **前端（feature/frontend）**
 
@@ -217,6 +261,6 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 推荐模块提供 `MODEL_VERSION` 和关系词表，并按导入格式导出记录。之后再决定引擎如何读取数据库中的目录。
+4. 选定第一个可公开使用的作品来源，核实许可后导出、导入并审核，再与推荐模块核对结果。
 5. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 6. 公开部署前加上限流和过期数据清理。
