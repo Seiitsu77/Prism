@@ -88,3 +88,48 @@
   - `npm --prefix frontend test`：**6 passed / 39 passed**
   - `npm --prefix frontend run build`：`tsc -b && vite build` 通过（`dist/assets/index-C-BVhOy6.css` 40.09 kB、`dist/assets/index-TE3wHN3R.js` 311.80 kB）
   - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+
+## 7. Phase 2.2 完成：Recommendation Lab（离线实验可视化面板）
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`2665b20`）。
+- **特性开关与隔离**：默认关闭，通过 `VITE_ENABLE_RECOMMENDATION_LAB=true` 开启；使用 `React.lazy` 按需分包加载。进入 Lab 时保持 `Prism 助手`、会话状态与频道导航不中断（使用 `hidden` 保留挂载，确保唯一可见 `<main>` 语义）。
+- **报告导入与严格校验**：
+  - `frontend/src/lab/reportSchema.ts`：支持 `schema_version: "1.0"`、`data_mode`（`synthetic` / `development` / `full`）、`evaluation_mode`（`full_catalog` / `sampled_negatives`）及 6 种内置模型（未知模型 ID 优雅回退配色）。拒绝非法 JSON、不支持版本、越界指标、倒置置信区间、倒置 P50/P95 延迟与重复 `(model, feedback_budget)` 行。
+  - `frontend/src/components/lab/ReportImporter.tsx`：拖放 + 键盘可达文件选择器（兼容 `file.text()` 与 `FileReader` 回退），纯浏览器本地解析不上传外部服务；导入异协议报告时明确拦截混排比较。
+- **五大可视化视图（Recharts）与科学诚信保障**：
+  - 合成演示报告固定展示：**`"Illustrative synthetic data — not measured recommendation performance."`**。
+  - 区分 `development` 与 `full`，区分 `full_catalog` 与 `sampled_negatives`。
+  - **A. 实验概览**：不跨模型求和 `n_users`；
+  - **B. 冷启动性能曲线**：`connectNulls={false}` 留空不插值、可切换 5 项 Y 轴指标、模型显隐开关、可选 `NDCG@10` 95% 置信区间误差棒；
+  - **C. 模型对比**：选定反馈预算下的分组柱状图（已补齐顶部图例与深色主题友好悬停高亮）；
+  - **D. 质量 vs 延迟**：P95 延迟（越低越好）vs NDCG@10（越高越好）散点图；
+  - **E. 详细结果表与 CSV 导出**：`aria-sort` 排序、`null` 显示为 `—` 且导出为空字符串、防护公式注入。
+- **新增文件**：
+  - `frontend/src/lab/reportSchema.ts`
+  - `frontend/src/lab/csvExport.ts`
+  - `frontend/src/lab/syntheticFixture.ts`
+  - `frontend/src/components/lab/ReportImporter.tsx`
+  - `frontend/src/components/lab/ResultsTable.tsx`
+  - `frontend/src/components/lab/RecommendationLab.tsx`
+  - `frontend/src/styles/lab.css`
+  - `frontend/src/test/recommendationLab.test.tsx`
+  - `docs/frontend/recommendation-lab.md`
+- **测试、双配置构建与浏览器验证**：
+  - `npm --prefix frontend test`：**7 passed / 48 passed**（保留全部 Phase 1/2.1 测试 + 新增 9 项 Lab 测试）。
+  - 双配置构建（默认关闭 & `VITE_ENABLE_RECOMMENDATION_LAB=true`）：均通过。
+  - 浏览器 QA（`1440×900` 与 `390×844`）：验证导入器空态、合成横幅、200 独立用户数、折线图/柱状图/散点图/表格联动（关闭 `ALS`、`Recall@10` 切换、预算 `10`）、0 控制台错误、390px 零页面级横向溢出；修复了柱状图亮色悬停遮罩、补齐顶部图例并用 `hidden` 消除隐藏 `<main>` 地标。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **已知限制**：真实 `MovieLens 32M` 与其他数据集实验报告待 ML 侧生成 `benchmark_report.json` 后导入验证；当前内置演示数据仅为 UI 合成样例。
+
+## 8. Phase 2.2 补充改进：可选样本口径与配对 ΔNDCG vs ALS 字段
+- **可选字段支持（向后兼容 `schema_version: "1.0"`）**：`n_labeled`、`without_labels`、`ndcg_delta_vs_als`、`delta_ci_low`、`delta_ci_high`（缺省均归一化为 `null`，不破坏旧报告导入）。
+- **校验增强**（`frontend/src/lab/reportSchema.ts`）：
+  - `n_labeled` / `without_labels` 须为非负整数或 `null`，且各自 `<= n_users`、`n_labeled + without_labels <= n_users`。
+  - `ndcg_delta_vs_als` / `delta_ci_low` / `delta_ci_high` 须为 `[-1, 1]` 内有限数值或 `null`（完整支持负值），且 `delta_ci_low <= delta_ci_high`。
+- **界面展示增强**：
+  - 实验概览与结果表区分展示 `n_users`、`n_labeled`、`without_labels`（仅当报告提供时出现，不跨模型求和）。
+  - 新增 `ΔNDCG@10 vs ALS` 配对差值散点误差棒图（含 `y=0` 参考线与 95% CI 区间）及结果表带符号差值列 `[delta_ci_low, delta_ci_high]`，区间跨 0 时不宣称显著差异。
+- **CSV 导出修复**（`frontend/src/lab/csvExport.ts`）：仅对字符串单元格启用电子表格公式注入转义，避免将负数指标 `-0.042` 误加前导单引号；导出新增 5 个可选列，`null` 保持为空字符串。
+- **验证结果**：
+  - `npm --prefix frontend test`：**7 passed / 50 passed**（含旧版报告向后兼容、负差值与跨 0 CI、边界校验及 CSV 负值导出回归）。
+  - 双配置构建（默认关闭 & `VITE_ENABLE_RECOMMENDATION_LAB=true`）：均通过。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。

@@ -5,6 +5,7 @@ import {
   CopyCheck,
   Film,
   FlaskConical,
+  LineChart,
   MessageSquareText,
   PanelRightClose,
   RefreshCw,
@@ -20,6 +21,8 @@ interface HeaderBarProps {
   domain: Domain;
   session: SessionState;
   showDevTools: boolean;
+  showRecommendationLab: boolean;
+  labOpen: boolean;
   busy: boolean;
   faultMode: MockFaultMode;
   assistantOpen: boolean;
@@ -28,6 +31,7 @@ interface HeaderBarProps {
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
   onToggleAssistant: () => void;
+  onToggleLab: () => void;
   onOpenLibrary: () => void;
   onSetFaultMode: (mode: MockFaultMode) => void;
   onRefreshSession: () => void;
@@ -50,6 +54,8 @@ export function HeaderBar({
   domain,
   session,
   showDevTools,
+  showRecommendationLab,
+  labOpen,
   busy,
   faultMode,
   assistantOpen,
@@ -58,6 +64,7 @@ export function HeaderBar({
   canDuplicateTest,
   onDomainSwitch,
   onToggleAssistant,
+  onToggleLab,
   onOpenLibrary,
   onSetFaultMode,
   onRefreshSession,
@@ -103,7 +110,7 @@ export function HeaderBar({
               aria-selected={domain === domainId}
               className="domain-tab"
               onClick={() => {
-                if (domain !== domainId) onDomainSwitch(domainId);
+                if (labOpen || domain !== domainId) onDomainSwitch(domainId);
               }}
             >
               {domainId === 'anime' ? <Sparkles size={14} /> : <Film size={14} />}
@@ -114,6 +121,20 @@ export function HeaderBar({
       </nav>
 
       <div className="prism-header-actions">
+        {showRecommendationLab && (
+          <button
+            type="button"
+            className={`icon-btn ${labOpen ? 'is-active' : ''}`}
+            aria-pressed={labOpen}
+            aria-label="打开 Recommendation Lab"
+            data-testid="open-lab-btn"
+            onClick={onToggleLab}
+          >
+            <LineChart size={14} />
+            <span className="header-btn-text">Lab</span>
+          </button>
+        )}
+
         <button
           type="button"
           className={`icon-btn ${libraryOpen ? 'is-active' : ''}`}
