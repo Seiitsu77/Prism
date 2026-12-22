@@ -1,3 +1,112 @@
+# Phase 2.2 · 默认先验排序性能复核
+
+基线为 `bebeb4a`，仅优化 `score is prior` 且 `rerank is None` 的有效 Top-K 请求。公开接口、MODEL_VERSION、目录、权重与输出结构不变。未修改 MovieLens 基准、预注册协议或实验结果。
+
+## 实现与边界
+
+- `backend/domains/ranking.py` 在首次有候选通过频道、完整键排除和时长限制后，按原规则规范化一次查询。使用集合不相交判断，依次检查 themes、genres、tags。缺失和零时长的处理保持一致。
+- 扫描全部候选，以完整键保留最高分作品引用，同键同分保留首次合格记录。按负先验分和完整键用 `heapq.nsmallest` 精确选择 K 项，再为入选记录构建有序证据和公开响应。未调整全局垃圾回收。去重表仍需 O(U) 空间，U 为不同合格键数。选择阶段为 O(U log K)，K 不小于 U 时仍需排序全部返回项。
+- 自定义评分、系列去重或其他重排继续走 `_rank_general`。核对基线和当前函数的抽象语法树，在还原原函数名后，通用实现和辅助函数一致。没有为这条通用路径声称性能提升。
+- `tests/ml/test_ranking_topk.py` 对种子 0–1499 逐个比较原实现与新实现的序列化 JSON，覆盖跨域、重复键、浮点与整数零、同分、排除、边界长度、Unicode 及多字段匹配。另测末尾胜出、仅对入选项生成证据、调用次数、无合格候选时的校验顺序和完整自定义路径。
+- `ml/profile_ranking.py` 只使用自建合成电影。计时包含 rank 的候选扫描、过滤、去重、选择和输出。排除构造目录、上游召回、API 和 I/O。测量不代表生产端到端延迟。
+
+## 最终实测
+
+Windows 11，Intel Core Ultra 9 275HX，CPython 3.13.15，标准库。每档固定目录和 K=10，种子为 2202 加目录大小。同一进程中交替运行原版和优化版，各预热 6 次、测量 200 次，逐次核对返回值。按向上取整的分位次序报告延迟。峰值为单独 3 次 tracemalloc 新增 Python 分配峰值的中位数，不含已有目录，也不代表进程工作集。无筛选组使用全目录。筛选组使用两个主题、120 分钟上限及每 19 条排除一条。3 条目录为小样本补充，其中筛选组无结果。
+
+| 目录 | 筛选 | P50 ms 原 → 新 | P95 ms 原 → 新 | P99 ms 原 → 新 | 峰值字节 原 → 新 | P95 降幅 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 | 无 | 0.0027 → 0.0017 | 0.0030 → 0.0020 | 0.0033 → 0.0024 | 784 → 336 | 33.3% |
+| 3 | 组合 | 0.0013 → 0.0012 | 0.0015 → 0.0013 | 0.0016 → 0.0015 | 1088 → 552 | 13.3% |
+| 1000 | 无 | 0.6960 → 0.1572 | 0.7574 → 0.1656 | 0.8883 → 0.1717 | 199648 → 39008 | 78.1% |
+| 1000 | 组合 | 0.5594 → 0.1469 | 0.5968 → 0.1566 | 0.6799 → 0.2051 | 46150 → 10101 | 73.8% |
+| 10000 | 无 | 8.4823 → 1.6163 | 11.8038 → 1.7099 | 12.3828 → 1.7394 | 2412984 → 311512 | 85.5% |
+| 10000 | 组合 | 5.8662 → 1.3826 | 6.2383 → 1.4721 | 8.1893 → 1.6373 | 523933 → 78317 | 76.4% |
+| 50000 | 无 | 67.0413 → 10.2493 | 77.0304 → 11.2023 | 82.3348 → 11.7363 | 13519736 → 2883800 | 85.5% |
+| 50000 | 组合 | 35.2508 → 8.5004 | 46.2464 → 9.5181 | 48.9736 → 9.9519 | 3588234 → 623085 | 79.4% |
+
+与同轮原版比较，8 组的三个延迟分位数和 Python 峰值分配均未见回退。50K 无筛选峰值减少 78.7%，组合筛选减少 82.6%。微秒级差异和 200 次样本的 P99 易受系统抖动影响。未覆盖并发负载、全部 K 值或所有输入分布。通用路径多一次分支与调用，未单独测量其延迟。首次测量后为保持原有 Unicode 校验顺序，将规范化延至首个合格候选，再次完整运行并记录上表。
+
+## 验证与复现
+
+PowerShell 在仓库根目录执行，原运行环境和离线研究环境分开。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch --no-tags --no-recurse-submodules origin main:refs/remotes/origin/main feature/recommendation:refs/remotes/origin/feature/recommendation
+$env:Path = "$PWD\ml\.venv\Scripts;$env:Path"
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -S -m unittest discover -s tests/ml -p test_ranking_topk.py -v
+python -S -c "import subprocess,ast,pathlib; path='backend/domains/ranking.py'; original=subprocess.check_output(['git','show','bebeb4a:'+path]); new=pathlib.Path(path).read_bytes(); funcs=lambda text:{n.name:n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef)}; before=funcs(original); after=funcs(new); after['_rank_general'].name='rank'; assert all(ast.dump(f)==ast.dump(after['_rank_general' if n=='rank' else n]) for n,f in before.items()); print('Original rank and helpers match the baseline AST')"
+python -S -m ml.profile_ranking --repeats 200 --sizes 3 1000 10000 50000
+python -S -c "import hashlib,subprocess,sys; data=subprocess.check_output([sys.executable,'-S','-m','ml.evaluate']); print(len(data),hashlib.sha256(data).hexdigest())"
+.\ml\raw\.venv\Scripts\python.exe -m unittest discover -s tests/ml/benchmark -v
+python -S -m unittest discover -s tests/ml
+python -m pytest -q -p no:cacheprovider tests/ml --ignore=tests/ml/benchmark tests/agent tests/api tests/integration
+python scripts/check_scope.py
+git diff --exit-code bebeb4a -- ml/benchmark docs/ml/benchmark_protocol.md ml/evaluate.py tests/ml/benchmark
+git diff --cached --check
+git diff --cached --stat
+```
+
+1,500 组差分均一致。标准库 ML 测试 40 项和独立研究测试 8 项通过。包含 ML 的集成套件 629 项、1,559 个子测试通过，未配置测试数据库跳过 79 项 PostgreSQL 用例，保留原有 Starlette 弃用警告。合成评估输出改动前后均为 4146 字节，SHA-256 均为 `a666007d7cc2f0520a3e1df42e8ecdcb6e8f475cef1e7eb2f11897c9bd90e1a8`。未重跑真实 MovieLens 测试集。范围检查通过。首次启动沙箱 PowerShell 报 CreateProcessWithLogonW 错误 3，获准在沙箱外重试。无测试失败，无契约变更请求。
+
+---
+
+# Phase 2.2 · 电影冷启动研究交付
+
+从干净的 `feature/recommendation` 快进到 `2665b20` 并确认集成提交在历史中。实验代码与预注册协议先提交为 `b219ad093b1c07c7b10e2d260525cbea20e6d2e0`，确保真实运行有可定位的代码版本。实验结果另作文字记录，MLflow 数据库、JSON 报告、依赖环境、数据集均留在当前工作区忽略的 `ml/raw/` 内。没有应用数据库、生产模型、额外内容源或共享契约改动。
+
+## 交付与集成
+
+- `ml/benchmark/` 下的 `download.py`、`data.py` 负责显式下载、校验与分块读取。沿用研究专用 MovieLensAdapter，保留低评分用于单独分析。`split.py` 管理时间和用户隔离，`models.py` 包含六个基线，`evaluation.py` 统一候选、指标、配对区间及验证集模型选择，`__main__.py` 和 `__init__.py` 提供本地 CLI、报告和 MLflow 记录。
+- `ml/requirements-benchmark.txt` 独立锁定直接依赖。原有 `ml/requirements.txt` 及线上推荐运行时不依赖训练库。测试在 `tests/ml/benchmark/test_research.py`。全部自动测试只使用自编合成数据。
+- 详见[预注册协议](benchmark_protocol.md)、[运行与报告格式](benchmark_report.md)、[实测与局限](benchmark_results.md)、[数据权限](data_sources.md)及[长期实验方案](offline-experiments.md)。前端只需读经审核的单个聚合报告，无需接触 MLflow、目录、用户历史或训练产物。本轮没有共享契约变更请求。
+
+## 复现及实际执行命令
+
+在仓库根目录的 PowerShell 执行。本机已存在独立应用测试环境 `ml/.venv`。以下保留起始同步与依赖安装记录。新环境用[复现说明](benchmark_report.md)中的固定版本安装即可。初始探测安装的 duckdb 未被使用，复现不需要它。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch --no-tags --no-recurse-submodules origin main:refs/remotes/origin/main feature/recommendation:refs/remotes/origin/feature/recommendation
+git merge-base --is-ancestor HEAD origin/main
+git merge-base --is-ancestor origin/feature/recommendation origin/main
+git merge-base --is-ancestor 2665b20 origin/main
+git merge --stat --ff-only origin/main
+git merge-base --is-ancestor 2665b20 HEAD
+python -m venv ml/raw/.venv
+.\ml\raw\.venv\Scripts\python.exe -m pip install --disable-pip-version-check --only-binary=:all: implicit==0.7.3 numpy scipy scikit-learn psutil duckdb
+.\ml\raw\.venv\Scripts\python.exe -m pip install --disable-pip-version-check mlflow==3.19.0
+.\ml\raw\.venv\Scripts\python.exe -m pip check
+$env:SSL_CERT_FILE = .\ml\raw\.venv\Scripts\python.exe -c "from pip._vendor import certifi;print(certifi.where())"
+python -m ml.benchmark.download --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -c "import json,psutil;from ml.benchmark.data import load;from ml.benchmark.split import partition;from ml.benchmark.download import DEFAULT_DIR;d=load(DEFAULT_DIR,official=True);print(json.dumps(d.stats));print(json.dumps(partition(d,development=True).stats));print(json.dumps(partition(d,development=False).stats));print(psutil.Process().memory_info().peak_wset)"
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark validate --mode full --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode synthetic
+.\ml\raw\.venv\Scripts\python.exe -m unittest discover -s tests/ml/benchmark -v
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode development --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode full --data-dir ml/raw/ml-32m
+$env:Path = "$PWD\ml\.venv\Scripts;$env:Path"
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -S -m unittest discover -s tests/ml
+python -m pytest -q -p no:cacheprovider tests/ml --ignore=tests/ml/benchmark tests/agent tests/api tests/integration
+python scripts/check_scope.py
+git diff --cached --check
+git diff --cached --stat
+git diff --check origin/main...HEAD
+```
+
+## 故障与复核
+
+- 沙箱首次启动 PowerShell 报 CreateProcessWithLogonW 错误 3，获准在沙箱外重试。初次 Python 下载和 `curl.exe -sSI --max-time 30 https://files.grouplens.org/datasets/movielens/ml-32m.zip` 证书链校验失败。使用 pip 附带的 Mozilla CA 包后通过 TLS 校验，未关闭证书验证。两个 CSV 均匹配官方校验值。
+- 首次统计的 NumPy 整数无法直接序列化，改为标准整数后复跑。低秩合成矩阵令单精度 ALS 的 Cholesky 求解失败，同参数双精度通过，修正发生在查看真实分数之前。首次研究测试还发现区间容器类型不一致和 Windows 下 MLflow 连接池锁住临时库，统一返回元组并通过子进程释放句柄后通过。MLflow 中保留首次失败的合成运行，不能作为测量结果使用。
+- 研究单测 8 项通过，覆盖跨块重复、输入校验、时间边界、同秒处理、支持集、用户隔离、固定种子、冷启动回退、冻结物品因子的 ALS 折入与手算正规方程、缺失标签、指标与报告。无 site 环境下原有 35 项 ML 测试通过。原 Python 集成套件 624 项和 59 个子测试通过，未配置测试库而跳过 79 项 PostgreSQL 测试，保留原有 Starlette TestClient 弃用警告。范围检查通过。
+
+---
+
 # Phase 2.1.1 · 主题匹配与媒体导出兼容性
 
 起点为 `feature/recommendation` 的 `b9855bd`，工作区干净。修改前用两条自建记录复现了 Bangumi 标签和 TMDB 类型查询均返回空列表，以及零分钟、缺失元数据不能直接入库的问题。
