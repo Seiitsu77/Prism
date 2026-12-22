@@ -5,6 +5,7 @@ import logging
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, FastAPI, Query, Request
@@ -28,7 +29,7 @@ from app.schemas import (
     StateResponse,
 )
 from app.service import PrismService, Reply
-from app.session import EngineSource
+from app.session import EngineSource, Exclusions, utcnow
 from app.storage import SessionStore, make_store
 
 PREFIX = "/api/v2"
@@ -46,12 +47,12 @@ def random_id(kind: str) -> str:
 
 def create_app(settings: Settings | None = None, *, engine: RecommendFn | None = None,
                parser: IntentParser | None = None, store: SessionStore | None = None,
-               new_id: Callable[[str], str] = random_id) -> FastAPI:
-    """Builds an isolated app. Tests inject the engine, parser, store and id factory."""
+               new_id: Callable[[str], str] = random_id, clock: Callable[[], datetime] = utcnow) -> FastAPI:
+    """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock."""
     settings = settings or Settings.from_env()
     sessions = store or make_store(settings)
     source = EngineSource("injected") if engine else describe_engine(settings.engine)
-    toolbox = Toolbox(EngineAdapter(engine or load_engine(settings.engine)))
+    toolbox = Toolbox(EngineAdapter(engine or load_engine(settings.engine)), Exclusions(settings.skip_ttl, clock))
     service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, source, new_id)
     logger.info("Prism engine: %s, storage: %s", source.name, "injected" if store else settings.storage)
 

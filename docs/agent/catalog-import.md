@@ -1,0 +1,141 @@
+# 作品目录导入
+
+更新于 2026-12-21，分支 `feature/agent-backend`。格式版本 `schema_version = 1`。
+
+把整理好的 JSON 记录校验后写入 `media_items`、`media_sources` 和 `media_relations`。导入只写数据库：推荐引擎目前仍用自己的内置目录，所以**导入的作品不会出现在推荐里**。
+
+## 使用
+
+先按 [database.md](database.md#本地启动windows-powershell) 启动数据库并建表。文件是 UTF-8 的 JSON Lines，每行一条记录。
+
+```powershell
+app\.venv\Scripts\python -m app.db import .\records.jsonl
+```
+
+加上 `--strict` 后，只要有一条记录不合格就全部不写：
+
+```powershell
+app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
+```
+
+在代码中调用 `app.catalog.importer.import_records(engine, lines, strict=False)`，返回同样的报告。
+
+最小的记录：
+
+```json
+{"schema_version": 1, "item_key": "movie:synthetic:8", "title": "光之匣", "provenance": {"snapshot": "fixture-1"}}
+```
+
+## 记录格式
+
+只校验，不修正。类型必须准确，`"12"` 不能代替 `12`。出现表中没有的字段，整条记录不通过。
+
+| 字段 | 要求 |
+|---|---|
+| `schema_version` | **必填**，整数 1 |
+| `item_key` | **必填**，`domain:source:id`，最多 128 个字符。`domain` 为 `anime`、`movie`、`tv` 或 `game`；`source` 用小写字母、数字、`_`、`-`；`id` 不含空白 |
+| `domain` `source` `external_id` | 可省略。写了就必须与 `item_key` 一致 |
+| `title` | **必填**，不能为空白 |
+| `original_title` `description` | 非空白文本或 `null` |
+| `alternative_titles` `genres` `themes` `tags` `studios` `platforms` | 文本数组，每项非空白，最多 200 个字符 |
+| `creators` | JSON 数组，元素可以是文本或对象 |
+| `release_year` | 1 至 9999 的整数或 `null` |
+| `family_id` | 最多 200 个字符的文本或 `null` |
+| `quality_prior` | 0 至 1 的数字或 `null` |
+| `popularity` | 不小于 0 的数字或 `null` |
+| `rating_count` | 不小于 0 的整数或 `null` |
+| `episodes` `minutes` | **正整数或 `null`**。0 不通过，未知请写 `null` |
+| `metadata_json` | JSON 对象，不能是字符串或 `null` |
+| `relations` | 见[作品关系](#作品关系) |
+| `provenance` | **必填**，JSON 对象，见下表 |
+| `research_only` | 可省略。只允许 `false`，其他任何值都按研究数据拒绝 |
+
+`provenance` 的内容原样存入 `media_items.provenance`，包括下表以外的键。
+
+| 键 | 要求 |
+|---|---|
+| `snapshot` | **必填**，来源快照的标识，非空白文本 |
+| `retrieved_at` | 获取时间，ISO 8601，必须带时区 |
+| `url` `license` `content_hash` | 非空白文本 |
+
+有 `retrieved_at` 时，还会在 `media_sources` 写一行来源记录。没有时不写，因为该表要求填获取时间，而导入时间不是获取时间。
+
+## 未知值
+
+- 省略或 `null` 表示**未知**，数据库存 `NULL`，不会填 0 或其他默认值。
+- 数组和 `metadata_json` 不接受 `null`，未知时省略即可。数据库的这些列不允许 `NULL`，所以存为空数组或空对象。
+- 因此，**空数组只表示“没有记录”，不表示“确实没有”**。读取方不要把空的 `genres` 当成“无类型”。目前无法表达“已确认没有”。
+
+## 写入规则
+
+- **一批一个事务。** 先校验全部记录，再打开事务写入。数据库报任何错误时整批回滚，并返回错误。
+- **不合格的记录逐条拒绝**，其余照常写入。需要“全部合格才写入”时用 `--strict`。
+- **重复导入不改变任何数据**，`updated_at` 也不变。
+- **以最后一次导入为准，整条替换。** 新记录省略的字段会变回未知，避免把旧快照的值记在新快照名下。程序无法判断快照的新旧，请按顺序导入。
+- **不会删除作品。** 文件里没有提到的作品保持不变。
+- 同一文件里有相同的 `item_key` 时，采用第一条合格的，其余报告为重复。
+
+## 研究数据
+
+满足任一条件就拒绝，`--strict` 与否都一样：
+
+- 记录或 `provenance` 带有 `research_only`，且值不是 `false`。
+- `item_key`、`source` 或 `provenance` 顶层的任一文本值以 `movielens` 开头，不分大小写。
+
+这只能拦住有标记的记录。去掉标记后改名的数据无法识别，授权审核仍由数据提供方负责。其他来源的许可也不由导入程序判断。
+
+## 作品关系
+
+```json
+"relations": [{"relation": "sequel_of", "item_key": "anime:synthetic:1"}]
+```
+
+读作“本作品是 `anime:synthetic:1` 的续作”。目前只接受 `sequel_of`（续作）和 `adaptation_of`（改编自）。词表在 `app/catalog/records.py` 的 `RELATION_TYPES`，含义约定后加一行即可。
+
+以下关系**不写入，只报告**，作品本身照常导入。程序不会猜测类型，也不会为缺失的作品建占位记录。
+
+| 原因 | 情况 |
+|---|---|
+| `no_type` | 只给了作品键，没有类型 |
+| `unknown_type` | 类型不在词表里 |
+| `unknown_target` | 目标作品既不在库里，也不在本批里 |
+| `self` | 指向自己 |
+
+未写入的关系不会保存在数据库里。目标作品入库或词表扩充后，重新导入同一文件即可补上。
+
+重新导入时，会删除该来源以前写入、但新记录不再提到的关系。其他来源写入的关系不受影响。
+
+## 报告
+
+命令输出一个 JSON 对象。全部合格时退出码为 0，有记录被拒绝时为 1。数据库出错时退出码也是 1，但输出的是 `Nothing was written: …`，没有报告。
+
+| 字段 | 含义 |
+|---|---|
+| `total` `written` | 记录总数，是否已写入 |
+| `inserted` `updated` `unchanged` | 新增、有变化、无变化的作品数 |
+| `relations_added` `relations_removed` | 新增和删除的关系数 |
+| `rejected` | 被拒绝的记录：行号、键、原因、具体问题。原因为 `invalid_json`、`invalid`、`research_only` 或 `duplicate` |
+| `skipped_relations` | 未写入的关系：行号、键、类型、目标、原因 |
+
+问题说明只写字段和规则，不重复数据内容。
+
+## 与推荐模块输出的字段差距
+
+对照 `feature/recommendation` 提交 `b9855bd` 的 `docs/ml/schema.md`。该分支尚未合并，这里没有引用它的代码。它的输出不能直接导入，需要由该模块的导出步骤完成以下转换：
+
+| 字段 | 现在的输出 | 需要的转换 |
+|---|---|---|
+| `metadata_json` | JSON **字符串**或 `null` | 解析成对象；`null` 时省略 |
+| `semantic_text` | 文本或 `null` | 删除。数据库没有对应的列 |
+| `episodes` `minutes` | 允许 0 | 0 表示未知时改为 `null` |
+| `relations` | 只有作品键，没有类型 | 改成带类型的对象，否则只会报告为 `no_type` |
+| `provenance` | `snapshot`、`semantic_fields` | 可直接导入。建议补上 `retrieved_at`、`license`、`url` 和 `content_hash` |
+
+其余字段的名称和类型一致。MovieLens 的输出带 `research_only: true`，会被拒绝，符合预期。
+
+**待推荐模块确认**：
+
+1. 关系词表，以及哪些来源能提供类型。
+2. `family_id` 是否只在同一频道、同一来源内有意义。数据库按原样保存，没有加这个限制。
+3. 是否需要区分“未知”和“已确认没有”。需要的话要改格式版本和表结构。
+4. 作品从来源撤回时如何通知。目前没有删除入口。

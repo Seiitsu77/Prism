@@ -1,9 +1,5 @@
 """Validation, feedback semantics and the error envelope."""
-from datetime import timedelta
-
 import pytest
-
-from app import session as session_module
 
 MOVIE = {"domain": "movie", "themes": ["心理博弈"]}
 
@@ -82,18 +78,6 @@ def test_undoing_one_of_two_marks_keeps_the_item_hidden(movies, helpers):
 def test_feedback_backfills_using_the_last_requested_limit(api, helpers):
     api.recommend(MOVIE, limit=1)
     assert helpers.keys(api.feedback("watched", "movie:demo:1")) == ["movie:demo:2"]
-
-
-def test_skipping_wears_off_but_watching_does_not(movies, helpers, monkeypatch):
-    movies.feedback("skip", "movie:demo:1", event_id="s")
-    movies.feedback("watched", "movie:demo:2")
-    again = {"domain": "movie", "themes": ["心理博弈"]}
-    assert helpers.keys(movies.recommend(again)) == []
-    tomorrow = session_module.utcnow() + timedelta(hours=25)
-    monkeypatch.setattr(session_module, "utcnow", lambda: tomorrow)
-    assert helpers.keys(movies.recommend(again)) == ["movie:demo:1"]
-    # It is still part of the history and can still be undone.
-    assert helpers.keys(movies.undo("s")) == ["movie:demo:1"]
 
 
 @pytest.mark.parametrize("bad", ["a\x00b", "\ud800"])

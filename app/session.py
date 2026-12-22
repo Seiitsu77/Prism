@@ -1,16 +1,14 @@
 """What a session is and how it changes. No storage, locks or I/O: see app/storage."""
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.schemas import AnimeFilters, Item, MovieFilters, make_filters
 
 DEFAULT_LIMIT = 10
-# Skipping means "not now". Sessions can outlive the evening, so the item comes back after a while.
-SKIP_HIDES_FOR = timedelta(hours=24)
 
 
 def utcnow() -> datetime:
@@ -42,12 +40,38 @@ class FeedbackEvent:
 
     event_id: str
     action: str
+    created_at: datetime  # Kept in UTC.
     item_key: str | None = None
     title: str | None = None
     snapshot_id: str | None = None
     target_event_id: str | None = None
     state_version: int = 0  # Set by SessionState.advance.
-    created_at: datetime = field(default_factory=utcnow)
+
+    def __post_init__(self) -> None:
+        if self.created_at.utcoffset() is None:
+            raise ValueError("created_at needs a time zone")
+        object.__setattr__(self, "created_at", self.created_at.astimezone(timezone.utc))
+
+
+@dataclass(frozen=True)
+class Exclusions:
+    """Which items feedback hides.
+
+    Watching hides an item for good. Skipping means "not now": it hides the item for `skip_ttl` and
+    says nothing about taste. The event itself stays in the history and can still be undone.
+    """
+
+    skip_ttl: timedelta = timedelta(hours=24)
+    clock: Callable[[], datetime] = utcnow
+
+    def keys(self, domain: str, active: Iterable[FeedbackEvent]) -> list[str]:
+        """Hidden item keys in one domain. Other domains are none of the engine's business."""
+        now = self.clock()
+        hidden = {
+            e.item_key for e in active
+            if e.action == "watched" or (e.action == "skip" and now < e.created_at + self.skip_ttl)
+        }
+        return sorted(k for k in hidden if k and k.startswith(domain + ":"))
 
 
 @dataclass(frozen=True)
@@ -82,15 +106,6 @@ class SessionState:
     version: int = 0
     current: Snapshot = Snapshot(None, make_filters("anime"), ())
     active: tuple[FeedbackEvent, ...] = ()  # Item feedback that has not been undone, oldest first.
-
-    def excluded(self, domain: str, events: Iterable[FeedbackEvent] | None = None) -> list[str]:
-        """Hidden item keys in one domain. Other domains are none of the engine's business."""
-        recent = utcnow() - SKIP_HIDES_FOR
-        keys = {
-            e.item_key for e in (self.active if events is None else events)
-            if e.action == "watched" or (e.action == "skip" and e.created_at > recent)
-        }
-        return sorted(k for k in keys if k and k.startswith(domain + ":"))
 
     def advance(self, snapshot: Snapshot, event: FeedbackEvent | None
                 ) -> tuple[SessionState, FeedbackEvent | None]:

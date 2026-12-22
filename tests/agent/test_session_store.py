@@ -1,6 +1,7 @@
 """The in-memory store's own rules. Shared behaviour is tested over HTTP for both stores."""
 import subprocess
 import sys
+from datetime import timedelta
 
 import pytest
 
@@ -64,3 +65,11 @@ def test_memory_mode_needs_no_database_packages():
     code = ("import sys; sys.modules.update(dict.fromkeys(['sqlalchemy', 'alembic', 'psycopg', 'pgvector']));"
             "from app.config import Settings; from app.main import create_app; create_app(Settings())")
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+def test_skip_duration_defaults_to_a_day_and_must_be_sensible():
+    assert Settings().skip_ttl == Settings.from_env({}).skip_ttl == timedelta(hours=24)
+    assert Settings.from_env({"PRISM_SKIP_TTL_HOURS": "8760"}).skip_ttl == timedelta(days=365)
+    for bad in ("0", "-1", "1.5", "", " 24", "8761", "forever", "9" * 5000, "\u0664"):
+        with pytest.raises(ValueError, match="PRISM_SKIP_TTL_HOURS"):
+            Settings.from_env({"PRISM_SKIP_TTL_HOURS": bad})

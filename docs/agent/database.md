@@ -48,6 +48,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 |---|---|
 | 检查连接和表结构版本 | `app\.venv\Scripts\python -m app.db check` |
 | 写入三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
+| 导入作品记录，格式见 [catalog-import.md](catalog-import.md) | `app\.venv\Scripts\python -m app.db import <文件>` |
 | 服务健康检查 | `GET http://127.0.0.1:8000/healthz`，正常 200，数据库不可用 503 |
 | 停止数据库，保留数据 | `docker compose -f app/infra/compose.yaml stop` |
 
@@ -80,7 +81,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | `interaction_events` | 反馈与撤销的完整历史 | 使用中 |
 | `idempotency_records` | 已处理请求的指纹和原响应 | 使用中 |
 | `impressions` | 客户端上报的实际曝光 | 已建表，**无写入方** |
-| `media_items` `media_sources` `media_relations` | 作品目录、来源、作品间关系 | 已建表，仅示例数据 |
+| `media_items` `media_sources` `media_relations` | 作品目录、来源、作品间关系 | 可导入，推荐引擎**尚未读取** |
 | `embedding_spaces` `media_embeddings` | 向量空间登记、作品向量 | 已建表，仅测试使用 |
 | `users` `user_profiles` | 注册用户、长期偏好 | **未建**，见[后续扩展](#后续扩展) |
 
@@ -149,8 +150,8 @@ SELECT e.session_id, e.state_version, e.action, e.item_key, e.snapshot_id, e.cre
 都不影响现有接口，也不阻塞当前功能。
 
 1. **模型版本**：在 `backend/domains/__init__.py` 定义 `MODEL_VERSION` 字符串，排序逻辑或数据变化时更新。后端会记入每份快照。现在没有这个常量，所以真实引擎的 `model_version` 是空值，实验无法区分版本。
-2. **目录入库**：请确认由哪一方写入 `media_items`，并说明 `quality_prior` 和 `popularity` 的取值范围。`provenance` 至少写明数据集和版本。来自研究数据集的内容要先审核授权。
-3. **作品关系**：请给出 `relation` 的词表。方向约定为 `from` 具有 `relation` `to`，例如“第二季 sequel_of 第一季”。
+2. **目录入库**：后端已提供导入命令。请按[字段差距](catalog-import.md#与推荐模块输出的字段差距)转换后导出，并先审核来源授权。
+3. **作品关系**：请给出 `relation` 的词表。目前只接受 `sequel_of` 和 `adaptation_of`，方向为 `from` 具有 `relation` `to`，例如“第二季 sequel_of 第一季”。
 4. **向量**：选定模型后告知名称、版本、维度，以及 `content_hash` 由哪些字段计算。
 5. **访问方式**：运行时的 `recommend()` 不需要连接数据库。离线训练请用只读账号。
 
@@ -179,4 +180,4 @@ app\.venv\Scripts\python -m pytest tests\integration\postgres
 $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_STORAGE
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 62 项会跳过，只剩一项数据库不可用的测试会运行。
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 78 项会跳过，只剩一项数据库不可用的测试会运行。

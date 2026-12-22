@@ -2,7 +2,14 @@
 
 更新于 2026-12-21，分支 `feature/agent-backend`。
 
-Phase 2.1 已完成：会话可以保存在 PostgreSQL 中，重启不丢失，多个进程可以共用。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在两种存储上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+Phase 2.1 与 2.1.1 已完成：会话可以保存在 PostgreSQL 中，重启不丢失，多个进程可以共用；作品目录可以校验后导入数据库。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在两种存储上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 2.1.1：目录导入与跳过时长
+
+- **目录导入**：`python -m app.db import` 校验 JSON 记录后在一个事务里写入，可重复执行。不合格的记录、研究数据和无法确认的关系都会逐条报告。格式、规则和字段差距见 [catalog-import.md](catalog-import.md)。
+- **尚未接入推荐**：导入的作品只存在数据库里，推荐引擎仍用自己的内置目录。
+- **跳过时长可配置**：`PRISM_SKIP_TTL_HOURS`，默认 24，已由产品负责人确认。规则见 [persistence.md](persistence.md#跳过只隐藏-24-小时)。
+- **没有新迁移**：表结构和约束不变。没有实现永久不喜欢或偏好学习。
 
 ## Phase 2.1：持久化与事件完整性
 
@@ -17,7 +24,7 @@ Phase 2.1 已完成：会话可以保存在 PostgreSQL 中，重启不丢失，�
 
 **需要评审的行为变化**：
 
-- 跳过的作品 24 小时后会重新出现。会话变得长久后，原做法等于永久隐藏。
+- 跳过的作品 24 小时后会重新出现（已确认）。会话变得长久后，原做法等于永久隐藏。
 - 编号和主题含空字符时返回 422，因为 PostgreSQL 无法保存。
 - 同一请求的并发副本可能各自调用一次模型，但仍只写入一次、响应相同。
 
@@ -51,6 +58,7 @@ Phase 2.1 已完成：会话可以保存在 PostgreSQL 中，重启不丢失，�
 - 可选返回收藏、喜欢和有效反馈，供前端刷新后恢复状态。
 - 可替换的引擎、解析器和存储接口。默认是假引擎、固定规则解析器和内存存储。
 - PostgreSQL 会话存储、数据库迁移、版本化向量存储和健康检查。
+- 作品目录的校验导入。
 
 ## 运行
 
@@ -69,6 +77,7 @@ python scripts\check_scope.py
 | `PRISM_ENGINE` | `fake` | 设为 `domains` 时加载 `backend.domains.recommend`。加载不到就拒绝启动，不会悄悄退回假数据 |
 | `PRISM_STORAGE` | `memory` | 设为 `postgres` 时使用数据库，配置有误就拒绝启动 |
 | `PRISM_DATABASE_URL` | 无 | `postgres` 模式必填。含密码，不要写入代码或日志 |
+| `PRISM_SKIP_TTL_HOURS` | `24` | 跳过后隐藏多少小时，1 至 8760 的整数，其他值拒绝启动 |
 | `PRISM_COOKIE_SECURE` | `0` | HTTPS 环境必须设为 `1` |
 
 内存模式只能单进程运行，重启即丢失。数据库的启动步骤见 [database.md](database.md#本地启动windows-powershell)。
@@ -107,24 +116,26 @@ HTTP 路由 main.py
 | `app/schemas.py` | v2 契约的 Pydantic 模型 |
 | `app/service.py`、`app/session.py` | 写入流程、不可变的会话状态与规则 |
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
-| `app/db/` | 连接、表定义、向量存取、`check` 与 `seed` 命令、测试用临时库 |
+| `app/catalog/` | 目录记录的格式校验与导入 |
+| `app/db/` | 连接、表定义、向量存取、`check`、`seed` 与 `import` 命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 初始迁移 |
 | `app/infra/` | 本地 Docker Compose 与配置示例 |
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
 | `app/engine/` | 引擎适配与校验、假引擎 |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py` |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量 |
-| `docs/agent/` | 本文档、数据库与持久化说明、契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py` |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入 |
+| `docs/agent/` | 本文档、数据库、持久化与目录导入说明、契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 264 通过 | 264 通过 |
-| API，内存存储 `tests/api` | 162 通过 | 162 通过 |
-| API，PostgreSQL 存储（同一套测试） | 162 通过 | 162 通过 |
-| 数据库专项 `tests/integration/postgres` | 63 通过 | 63 通过 |
+| 单元测试 `tests/agent` | 265 通过 | 265 通过 |
+| API，内存存储 `tests/api` | 174 通过 | 174 通过 |
+| API，PostgreSQL 存储（同一套测试） | 174 通过 | 174 通过 |
+| 数据库专项 `tests/integration/postgres` | 79 通过 | 79 通过 |
+| 目录记录格式 | 100 通过 | 100 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。
@@ -133,6 +144,7 @@ HTTP 路由 main.py
 
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
+- 目录导入只用自编的合成记录测试过，最大一批 4000 条。没有导入过真实来源的数据，也没有用推荐模块的实际输出测试。
 - 没有做压力测试，也没有测试数据库主备切换。
 
 非命令消息的回归测试分两层：
@@ -140,7 +152,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。四轮共故意破坏 48 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈），测试最终全部能发现。其中“去掉行锁”最初没被发现，为此补了一个不依赖时机的测试。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。五轮共故意破坏 74 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈），测试最终全部能发现。其中“去掉行锁”和“导入不按固定顺序写入”最初没被发现，为此各补了一个不依赖时机的测试。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -154,6 +166,8 @@ HTTP 路由 main.py
 - 收藏和喜欢只记录和返回，不影响排序。还没有延迟与错误率统计。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
 - 读写耗时随单个会话的有效反馈数线性增长。本机实测：21 条时读 3 毫秒、写 7 毫秒，521 条时读 23 毫秒、写 28 毫秒。
+- 导入时未写入的关系只出现在报告里，不存入数据库。目标作品入库后要重新导入同一文件。
+- 导入无法判断快照新旧，也没有删除已撤回作品的入口。
 - 真实引擎没有提供 `MODEL_VERSION`，快照里的模型版本为空。
 
 ## 集成要求
@@ -164,7 +178,7 @@ HTTP 路由 main.py
 - 按分数降序、`item_key` 升序排列，先去重再截断。设了长度上限时不返回时长未知的作品。违反任一条，适配层返回 503。
 - `excluded` 只含当前频道的作品键。
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
-- Phase 2.1 新增的要求（模型版本、目录入库、关系词表、向量）见 [database.md](database.md#对推荐模块的要求featurerecommendation)。
+- Phase 2.1 新增的要求（模型版本、关系词表、向量）见 [database.md](database.md#对推荐模块的要求featurerecommendation)，目录字段的差距见 [catalog-import.md](catalog-import.md#与推荐模块输出的字段差距)。
 
 **前端（feature/frontend）**
 
@@ -191,7 +205,7 @@ HTTP 路由 main.py
 | 撤销目标无效（已决定） | 404 `EVENT_NOT_FOUND`，未知、已撤销和他人的事件返回相同内容 | [备好的文字](contract-proposal-feedback.md)待并入契约 |
 | 反馈状态同步（已决定） | 可选参数 `include=feedback` | 同上 |
 | 曝光上报 | 接口未实现，表已建好 | 见 [persistence.md](persistence.md#契约提案曝光上报) 的提案 |
-| 跳过的有效期 | 隐藏 24 小时 | 请确认时长 |
+| 跳过的有效期（已决定） | 隐藏 24 小时，可配置 | 写入契约说明 |
 | 版本最新但快照较旧 | 按该旧快照解析序号 | 确认是否符合预期 |
 | `chat.domain` 与会话频道不同 | 以请求为准，视为用户已手动切换 | 写入契约 |
 | 对话推荐的数量 | 沿用上次 `/recommend` 的 `limit`，初始为 10 | 确认默认值 |
@@ -202,6 +216,6 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 推荐模块提供 `MODEL_VERSION`，并确认由谁写入作品目录。
+4. 推荐模块提供 `MODEL_VERSION` 和关系词表，并按导入格式导出记录。之后再决定引擎如何读取数据库中的目录。
 5. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 6. 公开部署前加上限流和过期数据清理。

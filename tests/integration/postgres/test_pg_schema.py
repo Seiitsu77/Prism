@@ -53,7 +53,7 @@ def test_downgrade_is_complete_and_refuses_to_destroy_data(server):
         command.upgrade(config, "head")
         assert catalogue(url) == fresh
 
-        assert (seed(engine), seed(engine)) == (3, 0)
+        assert [seed(engine).inserted, seed(engine).inserted] == [3, 0]
         with pytest.raises(RuntimeError, match="media_items is not empty"):
             command.downgrade(config, "base")
         check_ready(engine)
