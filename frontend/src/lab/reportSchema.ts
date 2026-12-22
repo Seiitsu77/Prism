@@ -22,6 +22,8 @@ export interface BenchmarkResultRow {
   model: string;
   feedback_budget: number;
   n_users: number;
+  n_labeled: number | null;
+  without_labels: number | null;
   ndcg_at_10: number | null;
   recall_at_10: number | null;
   hit_rate_at_10: number | null;
@@ -31,6 +33,9 @@ export interface BenchmarkResultRow {
   latency_p95_ms: number | null;
   ndcg_ci_low: number | null;
   ndcg_ci_high: number | null;
+  ndcg_delta_vs_als: number | null;
+  delta_ci_low: number | null;
+  delta_ci_high: number | null;
 }
 
 export interface BenchmarkReport {
@@ -158,6 +163,17 @@ export function formatMetricValue(value: number | null, digits = 3): string {
   return value.toFixed(digits);
 }
 
+export function formatSignedMetricValue(value: number | null, digits = 3): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  const prefix = value > 0 ? '+' : '';
+  return `${prefix}${value.toFixed(digits)}`;
+}
+
+export function formatCountValue(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString();
+}
+
 export function formatLatencyValue(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
   return `${value.toFixed(1)} ms`;
@@ -197,6 +213,21 @@ function parseNullableFiniteNumber(
   }
   if (options?.max !== undefined && raw > options.max) {
     errors.push(`${fieldPath} 不能大于 ${options.max}`);
+    return null;
+  }
+  return raw;
+}
+
+function parseNullableNonNegativeInteger(
+  raw: unknown,
+  fieldPath: string,
+  errors: string[],
+): number | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+    errors.push(`${fieldPath} 必须为非负整数或 null`);
     return null;
   }
   return raw;
@@ -280,6 +311,24 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
         }
       }
 
+      const n_users = typeof row.n_users === 'number' && Number.isInteger(row.n_users) && row.n_users >= 0 ? row.n_users : 0;
+      const n_labeled = parseNullableNonNegativeInteger(row.n_labeled, `${prefix}.n_labeled`, errors);
+      const without_labels = parseNullableNonNegativeInteger(
+        row.without_labels,
+        `${prefix}.without_labels`,
+        errors,
+      );
+
+      if (n_labeled !== null && n_labeled > n_users) {
+        errors.push(`${prefix}.n_labeled 不能大于 n_users`);
+      }
+      if (without_labels !== null && without_labels > n_users) {
+        errors.push(`${prefix}.without_labels 不能大于 n_users`);
+      }
+      if (n_labeled !== null && without_labels !== null && n_labeled + without_labels > n_users) {
+        errors.push(`${prefix}.n_labeled + without_labels 不能大于 n_users`);
+      }
+
       const ndcg_at_10 = parseNullableFiniteNumber(row.ndcg_at_10, `${prefix}.ndcg_at_10`, errors, { min: 0, max: 1 });
       const recall_at_10 = parseNullableFiniteNumber(row.recall_at_10, `${prefix}.recall_at_10`, errors, { min: 0, max: 1 });
       const hit_rate_at_10 = parseNullableFiniteNumber(row.hit_rate_at_10, `${prefix}.hit_rate_at_10`, errors, { min: 0, max: 1 });
@@ -289,9 +338,31 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
       const latency_p95_ms = parseNullableFiniteNumber(row.latency_p95_ms, `${prefix}.latency_p95_ms`, errors, { min: 0 });
       const ndcg_ci_low = parseNullableFiniteNumber(row.ndcg_ci_low, `${prefix}.ndcg_ci_low`, errors, { min: 0, max: 1 });
       const ndcg_ci_high = parseNullableFiniteNumber(row.ndcg_ci_high, `${prefix}.ndcg_ci_high`, errors, { min: 0, max: 1 });
+      const ndcg_delta_vs_als = parseNullableFiniteNumber(
+        row.ndcg_delta_vs_als,
+        `${prefix}.ndcg_delta_vs_als`,
+        errors,
+        { min: -1, max: 1 },
+      );
+      const delta_ci_low = parseNullableFiniteNumber(
+        row.delta_ci_low,
+        `${prefix}.delta_ci_low`,
+        errors,
+        { min: -1, max: 1 },
+      );
+      const delta_ci_high = parseNullableFiniteNumber(
+        row.delta_ci_high,
+        `${prefix}.delta_ci_high`,
+        errors,
+        { min: -1, max: 1 },
+      );
 
       if (ndcg_ci_low !== null && ndcg_ci_high !== null && ndcg_ci_low > ndcg_ci_high) {
         errors.push(`${prefix}.ndcg_ci_low 不能大于 ndcg_ci_high`);
+      }
+
+      if (delta_ci_low !== null && delta_ci_high !== null && delta_ci_low > delta_ci_high) {
+        errors.push(`${prefix}.delta_ci_low 不能大于 delta_ci_high`);
       }
 
       if (latency_p50_ms !== null && latency_p95_ms !== null && latency_p50_ms > latency_p95_ms) {
@@ -301,7 +372,9 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
       results.push({
         model,
         feedback_budget: typeof row.feedback_budget === 'number' ? row.feedback_budget : 0,
-        n_users: typeof row.n_users === 'number' ? row.n_users : 0,
+        n_users,
+        n_labeled,
+        without_labels,
         ndcg_at_10,
         recall_at_10,
         hit_rate_at_10,
@@ -311,6 +384,9 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
         latency_p95_ms,
         ndcg_ci_low,
         ndcg_ci_high,
+        ndcg_delta_vs_als,
+        delta_ci_low,
+        delta_ci_high,
       });
     });
   }
@@ -343,13 +419,38 @@ export function parseBenchmarkReportJson(rawText: string): ValidationResult {
 }
 
 /**
- * Compute distinct user count summary without ever summing n_users across model rows.
+ * Compute distinct user count summary without ever summing counts across model rows.
  */
-export function summarizeUserPopulation(report: BenchmarkReport): string {
-  const counts = Array.from(new Set(report.results.map((r) => r.n_users))).sort((a, b) => a - b);
-  if (counts.length === 0) return '0';
+function summarizeNumericField(values: Array<number | null>): string | null {
+  const counts = Array.from(
+    new Set(values.filter((v): v is number => v !== null && Number.isFinite(v))),
+  ).sort((a, b) => a - b);
+  if (counts.length === 0) return null;
   if (counts.length === 1) return counts[0].toLocaleString();
   return `${counts[0].toLocaleString()}–${counts[counts.length - 1].toLocaleString()}`;
+}
+
+export function summarizeUserPopulation(report: BenchmarkReport): string {
+  return summarizeNumericField(report.results.map((r) => r.n_users)) ?? '0';
+}
+
+export function summarizeLabeledUsers(report: BenchmarkReport): string | null {
+  return summarizeNumericField(report.results.map((r) => r.n_labeled));
+}
+
+export function summarizeUnlabeledUsers(report: BenchmarkReport): string | null {
+  return summarizeNumericField(report.results.map((r) => r.without_labels));
+}
+
+export function hasLabelBreakdown(report: BenchmarkReport): boolean {
+  return report.results.some((r) => r.n_labeled !== null || r.without_labels !== null);
+}
+
+export function hasDeltaVsAls(report: BenchmarkReport): boolean {
+  return report.results.some(
+    (r) =>
+      r.ndcg_delta_vs_als !== null || r.delta_ci_low !== null || r.delta_ci_high !== null,
+  );
 }
 
 export function getAvailableModels(report: BenchmarkReport): string[] {

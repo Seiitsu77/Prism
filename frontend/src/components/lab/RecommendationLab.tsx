@@ -11,10 +11,13 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  ComposedChart,
   ErrorBar,
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -26,12 +29,15 @@ import {
 import {
   formatLatencyValue,
   formatMetricValue,
+  formatSignedMetricValue,
   getAvailableBudgets,
   getAvailableModels,
   getModelColor,
   getModelLabel,
   LATENCY_DEFINITIONS,
   METRIC_DEFINITIONS,
+  summarizeLabeledUsers,
+  summarizeUnlabeledUsers,
   summarizeUserPopulation,
   type BenchmarkReport,
   type MetricKey,
@@ -206,6 +212,40 @@ export function RecommendationLab({
     return { groups, excludedModels };
   }, [report, selectedBudget, visibleModels]);
 
+  // Paired ΔNDCG@10 vs ALS at selected feedback budget (shown only when available)
+  const deltaData = useMemo(() => {
+    if (!report) return { rows: [], hasAnyDelta: false };
+    const rowsAtBudget = report.results.filter(
+      (r) =>
+        r.feedback_budget === selectedBudget &&
+        visibleModels.has(r.model) &&
+        r.ndcg_delta_vs_als !== null,
+    );
+    const rows = rowsAtBudget.map((r) => {
+      const delta = r.ndcg_delta_vs_als as number;
+      const err: [number, number] | null =
+        r.delta_ci_low !== null && r.delta_ci_high !== null
+          ? [
+              Math.max(0, Number((delta - r.delta_ci_low).toFixed(4))),
+              Math.max(0, Number((r.delta_ci_high - delta).toFixed(4))),
+            ]
+          : null;
+      return {
+        model: r.model,
+        label: getModelLabel(r.model),
+        color: getModelColor(r.model),
+        delta,
+        ciLow: r.delta_ci_low,
+        ciHigh: r.delta_ci_high,
+        err,
+      };
+    });
+    return { rows, hasAnyDelta: rows.length > 0 };
+  }, [report, selectedBudget, visibleModels]);
+
+  const labeledSummary = report ? summarizeLabeledUsers(report) : null;
+  const unlabeledSummary = report ? summarizeUnlabeledUsers(report) : null;
+
   return (
     <div className="lab-page" data-testid="recommendation-lab">
       <div className="lab-top-row">
@@ -329,11 +369,27 @@ export function RecommendationLab({
                 <span className="lab-stat-value">{DATA_MODE_LABELS[report.data_mode]}</span>
               </div>
               <div className="lab-stat">
-                <span className="lab-stat-label">评估用户数</span>
+                <span className="lab-stat-label">评估用户数 (n_users)</span>
                 <span className="lab-stat-value mono-num" data-testid="lab-user-count">
                   {summarizeUserPopulation(report)}
                 </span>
               </div>
+              {labeledSummary !== null && (
+                <div className="lab-stat">
+                  <span className="lab-stat-label">有标签用户 (n_labeled)</span>
+                  <span className="lab-stat-value mono-num" data-testid="lab-labeled-count">
+                    {labeledSummary}
+                  </span>
+                </div>
+              )}
+              {unlabeledSummary !== null && (
+                <div className="lab-stat">
+                  <span className="lab-stat-label">无标签用户 (without_labels)</span>
+                  <span className="lab-stat-value mono-num" data-testid="lab-unlabeled-count">
+                    {unlabeledSummary}
+                  </span>
+                </div>
+              )}
               <div className="lab-stat">
                 <span className="lab-stat-label">可用模型</span>
                 <span className="lab-stat-value mono-num">{models.length}</span>
@@ -657,6 +713,89 @@ export function RecommendationLab({
             </section>
           </div>
 
+          {/* Paired NDCG@10 difference vs ALS (shown only when provided) */}
+          {deltaData.hasAnyDelta && (
+            <section
+              className="lab-card"
+              aria-label="相对 ALS 的配对 NDCG 差值"
+              data-testid="lab-delta-card"
+            >
+              <div className="lab-card-head">
+                <div>
+                  <h2 className="lab-card-title">
+                    <span>ΔNDCG@10 vs ALS（配对差值 · 预算 {selectedBudget}）</span>
+                  </h2>
+                  <p className="lab-card-sub">
+                    差值 = 模型 NDCG@10 − ALS NDCG@10（负值表示低于 ALS）。误差棒表示已提供的 95% 配对置信区间；区间跨 0 时不宣称统计学显著差异。
+                  </p>
+                </div>
+              </div>
+
+              <div className="lab-chart-box">
+                <ResponsiveContainer width="100%" height={280}>
+                  <ComposedChart
+                    data={deltaData.rows}
+                    margin={{ top: 16, right: 20, left: 4, bottom: 24 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                    <XAxis
+                      dataKey="label"
+                      stroke="#8490a8"
+                      tick={{ fill: '#b4bdd1', fontSize: 11 }}
+                      interval={0}
+                      angle={-14}
+                      textAnchor="end"
+                    />
+                    <YAxis
+                      stroke="#8490a8"
+                      tick={{ fill: '#b4bdd1', fontSize: 12 }}
+                      tickFormatter={(v) => formatSignedMetricValue(Number(v), 2)}
+                    />
+                    <ReferenceLine y={0} stroke="rgba(255,255,255,0.45)" strokeDasharray="4 4" />
+                    <Tooltip
+                      cursor={{ strokeDasharray: '3 3', stroke: 'rgba(255,255,255,0.2)' }}
+                      content={({ payload }) => {
+                        const pt = payload?.[0]?.payload as
+                          | {
+                              model: string;
+                              delta: number;
+                              ciLow: number | null;
+                              ciHigh: number | null;
+                            }
+                          | undefined;
+                        if (!pt) return null;
+                        return (
+                          <div className="lab-tooltip">
+                            <div className="lab-tooltip-title">{getModelLabel(pt.model)}</div>
+                            <div>ΔNDCG vs ALS：{formatSignedMetricValue(pt.delta)}</div>
+                            <div>
+                              95% CI：
+                              {pt.ciLow !== null && pt.ciHigh !== null
+                                ? `[${formatSignedMetricValue(pt.ciLow)}, ${formatSignedMetricValue(pt.ciHigh)}]`
+                                : '—'}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Scatter dataKey="delta" name="ΔNDCG vs ALS" isAnimationActive={false}>
+                      {deltaData.rows.map((entry) => (
+                        <Cell key={entry.model} fill={entry.color} />
+                      ))}
+                      <ErrorBar
+                        dataKey="err"
+                        width={6}
+                        strokeWidth={1.4}
+                        stroke="#e2e8f0"
+                        direction="y"
+                      />
+                    </Scatter>
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
+
           {/* E. Detailed Results Table + CSV Export */}
           <ResultsTable report={report} visibleModels={visibleModels} />
 
@@ -682,6 +821,20 @@ export function RecommendationLab({
                   <p>{def.description}</p>
                 </div>
               ))}
+              <div className="lab-def-item">
+                <div className="lab-def-head">
+                  <strong>ΔNDCG vs ALS</strong>
+                  <span className="lab-dir-badge lab-dir-badge--high">↑ 越接近/高于 0 越好</span>
+                </div>
+                <p>相对 ALS 基线的配对 NDCG@10 差值，负值表示低于 ALS；区间跨 0 时不构成显著差异证据。</p>
+              </div>
+              <div className="lab-def-item">
+                <div className="lab-def-head">
+                  <strong>n_labeled / without_labels</strong>
+                  <span className="lab-dir-badge lab-dir-badge--low">样本口径</span>
+                </div>
+                <p>区分参与评估的总用户数（n_users）、有留出正标签的用户数与无标签用户数；相关性均值仅在有标签样本上计算。</p>
+              </div>
             </div>
           </section>
         </div>

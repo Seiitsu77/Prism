@@ -119,3 +119,17 @@
   - 浏览器 QA（`1440×900` 与 `390×844`）：验证导入器空态、合成横幅、200 独立用户数、折线图/柱状图/散点图/表格联动（关闭 `ALS`、`Recall@10` 切换、预算 `10`）、0 控制台错误、390px 零页面级横向溢出；修复了柱状图亮色悬停遮罩、补齐顶部图例并用 `hidden` 消除隐藏 `<main>` 地标。
   - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
 - **已知限制**：真实 `MovieLens 32M` 与其他数据集实验报告待 ML 侧生成 `benchmark_report.json` 后导入验证；当前内置演示数据仅为 UI 合成样例。
+
+## 8. Phase 2.2 补充改进：可选样本口径与配对 ΔNDCG vs ALS 字段
+- **可选字段支持（向后兼容 `schema_version: "1.0"`）**：`n_labeled`、`without_labels`、`ndcg_delta_vs_als`、`delta_ci_low`、`delta_ci_high`（缺省均归一化为 `null`，不破坏旧报告导入）。
+- **校验增强**（`frontend/src/lab/reportSchema.ts`）：
+  - `n_labeled` / `without_labels` 须为非负整数或 `null`，且各自 `<= n_users`、`n_labeled + without_labels <= n_users`。
+  - `ndcg_delta_vs_als` / `delta_ci_low` / `delta_ci_high` 须为 `[-1, 1]` 内有限数值或 `null`（完整支持负值），且 `delta_ci_low <= delta_ci_high`。
+- **界面展示增强**：
+  - 实验概览与结果表区分展示 `n_users`、`n_labeled`、`without_labels`（仅当报告提供时出现，不跨模型求和）。
+  - 新增 `ΔNDCG@10 vs ALS` 配对差值散点误差棒图（含 `y=0` 参考线与 95% CI 区间）及结果表带符号差值列 `[delta_ci_low, delta_ci_high]`，区间跨 0 时不宣称显著差异。
+- **CSV 导出修复**（`frontend/src/lab/csvExport.ts`）：仅对字符串单元格启用电子表格公式注入转义，避免将负数指标 `-0.042` 误加前导单引号；导出新增 5 个可选列，`null` 保持为空字符串。
+- **验证结果**：
+  - `npm --prefix frontend test`：**7 passed / 50 passed**（含旧版报告向后兼容、负差值与跨 0 CI、边界校验及 CSV 负值导出回归）。
+  - 双配置构建（默认关闭 & `VITE_ENABLE_RECOMMENDATION_LAB=true`）：均通过。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。

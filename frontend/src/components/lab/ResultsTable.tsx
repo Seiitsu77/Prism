@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-react';
 import {
+  formatCountValue,
   formatLatencyValue,
   formatMetricValue,
+  formatSignedMetricValue,
   getModelColor,
   getModelLabel,
+  hasDeltaVsAls,
+  hasLabelBreakdown,
   type BenchmarkReport,
   type BenchmarkResultRow,
 } from '../../lab/reportSchema';
@@ -19,7 +23,10 @@ type SortKey =
   | 'model'
   | 'feedback_budget'
   | 'n_users'
+  | 'n_labeled'
+  | 'without_labels'
   | 'ndcg_at_10'
+  | 'ndcg_delta_vs_als'
   | 'recall_at_10'
   | 'hit_rate_at_10'
   | 'coverage_at_10'
@@ -33,13 +40,17 @@ interface ColumnDef {
   key: SortKey;
   label: string;
   hint?: string;
+  optionalGroup?: 'labels' | 'delta';
 }
 
-const COLUMNS: readonly ColumnDef[] = [
+const ALL_COLUMNS: readonly ColumnDef[] = [
   { key: 'model', label: '模型' },
   { key: 'feedback_budget', label: '反馈预算' },
-  { key: 'n_users', label: '用户数' },
+  { key: 'n_users', label: '评估用户' },
+  { key: 'n_labeled', label: '有标签', optionalGroup: 'labels' },
+  { key: 'without_labels', label: '无标签', optionalGroup: 'labels' },
   { key: 'ndcg_at_10', label: 'NDCG@10', hint: '↑' },
+  { key: 'ndcg_delta_vs_als', label: 'ΔNDCG vs ALS', hint: '↑', optionalGroup: 'delta' },
   { key: 'recall_at_10', label: 'Recall@10', hint: '↑' },
   { key: 'hit_rate_at_10', label: 'HitRate@10', hint: '↑' },
   { key: 'coverage_at_10', label: 'Coverage@10', hint: '↑' },
@@ -69,6 +80,19 @@ function compareValues(a: BenchmarkResultRow, b: BenchmarkResultRow, key: SortKe
 export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('feedback_budget');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
+
+  const showLabelCols = useMemo(() => hasLabelBreakdown(report), [report]);
+  const showDeltaCol = useMemo(() => hasDeltaVsAls(report), [report]);
+
+  const columns = useMemo(
+    () =>
+      ALL_COLUMNS.filter((col) => {
+        if (col.optionalGroup === 'labels') return showLabelCols;
+        if (col.optionalGroup === 'delta') return showDeltaCol;
+        return true;
+      }),
+    [showLabelCols, showDeltaCol],
+  );
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -115,7 +139,7 @@ export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
         <table className="lab-table" data-testid="lab-results-table">
           <thead>
             <tr>
-              {COLUMNS.map((col) => {
+              {columns.map((col) => {
                 const isSorted = sortKey === col.key;
                 const ariaSort = isSorted
                   ? sortDir === 'asc'
@@ -150,13 +174,14 @@ export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
           <tbody>
             {sortedRows.length === 0 ? (
               <tr>
-                <td colSpan={COLUMNS.length} className="lab-table-empty">
+                <td colSpan={columns.length} className="lab-table-empty">
                   当前未勾选任何模型，请在上方开启至少一个模型进行展示。
                 </td>
               </tr>
             ) : (
               sortedRows.map((row) => {
                 const hasCi = row.ndcg_ci_low !== null && row.ndcg_ci_high !== null;
+                const hasDeltaCi = row.delta_ci_low !== null && row.delta_ci_high !== null;
                 return (
                   <tr key={`${row.model}::${row.feedback_budget}`}>
                     <td>
@@ -171,6 +196,12 @@ export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
                     </td>
                     <td className="mono-num">{row.feedback_budget}</td>
                     <td className="mono-num">{row.n_users.toLocaleString()}</td>
+                    {showLabelCols && (
+                      <>
+                        <td className="mono-num">{formatCountValue(row.n_labeled)}</td>
+                        <td className="mono-num">{formatCountValue(row.without_labels)}</td>
+                      </>
+                    )}
                     <td className="mono-num">
                       <span>{formatMetricValue(row.ndcg_at_10)}</span>
                       {hasCi && (
@@ -179,6 +210,17 @@ export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
                         </span>
                       )}
                     </td>
+                    {showDeltaCol && (
+                      <td className="mono-num">
+                        <span>{formatSignedMetricValue(row.ndcg_delta_vs_als)}</span>
+                        {hasDeltaCi && (
+                          <span className="lab-ci-sub">
+                            [{formatSignedMetricValue(row.delta_ci_low)},{' '}
+                            {formatSignedMetricValue(row.delta_ci_high)}]
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td className="mono-num">{formatMetricValue(row.recall_at_10)}</td>
                     <td className="mono-num">{formatMetricValue(row.hit_rate_at_10)}</td>
                     <td className="mono-num">{formatMetricValue(row.coverage_at_10)}</td>

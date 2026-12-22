@@ -2,8 +2,11 @@ import type { BenchmarkReport } from './reportSchema';
 
 function escapeCsvCell(value: string | number | null): string {
   if (value === null || value === undefined) return '';
-  let str = String(value);
-  // Protect against spreadsheet formula injection
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  let str = value;
+  // Protect string cells against spreadsheet formula injection without mangling numeric deltas.
   if (/^[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
@@ -22,9 +25,14 @@ export const CSV_HEADERS = [
   'model',
   'feedback_budget',
   'n_users',
+  'n_labeled',
+  'without_labels',
   'ndcg_at_10',
   'ndcg_ci_low',
   'ndcg_ci_high',
+  'ndcg_delta_vs_als',
+  'delta_ci_low',
+  'delta_ci_high',
   'recall_at_10',
   'hit_rate_at_10',
   'coverage_at_10',
@@ -51,9 +59,14 @@ export function buildResultsCsv(report: BenchmarkReport): string {
         row.model,
         row.feedback_budget,
         row.n_users,
+        row.n_labeled,
+        row.without_labels,
         row.ndcg_at_10,
         row.ndcg_ci_low,
         row.ndcg_ci_high,
+        row.ndcg_delta_vs_als,
+        row.delta_ci_low,
+        row.delta_ci_high,
         row.recall_at_10,
         row.hit_rate_at_10,
         row.coverage_at_10,

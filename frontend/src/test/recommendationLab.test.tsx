@@ -125,8 +125,115 @@ describe('Recommendation Lab schema validation & CSV export', () => {
     // Formula prefix escaped with leading apostrophe & comma quoted
     expect(lines[1]).toContain(",'=cmd|calc,");
     expect(lines[1]).toContain('"MovieLens, 32M"');
-    // Null metrics on row 2 (7 columns) remain empty strings, NOT zeros!
-    expect(lines[2]).toContain('custom_reranker_v2,5,500,,,,,,,,3,7.2');
+    // Null metrics on row 2 (12 optional/metric columns) remain empty strings, NOT zeros!
+    expect(lines[2]).toContain('custom_reranker_v2,5,500,,,,,,,,,,,,,3,7.2');
+  });
+
+  it('supports backward-compatible schema 1.0 reports without optional label or delta fields', () => {
+    const legacy = makeValidReport();
+    const res = validateBenchmarkReport(legacy);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.report.results[0].n_labeled).toBeNull();
+    expect(res.report.results[0].without_labels).toBeNull();
+    expect(res.report.results[0].ndcg_delta_vs_als).toBeNull();
+    expect(res.report.results[0].delta_ci_low).toBeNull();
+    expect(res.report.results[0].delta_ci_high).toBeNull();
+
+    render(<RecommendationLab onBackToDashboard={() => {}} initialReport={res.report} />);
+    expect(screen.queryByTestId('lab-labeled-count')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lab-unlabeled-count')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lab-delta-card')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('lab-results-table')).queryByText('ΔNDCG vs ALS'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('supports negative paired deltas, validates label/delta bounds, and exports negative numbers cleanly in CSV', () => {
+    const withOptionals = makeValidReport({
+      results: [
+        {
+          model: 'popularity',
+          feedback_budget: 5,
+          n_users: 500,
+          n_labeled: 460,
+          without_labels: 40,
+          ndcg_at_10: 0.12,
+          recall_at_10: 0.18,
+          hit_rate_at_10: 0.25,
+          coverage_at_10: 0.08,
+          diversity_at_10: 0.35,
+          latency_p50_ms: 2.1,
+          latency_p95_ms: 4.5,
+          ndcg_ci_low: 0.1,
+          ndcg_ci_high: 0.14,
+          ndcg_delta_vs_als: -0.042,
+          delta_ci_low: -0.068,
+          delta_ci_high: 0.005,
+        },
+        {
+          model: 'als',
+          feedback_budget: 5,
+          n_users: 500,
+          n_labeled: 460,
+          without_labels: 40,
+          ndcg_at_10: 0.162,
+          recall_at_10: 0.22,
+          hit_rate_at_10: 0.31,
+          coverage_at_10: 0.4,
+          diversity_at_10: 0.45,
+          latency_p50_ms: 9.0,
+          latency_p95_ms: 18.0,
+          ndcg_ci_low: 0.14,
+          ndcg_ci_high: 0.185,
+          ndcg_delta_vs_als: null,
+          delta_ci_low: null,
+          delta_ci_high: null,
+        },
+      ],
+    });
+
+    const validRes = validateBenchmarkReport(withOptionals);
+    expect(validRes.ok).toBe(true);
+    if (!validRes.ok) return;
+
+    // CSV must export negative numbers as raw numbers (-0.042), NOT formula-prefixed '-0.042!
+    const csv = buildResultsCsv(validRes.report);
+    expect(csv).toContain(',-0.042,-0.068,0.005,');
+    expect(csv).not.toContain("'-0.042");
+    expect(csv).toContain(',500,460,40,');
+
+    // UI distinguishes n_users, n_labeled, without_labels, and shows paired delta card + table values
+    render(<RecommendationLab onBackToDashboard={() => {}} initialReport={validRes.report} />);
+    expect(screen.getByTestId('lab-user-count')).toHaveTextContent('500');
+    expect(screen.getByTestId('lab-labeled-count')).toHaveTextContent('460');
+    expect(screen.getByTestId('lab-unlabeled-count')).toHaveTextContent('40');
+    expect(screen.getByTestId('lab-delta-card')).toBeInTheDocument();
+    const table = screen.getByTestId('lab-results-table');
+    expect(table).toHaveTextContent('-0.042');
+    expect(table).toHaveTextContent('[-0.068, +0.005]');
+
+    // Validation rejections
+    const labeledExceeds = makeValidReport();
+    Object.assign(labeledExceeds.results[0], { n_labeled: 501 });
+    expect(validateBenchmarkReport(labeledExceeds).ok).toBe(false);
+
+    const sumExceeds = makeValidReport();
+    Object.assign(sumExceeds.results[0], { n_labeled: 400, without_labels: 150 });
+    expect(validateBenchmarkReport(sumExceeds).ok).toBe(false);
+
+    const badDeltaRange = makeValidReport();
+    Object.assign(badDeltaRange.results[0], { ndcg_delta_vs_als: -1.2 });
+    expect(validateBenchmarkReport(badDeltaRange).ok).toBe(false);
+
+    const invertedDeltaCi = makeValidReport();
+    Object.assign(invertedDeltaCi.results[0], { delta_ci_low: 0.05, delta_ci_high: -0.02 });
+    expect(validateBenchmarkReport(invertedDeltaCi).ok).toBe(false);
+
+    const nonIntLabeled = makeValidReport();
+    Object.assign(nonIntLabeled.results[0], { n_labeled: 12.5 });
+    expect(validateBenchmarkReport(nonIntLabeled).ok).toBe(false);
   });
 });
 

@@ -51,6 +51,10 @@ npm --prefix frontend run dev
 - `evaluation_mode`：仅允许 `full_catalog`、`sampled_negatives`。
 - `results`：非空数组；每条 `(model, feedback_budget)` 组合必须唯一。
 - `model`：内置颜色与名称支持 `random`、`popularity`、`jaccard`、`tfidf_genres`、`tfidf_title_genres`、`als`；其余未知模型 ID 会优雅保留并分配稳定的可访问配色。
+- 可选用户口径字段（向后兼容，缺省按 `null` 处理）：
+  - `n_labeled`、`without_labels`：`null` 或非负整数，且各自 `<= n_users`、`n_labeled + without_labels <= n_users`。
+- 可选配对差异字段（向后兼容，缺省按 `null` 处理，支持负值）：
+  - `ndcg_delta_vs_als`、`delta_ci_low`、`delta_ci_high`：`null` 或 `[-1, 1]` 内有限数值，且 `delta_ci_low <= delta_ci_high`。
 - 比率类指标（`ndcg_at_10`、`recall_at_10`、`hit_rate_at_10`、`coverage_at_10`、`diversity_at_10`、`ndcg_ci_low`、`ndcg_ci_high`）：`null` 或 `[0, 1]` 内有限数值，且 `ndcg_ci_low <= ndcg_ci_high`。
 - 延迟指标（`latency_p50_ms`、`latency_p95_ms`）：`null` 或非负有限数值，且 `latency_p50_ms <= latency_p95_ms`。
 
