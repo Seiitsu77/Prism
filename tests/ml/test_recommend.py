@@ -4,8 +4,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.domains import recommend
-from backend.domains.catalog import Item
-from backend.domains.ranking import rank
+from backend.domains.media import Media, Provenance
+from backend.domains.ranking import Score, rank
+
+
+def Item(key, title, themes, length, prior):
+    field = "episodes" if key.startswith("anime:") else "minutes"
+    return Media(item_key=key, title=title, themes=themes, quality_prior=prior,
+                 provenance=Provenance("test"), **{field: length})
 
 
 class ContractTests(unittest.TestCase):
@@ -134,14 +140,15 @@ class SyntheticCandidateTests(unittest.TestCase):
             maximum=90,
             excluded={"movie:test:1"},
             limit=1,
-            score=lambda item: scores[item.item_key],
+            score=lambda item: Score(scores[item.item_key]),
         )
         self.assertEqual(hits[0]["score"], 0.6)
         self.assertEqual(hits[0]["evidence"], ["星空"])
 
     def test_non_finite_scores_never_returned(self):
         for value in (float("nan"), float("inf"), float("-inf")):
-            candidates = (Item("anime:test:a", "样本", (), 12, value),)
-            with self.subTest(value=value), patch("backend.domains.CATALOG", candidates):
+            candidates = (Item("anime:test:a", "样本", (), 12, 0.5),)
+            with self.subTest(value=value):
                 with self.assertRaises(ValueError):
-                    recommend(filters={"domain": "anime", "themes": []}, limit=1, excluded=[])
+                    rank(candidates, domain="anime", themes=set(), maximum=None,
+                         excluded=set(), limit=1, score=lambda item: Score(value))
