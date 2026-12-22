@@ -9,6 +9,8 @@ from typing import Any
 
 from app.schemas import LENGTH_FIELD, LIMIT_FIELD
 
+MODEL_VERSION = "fake-1"
+
 CATALOG: tuple[dict[str, Any], ...] = (
     {"item_key": "anime:demo:2", "title": "纸上迷宫", "score": 0.8, "themes": ["心理博弈"], "episodes": 12},
     {"item_key": "movie:demo:1", "title": "倒数第七步", "score": 0.9, "themes": ["心理博弈"], "minutes": 100},

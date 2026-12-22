@@ -1,0 +1,269 @@
+"""Table definitions for queries. docs/agent/database.md explains the design.
+
+The migrations are the source of truth for a real database. tests/integration/postgres checks that
+both agree.
+"""
+from __future__ import annotations
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Double,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    MetaData,
+    PrimaryKeyConstraint,
+    Table,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSON, JSONB, UUID
+
+metadata = MetaData(naming_convention={
+    "pk": "pk_%(table_name)s",
+    "fk": "fk_%(table_name)s_%(referred_table_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+})
+
+# domain:source:id. New domains need no migration; the API decides which ones it serves.
+ITEM_KEY = r"'^[a-z][a-z0-9_]*:[^:\s]+:\S+$'"
+
+
+def _now(name: str) -> Column:
+    return Column(name, DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+def _session() -> Column:
+    return Column("session_id", UUID(as_uuid=True), ForeignKey("sessions.id"), nullable=False)
+
+
+def _labels(name: str) -> Column:
+    return Column(name, ARRAY(Text), nullable=False, server_default=text("'{}'"))
+
+
+# Sessions and what happened in them
+
+sessions = Table(
+    "sessions", metadata,
+    Column("id", UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")),
+    # SHA-256 of the cookie, so a leaked table cannot be used to take over sessions.
+    Column("token_hash", Text, nullable=False, unique=True),
+    Column("state_version", Integer, nullable=False),
+    _now("created_at"),
+    _now("last_seen_at"),
+    CheckConstraint("state_version >= 0", name="state_version"),
+)
+
+recommendation_snapshots = Table(
+    "recommendation_snapshots", metadata,
+    _session(),
+    Column("snapshot_id", Text, nullable=False),
+    # Every write produces one list, so the current one is the one at the session's version.
+    Column("state_version", Integer, nullable=False),
+    Column("filters", JSONB, nullable=False),
+    Column("item_limit", Integer, nullable=False),
+    Column("engine", Text, nullable=False),
+    Column("model_version", Text),
+    _now("created_at"),
+    PrimaryKeyConstraint("session_id", "snapshot_id"),
+    UniqueConstraint("session_id", "state_version"),
+    CheckConstraint("state_version > 0", name="state_version"),
+)
+
+# What the server returned. This says nothing about whether anyone saw it: see impressions.
+snapshot_items = Table(
+    "snapshot_items", metadata,
+    Column("session_id", UUID(as_uuid=True), nullable=False),
+    Column("snapshot_id", Text, nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("item_key", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("score", Double, nullable=False),
+    Column("evidence", ARRAY(Text), nullable=False),
+    # Domain-specific fields, such as episodes or minutes.
+    Column("details", JSONB, nullable=False),
+    PrimaryKeyConstraint("session_id", "snapshot_id", "position"),
+    UniqueConstraint("session_id", "snapshot_id", "item_key"),
+    ForeignKeyConstraint(["session_id", "snapshot_id"],
+                         ["recommendation_snapshots.session_id", "recommendation_snapshots.snapshot_id"]),
+    CheckConstraint("position > 0", name="position"),
+    CheckConstraint(f"item_key ~ {ITEM_KEY}", name="item_key"),
+    # NaN sorts above infinity in PostgreSQL, so this rejects it too.
+    CheckConstraint("score > '-Infinity' AND score < 'Infinity'", name="score"),
+)
+
+interaction_events = Table(
+    "interaction_events", metadata,
+    _session(),
+    Column("event_id", Text, nullable=False),
+    # The version this event produced. It orders the events of a session.
+    Column("state_version", Integer, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("item_key", Text),
+    Column("title", Text),
+    Column("snapshot_id", Text),
+    Column("target_event_id", Text),
+    _now("created_at"),
+    PrimaryKeyConstraint("session_id", "event_id"),
+    UniqueConstraint("session_id", "state_version"),
+    # An event is undone at most once, and only within its own session.
+    UniqueConstraint("session_id", "target_event_id"),
+    ForeignKeyConstraint(["session_id", "target_event_id"],
+                         ["interaction_events.session_id", "interaction_events.event_id"]),
+    # Feedback is about an item that this session was actually given.
+    ForeignKeyConstraint(["session_id", "snapshot_id", "item_key"],
+                         ["snapshot_items.session_id", "snapshot_items.snapshot_id", "snapshot_items.item_key"]),
+    CheckConstraint(
+        "CASE WHEN action = 'undo' "
+        "THEN target_event_id IS NOT NULL AND num_nonnulls(item_key, title, snapshot_id) = 0 "
+        "ELSE action IN ('watched', 'like', 'save', 'skip') "
+        "AND target_event_id IS NULL AND num_nonnulls(item_key, title, snapshot_id) = 3 END",
+        name="shape"),
+)
+
+# Written only when a client reports that an item was on screen. No endpoint does so yet.
+impressions = Table(
+    "impressions", metadata,
+    Column("session_id", UUID(as_uuid=True), nullable=False),
+    Column("snapshot_id", Text, nullable=False),
+    Column("item_key", Text, nullable=False),
+    Column("visible_ms", Integer),
+    Column("exposed_at", DateTime(timezone=True)),
+    _now("received_at"),
+    PrimaryKeyConstraint("session_id", "snapshot_id", "item_key"),
+    ForeignKeyConstraint(["session_id", "snapshot_id", "item_key"],
+                         ["snapshot_items.session_id", "snapshot_items.snapshot_id", "snapshot_items.item_key"]),
+    CheckConstraint("visible_ms >= 0", name="visible_ms"),
+)
+
+idempotency_records = Table(
+    "idempotency_records", metadata,
+    _session(),
+    Column("kind", Text, nullable=False),
+    Column("key", Text, nullable=False),
+    # A hash, because a chat request contains what the user said.
+    Column("fingerprint", Text, nullable=False),
+    # The version answered with. The feedback of that moment is rebuilt from the events.
+    Column("state_version", Integer, nullable=False),
+    # JSON keeps the original key order. JSONB would not, and a replay should be identical.
+    Column("response", JSON, nullable=False),
+    _now("created_at"),
+    PrimaryKeyConstraint("session_id", "kind", "key"),
+    CheckConstraint("kind IN ('request', 'event')", name="kind"),
+)
+
+# Media catalogue
+
+media_items = Table(
+    "media_items", metadata,
+    Column("item_key", Text, primary_key=True),
+    Column("domain", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("external_id", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("original_title", Text),
+    _labels("alternative_titles"),
+    Column("description", Text),
+    _labels("genres"),
+    _labels("themes"),
+    _labels("tags"),
+    Column("creators", JSONB, nullable=False, server_default=text("'[]'")),
+    _labels("studios"),
+    Column("release_year", Integer),
+    Column("family_id", Text),
+    Column("quality_prior", Double),
+    Column("popularity", Double),
+    Column("rating_count", BigInteger),
+    Column("episodes", Integer),
+    Column("minutes", Integer),
+    _labels("platforms"),
+    Column("metadata_json", JSONB, nullable=False, server_default=text("'{}'")),
+    Column("provenance", JSONB, nullable=False),
+    Column("schema_version", Integer, nullable=False),
+    _now("created_at"),
+    _now("updated_at"),
+    # Each part is checked on its own, so that a key can only be split in one way.
+    CheckConstraint(r"item_key = domain || ':' || source || ':' || external_id AND domain ~ '^[a-z][a-z0-9_]*$' "
+                    r"AND source ~ '^[^:\s]+$' AND external_id ~ '^\S+$'", name="item_key"),
+    CheckConstraint("title <> ''", name="title"),
+    CheckConstraint("episodes > 0", name="episodes"),
+    CheckConstraint("minutes > 0", name="minutes"),
+    CheckConstraint("rating_count >= 0", name="rating_count"),
+    Index(None, "domain", "release_year"),
+    Index(None, "family_id"),
+    Index(None, "genres", postgresql_using="gin"),
+    Index(None, "themes", postgresql_using="gin"),
+)
+
+# Every upstream record behind an item, including the same work in other databases.
+media_sources = Table(
+    "media_sources", metadata,
+    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), nullable=False),
+    Column("source", Text, nullable=False),
+    Column("external_id", Text, nullable=False),
+    Column("url", Text),
+    Column("license", Text),
+    Column("content_hash", Text),
+    Column("retrieved_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("item_key", "source", "external_id"),
+    Index(None, "source", "external_id"),
+)
+
+# Read as: from_item_key has <relation> to_item_key, e.g. (season 2, "sequel_of", season 1).
+media_relations = Table(
+    "media_relations", metadata,
+    Column("from_item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE",
+                                             name="fk_media_relations_from"), nullable=False),
+    Column("to_item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE",
+                                           name="fk_media_relations_to"), nullable=False),
+    Column("relation", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    _now("created_at"),
+    PrimaryKeyConstraint("from_item_key", "to_item_key", "relation"),
+    CheckConstraint("from_item_key <> to_item_key", name="distinct"),
+    CheckConstraint("relation ~ '^[a-z][a-z_]*$'", name="relation"),
+    Index(None, "to_item_key"),
+)
+
+# Embeddings
+
+# One row per vector space. Vectors are only comparable within one of them.
+embedding_spaces = Table(
+    "embedding_spaces", metadata,
+    Column("embedding_model", Text, nullable=False),
+    Column("model_version", Text, nullable=False),
+    Column("embedding_dimension", Integer, nullable=False),
+    _now("created_at"),
+    PrimaryKeyConstraint("embedding_model", "model_version"),
+    UniqueConstraint("embedding_model", "model_version", "embedding_dimension", name="uq_embedding_spaces_dimension"),
+    CheckConstraint("embedding_dimension BETWEEN 1 AND 16000", name="embedding_dimension"),
+)
+
+media_embeddings = Table(
+    "media_embeddings", metadata,
+    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), nullable=False),
+    Column("embedding_model", Text, nullable=False),
+    Column("model_version", Text, nullable=False),
+    Column("embedding_dimension", Integer, nullable=False),
+    Column("content_hash", Text, nullable=False),
+    # No fixed dimension: no model has been chosen yet.
+    Column("embedding", Vector(), nullable=False),
+    _now("created_at"),
+    PrimaryKeyConstraint("item_key", "embedding_model", "model_version"),
+    ForeignKeyConstraint(
+        ["embedding_model", "model_version", "embedding_dimension"],
+        ["embedding_spaces.embedding_model", "embedding_spaces.model_version",
+         "embedding_spaces.embedding_dimension"]),
+    CheckConstraint("vector_dims(embedding) = embedding_dimension", name="embedding_dimension"),
+    # Cosine similarity with a zero vector is undefined.
+    CheckConstraint("vector_norm(embedding) > 0", name="embedding_norm"),
+)

@@ -1,4 +1,6 @@
+"""Set PRISM_TEST_STORAGE=postgres to run every test here against PostgreSQL instead of memory."""
 import itertools
+import os
 from collections import defaultdict
 
 import pytest
@@ -6,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.storage import InMemorySessionStore
 
 ROOT = "/api/v2/"
 
@@ -63,10 +66,31 @@ def error_code(response):
     return response.status_code, body["error"]["code"]
 
 
+@pytest.fixture(scope="session")
+def database():
+    if os.environ.get("PRISM_TEST_STORAGE", "memory") == "memory":
+        yield None
+        return
+    from app.db import make_engine
+    from app.db.testing import temporary_database
+    with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
+        engine = make_engine(url)
+        yield engine
+        engine.dispose()
+
+
 @pytest.fixture
-def make_app():
+def store(database):
+    if database is None:
+        return InMemorySessionStore()
+    from app.storage.postgres import PostgreSQLSessionStore
+    return PostgreSQLSessionStore(database)
+
+
+@pytest.fixture
+def make_app(store):
     def build(**overrides):
-        return create_app(Settings(), **overrides)
+        return create_app(Settings(), store=store, **overrides)
     return build
 
 

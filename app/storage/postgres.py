@@ -1,0 +1,203 @@
+"""Sessions in PostgreSQL. They survive restarts and can be shared by several processes.
+
+`load` and `commit` are separate short transactions. Nothing stays open in between, where a model
+may take seconds to answer. `commit` therefore repeats every check while holding the session row.
+
+Reads are bound to the version they start from. History only grows, so a write that lands between
+two queries of a load cannot mix two versions.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import Connection, Engine, exists, func, insert, select, update
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+from app.db.connection import check_ready
+from app.db.tables import (
+    idempotency_records,
+    interaction_events,
+    recommendation_snapshots,
+    sessions,
+    snapshot_items,
+)
+from app.errors import IdempotencyConflict, StaleState, StorageUnavailable
+from app.schemas import ITEM_MODEL, parse_filters
+from app.session import Answer, EngineSource, FeedbackEvent, SessionState, Snapshot, item_to_wire
+from app.storage.base import Loaded, RequestKey, Write, new_token
+
+logger = logging.getLogger("prism.storage")
+
+# How precisely `last_seen_at` is kept, so that reading does not mean writing every time.
+_TOUCH_EVERY = timedelta(minutes=5)
+_ITEM_COLUMNS = ("item_key", "title", "score", "evidence")
+_EVENT_COLUMNS = [interaction_events.c[name] for name in (
+    "event_id", "action", "item_key", "title", "snapshot_id", "target_event_id", "state_version", "created_at")]
+
+
+class PostgreSQLSessionStore:
+    def __init__(self, engine: Engine, *, ttl: timedelta = timedelta(days=30)) -> None:
+        self._engine = engine
+        self._ttl = ttl
+
+    def create(self) -> str:
+        with _available(), self._engine.begin() as db:
+            token, _ = _new_session(db, version=0)
+            return token
+
+    def load(self, token: str | None, key: RequestKey | None = None,
+             snapshot_id: str | None = None) -> Loaded | None:
+        if not token:
+            return None
+        with _available():
+            with self._engine.begin() as db:
+                idle = func.now() - sessions.c.last_seen_at
+                row = db.execute(select(
+                    sessions.c.id, sessions.c.state_version, (idle > _TOUCH_EVERY).label("touch"),
+                ).where(*self._owned_by(token))).one_or_none()
+                if row is None:
+                    return None
+                loaded = Loaded(
+                    _state(db, row.id, row.state_version),
+                    _original(db, row.id, key) if key else None,
+                    _snapshot(db, row.id, recommendation_snapshots.c.snapshot_id == snapshot_id)
+                    if snapshot_id else None,
+                )
+            if row.touch:
+                with self._engine.begin() as db:
+                    db.execute(update(sessions).where(sessions.c.id == row.id).values(last_seen_at=func.now()))
+            return loaded
+
+    def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
+        with _available(), self._engine.begin() as db:
+            if token is None:
+                token, session_id = _new_session(db, write.state.version)
+            else:
+                row = db.execute(select(sessions.c.id, sessions.c.state_version)
+                                 .where(*self._owned_by(token)).with_for_update()).one_or_none()
+                if row is None:
+                    raise StaleState()  # Expired since it was loaded.
+                session_id = row.id
+                if (original := _original(db, session_id, write.key)) is not None:
+                    return token, original
+                if row.state_version != write.base_version:
+                    raise StaleState()
+                db.execute(update(sessions).where(sessions.c.id == session_id)
+                           .values(state_version=write.state.version, last_seen_at=func.now()))
+            if write.state.version != write.base_version:
+                _insert_snapshot(db, session_id, write.state)
+                if write.event:
+                    db.execute(insert(interaction_events).values(
+                        session_id=session_id, **{c.name: getattr(write.event, c.name) for c in _EVENT_COLUMNS}))
+            db.execute(insert(idempotency_records).values(
+                session_id=session_id, kind=write.key.kind, key=write.key.id, fingerprint=write.key.fingerprint,
+                state_version=write.state.version, response=write.answer.body))
+        return token, write.answer
+
+    def history(self, token: str) -> list[FeedbackEvent]:
+        with _available(), self._engine.begin() as db:
+            rows = db.execute(select(*_EVENT_COLUMNS).join(sessions).where(*self._owned_by(token))
+                              .order_by(interaction_events.c.state_version))
+            return [FeedbackEvent(**row._mapping) for row in rows]
+
+    def check(self) -> None:
+        check_ready(self._engine)
+
+    def close(self) -> None:
+        self._engine.dispose()
+
+    def _owned_by(self, token: str) -> tuple[Any, ...]:
+        return sessions.c.token_hash == _hash(token), sessions.c.last_seen_at > func.now() - self._ttl
+
+
+@contextmanager
+def _available() -> Iterator[None]:
+    """Connection loss, lock waits and timeouts are outages. Anything else is a bug and stays a 500."""
+    try:
+        yield
+    except (OperationalError, InterfaceError, PoolTimeout) as exc:
+        # Type only: driver messages can include the statement and its values.
+        logger.error("PostgreSQL unavailable: %s", type(getattr(exc, "orig", None) or exc).__name__)
+        raise StorageUnavailable() from None
+
+
+def _hash(token: str) -> str:
+    # The token is 256 random bits, so a plain hash cannot be guessed back.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _new_session(db: Connection, version: int) -> tuple[str, UUID]:
+    token = new_token()
+    return token, db.execute(insert(sessions).values(token_hash=_hash(token), state_version=version)
+                             .returning(sessions.c.id)).scalar_one()
+
+
+def _state(db: Connection, session_id: UUID, version: int) -> SessionState:
+    if version == 0:
+        return SessionState()
+    current = _snapshot(db, session_id, recommendation_snapshots.c.state_version == version)
+    return SessionState(version, current, _active(db, session_id, version))
+
+
+def _active(db: Connection, session_id: UUID, version: int) -> tuple[FeedbackEvent, ...]:
+    """Feedback that was in effect at `version`. The history only grows, so this never changes."""
+    event, undo = interaction_events, interaction_events.alias("undo")
+    undone = exists().where(undo.c.session_id == session_id, undo.c.target_event_id == event.c.event_id,
+                            undo.c.state_version <= version)
+    rows = db.execute(select(*_EVENT_COLUMNS).where(
+        event.c.session_id == session_id, event.c.state_version <= version, event.c.action != "undo", ~undone,
+    ).order_by(event.c.state_version))
+    return tuple(FeedbackEvent(**row._mapping) for row in rows)
+
+
+def _original(db: Connection, session_id: UUID, key: RequestKey) -> Answer | None:
+    record, event = idempotency_records.c, interaction_events.c
+    row = db.execute(select(record.fingerprint, record.state_version, record.response).where(
+        record.session_id == session_id, record.kind == key.kind, record.key == key.id)).one_or_none()
+    if row is None:
+        if key.kind == "event" and db.execute(select(event.event_id).where(
+                event.session_id == session_id, event.event_id == key.id)).first():
+            raise IdempotencyConflict()  # Taken by an event that a chat turn created.
+        return None
+    if row.fingerprint != key.fingerprint:
+        raise IdempotencyConflict()
+    return Answer(row.response, _active(db, session_id, row.state_version))
+
+
+def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
+    row = db.execute(select(recommendation_snapshots).where(
+        recommendation_snapshots.c.session_id == session_id, which)).one_or_none()
+    if row is None:
+        return None
+    filters = parse_filters(row.filters)
+    items = db.execute(select(snapshot_items).where(
+        snapshot_items.c.session_id == session_id, snapshot_items.c.snapshot_id == row.snapshot_id,
+    ).order_by(snapshot_items.c.position))
+    return Snapshot(
+        row.snapshot_id, filters,
+        tuple(ITEM_MODEL[filters.domain].model_validate(
+            {name: getattr(item, name) for name in _ITEM_COLUMNS} | item.details) for item in items),
+        row.item_limit, EngineSource(row.engine, row.model_version),
+    )
+
+
+def _insert_snapshot(db: Connection, session_id: UUID, state: SessionState) -> None:
+    snapshot = state.current
+    ids = {"session_id": session_id, "snapshot_id": snapshot.snapshot_id}
+    db.execute(insert(recommendation_snapshots).values(
+        **ids, state_version=state.version, filters=snapshot.filters.to_wire(), item_limit=snapshot.limit,
+        engine=snapshot.source.name, model_version=snapshot.source.model_version))
+    rows = []
+    for position, item in enumerate(snapshot.items, start=1):
+        wire = item_to_wire(item)
+        rows.append(ids | {"position": position} | {name: wire.pop(name) for name in _ITEM_COLUMNS}
+                    | {"details": wire})
+    if rows:
+        db.execute(insert(snapshot_items), rows)

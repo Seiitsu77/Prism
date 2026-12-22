@@ -53,6 +53,10 @@ class EngineUnavailable(ServiceUnavailable):
     """The recommendation engine failed or broke its output contract."""
 
 
+class StorageUnavailable(ServiceUnavailable):
+    """The database is down, overloaded or too slow. Nothing was written, or a retry will tell."""
+
+
 def _envelope(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status, headers)
 
