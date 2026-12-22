@@ -1,3 +1,54 @@
+# Phase 2.3B · 推荐质量诊断与改进
+
+起点 `96a5d8b`。先查工作区和分支，执行 `git fetch origin` 与 `git merge --ff-only origin/main`，无本地变更。协议先于实验冻结在 `a0398cb`。真实实验使用干净代码 `730bd3ddcd3271fc4d710c11632e4b02a5b182a5`。生产排序、应用、前端与既有 2.2 和 2.3A 源码及结果保持不变。未调用测试集评估或重新训练 RecVAE。
+
+## 复核修复 · 默认 pytest 收集
+
+诊断报告测试现为 `tests/ml/diagnostics/test_diagnostics_report.py`，文件内容未变。研究套件保留原有模块名。默认导入方式可以同时收集两个模块。研究环境缺少 pytest，在 `ml/raw/v23` 中执行 `python -m pip install pytest==9.2.0` 和 `python -m pip check`。未修改算法、冻结协议或实测结果，未重跑全量实验。
+
+- `python -m pytest -q tests/ml` 通过 71 项测试和 1,567 项子测试。
+- `python -S -m unittest discover -s tests/ml` 通过 40 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v` 分别通过 8、12、11 项。
+- `python scripts/check_scope.py` 通过。无需接口变更。
+
+## 完成范围与架构
+
+- `ml/diagnostics/__init__.py` 和 `__main__.py` 提供独立验证 CLI、全量人口检查和本地 MLflow。先剔除测试用户再建样本，支持合成、开发与全量模式。聚合报告保留 schema 1.0 与双 ALS 参考。
+- `ml/diagnostics/experiment.py` 管理 19 种配置、验证权重比较、共享表示与资源测量。2.3A 的 SQLite 缓存只读，按模型修订、配方和输入摘要复用，新增向量留在忽略目录。未下载新数据或元数据，无研究数据导入应用。
+- `ml/diagnostics/models.py` 实现字段消融、最大相似度、Top-2、双中心、纯内容 RRF 及含热度的两种融合。内容与使用人群统计的模型在每行显式区分。
+- `ml/diagnostics/metrics.py` 从相同全目录分数计算原版前十和精确前 200，按用户核对前缀。只在取出候选后使用标签。以完整目标集计算三种深度的召回、命中、Oracle、重排空间和热度分组诊断。
+- `tests/ml/diagnostics/test_diagnostics.py` 与 `test_diagnostics_report.py` 覆盖 600 组全排序差分、遮蔽与分母、稀疏画像、融合、缓存隔离、指标兼容和本地跟踪。文档包括 [冻结协议](phase23b_protocol.md)、[复现和字段](phase23b_runbook.md)、[聚合实测及诊断](phase23b_results.md)和本文件。
+
+## 执行记录
+
+Windows PowerShell，依赖及环境变量见复现文档。先跑合成测试再做开发和全量。开发用时 66.53 秒、工作集峰值 5,237.48 MiB。全量开始前可用约 15 GiB RAM、14 GiB 显存，估计耗时 7–12 分钟。两次真实运行使用既有本地 MovieLens 32M 及 BGE-M3 文件。
+
+```powershell
+$py = ".\ml\raw\v23\Scripts\python.exe"
+& $py -m pip check
+& $py -m unittest discover -s tests/ml/diagnostics -v
+& $py -u -m ml.diagnostics --mode synthetic
+& $py -u -m ml.diagnostics --mode development
+& $py -u -m ml.diagnostics --mode full
+& $py -S -m unittest discover -s tests/ml
+& $py -m unittest discover -s tests/ml/benchmark -v
+& $py -m unittest discover -s tests/ml/research -v
+& $py -m unittest discover -s tests/ml/diagnostics -v
+& $py scripts/check_scope.py
+git diff --check 96a5d8b
+git diff --exit-code 96a5d8b -- backend ml/benchmark ml/research tests/ml/benchmark tests/ml/research docs/ml/phase23_protocol.md docs/ml/phase23_results.md docs/ml/phase23_runbook.md docs/ml/benchmark_protocol.md
+```
+
+- 40 项标准库 ML、8 项 2.2、12 项 2.3A、11 项 2.3B 最终全部通过，共 71 项。pip check、范围、差异和旧路径检查通过。使用 Get-FileHash 前后核对上期三个向量缓存，SHA-256 未变。
+- 默认沙箱的 PowerShell 启动曾报 CreateProcessWithLogonW 错误 3，使用获批的工作区命令继续。新增报告测试首轮把分组计数字段 `targets` 误报为用户级标签。已限定只接受热度分组路径中的非负整数，其他路径和数组仍拒绝。仅修复测试，实验代码未变。
+- 合成 run `17b8a7364ff2408b808f9c79c5d8edd8` 仅验流程。真实开发与全量各 95 行，核对每份报告 3,666 个数值、MLflow 副本及 150 项上期基线字段。全量 517.56 秒，工作集峰值 5,567.23 MiB。原 BGE 主档 NDCG@10 为 0.03018，逐项最大值 0.06665。25% 语义混合得分 0.25313，比热度高 0.02877，但前十曝光仍全部在最热门的 1% 影片内。混合 RRF 降至 0.17299。
+
+## 限制与集成
+
+- 当前分支上的 `frontend/src/lab/reportSchema.ts` 用 `node --input-type=module -` 实测可解析 95 行和协议、划分及参考模型。它不会保留新增深度指标。请前端在导入和导出时保留三档 Recall、HitRate、Oracle、重排空间和区间，展示不同热度组的分母，区分理论上限与实测分数。无需修改共享契约或生产 API。
+- 结果限于已记录的电影正例和同一验证人群，不能将调参收益外推到独立测试、动漫或在线业务。下一轮优先验证兴趣聚合与热度的独立贡献，预先固定对照、分层和选模方式，另行确定独立确认方案。仍须单独评审任何应用接入。
+
+
 # Phase 2.3A · 有限反馈下的推荐研究
 
 本轮基线为 `e0bc20f`。工作区干净，通过 `git fetch origin`、`git merge --ff-only origin/main` 和 `git merge-base --is-ancestor e0bc20f HEAD` 确认起点。先提交[冻结协议](phase23_protocol.md) `d4d4837`，真实实验使用 `d5a9d2628f4be5d76cceb083195df97ef4769740`，测试和交接见 `fc83ef4`。无生产模型替换。2.2 真实测试集未重新评估，也未新建确认集。
