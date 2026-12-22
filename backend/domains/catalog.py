@@ -1,23 +1,37 @@
-"""Synthetic Phase 1 catalogue. No file, network or training dependencies."""
+"""Only synthetic records are installed in the public demo catalog."""
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import fields
+from typing import Protocol
 
-
-@dataclass(frozen=True)
-class Item:
-    item_key: str
-    title: str
-    themes: tuple[str, ...]
-    length: int | None  # episodes for anime, minutes for movies
-    prior: float
-
-    @property
-    def domain(self) -> str:
-        return self.item_key.partition(":")[0]
+from .media import Media, Provenance, TEXT_FIELDS, split_key
 
 
-CATALOG = (
-    Item("anime:demo:2", "纸上迷宫", ("心理博弈",), length=12, prior=0.8),
-    Item("movie:demo:1", "倒数第七步", ("心理博弈",), length=100, prior=0.9),
-    Item("movie:demo:2", "弈局尽头", ("心理博弈",), length=100, prior=0.8),
+class CatalogProvider(Protocol):
+    def __call__(self) -> Iterable[Media]: ...
+
+
+class SyntheticCatalogAdapter:
+    """Internal synthetic input uses the schema's constructor fields."""
+
+    def normalize(self, row: dict, *, snapshot: str) -> Media:
+        allowed = {f.name for f in fields(Media) if f.init} - {"provenance"}
+        if not isinstance(row, dict) or row.keys() - allowed:
+            raise ValueError("invalid synthetic fields")
+        if not {"item_key", "title"} <= row.keys():
+            raise ValueError("missing item key or title")
+        if split_key(row["item_key"])[1] not in {"demo", "synthetic", "test"}:
+            raise ValueError("expected synthetic source")
+        return Media(**row, provenance=Provenance(snapshot, TEXT_FIELDS))
+
+
+CATALOG = tuple(
+    SyntheticCatalogAdapter().normalize(
+        {**row, "themes": ["心理博弈"]}, snapshot="phase-1"
+    )
+    for row in (
+        dict(item_key="anime:demo:2", title="纸上迷宫", episodes=12, quality_prior=0.8),
+        dict(item_key="movie:demo:1", title="倒数第七步", minutes=100, quality_prior=0.9),
+        dict(item_key="movie:demo:2", title="弈局尽头", minutes=100, quality_prior=0.8),
+    )
 )

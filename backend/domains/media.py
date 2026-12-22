@@ -1,0 +1,150 @@
+"""Validated internal catalog records. No wire-format or storage dependencies."""
+
+import json
+import re
+import unicodedata
+from dataclasses import asdict, dataclass, field
+from math import isfinite
+from typing import Literal
+
+Domain = Literal["anime", "movie", "tv", "game"]
+TEXT_FIELDS = (
+    "title", "original_title", "alternative_titles", "themes", "genres", "tags",
+    "description",
+)
+
+
+def clean(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("expected text")
+    value.encode("utf-8")  # Reject unpaired surrogates from escaped JSON input.
+    return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
+def required(value: str) -> str:
+    value = clean(value)
+    if not value:
+        raise ValueError("empty text")
+    return value
+
+
+def labels(values: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("expected a list of labels")
+    return tuple(sorted({required(v) for v in values}))
+
+
+def split_key(key: str) -> tuple[str, str, str]:
+    if not isinstance(key, str) or len(key) > 128 or not re.fullmatch(
+        r"(anime|movie|tv|game):[a-z0-9_-]+:[^:\s]+", key
+    ):
+        raise ValueError("invalid media key")
+    key.encode("utf-8")
+    domain, source, external_id = key.split(":")
+    return domain, source, external_id
+
+
+@dataclass(frozen=True)
+class Provenance:
+    snapshot: str
+    semantic_fields: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "snapshot", required(self.snapshot))
+        fields = labels(self.semantic_fields)
+        if set(fields) - set(TEXT_FIELDS):
+            raise ValueError("unsupported semantic field")
+        object.__setattr__(self, "semantic_fields", fields)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Media:
+    item_key: str
+    title: str
+    provenance: Provenance
+    domain: Domain = field(init=False)
+    source: str = field(init=False)
+    external_id: str = field(init=False)
+    original_title: str | None = None
+    alternative_titles: tuple[str, ...] = ()
+    description: str | None = None
+    genres: tuple[str, ...] = ()
+    themes: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+    creators: tuple[str, ...] = ()
+    studios: tuple[str, ...] = ()
+    release_year: int | None = None
+    family_id: str | None = None
+    relations: tuple[str, ...] = ()
+    quality_prior: float | None = None
+    popularity: float | None = None
+    rating_count: int | None = None
+    episodes: int | None = None
+    minutes: int | None = None
+    platforms: tuple[str, ...] = ()
+    metadata_json: str | None = None
+    semantic_text: str | None = field(init=False)
+    schema_version: int = field(default=1, init=False)
+
+    def __post_init__(self):
+        domain, source, external_id = split_key(self.item_key)
+        if source == "movielens":
+            raise ValueError("research-only source")
+        object.__setattr__(self, "domain", domain)
+        object.__setattr__(self, "source", source)
+        object.__setattr__(self, "external_id", external_id)
+        if not isinstance(self.provenance, Provenance):
+            raise ValueError("provenance required")
+        object.__setattr__(self, "title", required(self.title))
+        for name in ("description", "original_title", "family_id"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, clean(value) or None)
+        for name in ("alternative_titles", "genres", "themes", "tags", "creators",
+                     "studios", "relations", "platforms"):
+            object.__setattr__(self, name, labels(getattr(self, name)))
+        for key in self.relations:
+            split_key(key)
+        for name in ("release_year", "episodes", "minutes", "rating_count"):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError(f"invalid {name}")
+        if self.release_year is not None and not 1 <= self.release_year <= 9999:
+            raise ValueError("invalid release year")
+        if self.episodes is not None and domain not in ("anime", "tv"):
+            raise ValueError("episodes not applicable")
+        if self.minutes is not None and domain == "game":
+            raise ValueError("runtime not applicable")
+        for name in ("quality_prior", "popularity"):
+            value = getattr(self, name)
+            if value is not None and (
+                type(value) not in (float, int) or not isfinite(value) or value < 0
+            ):
+                raise ValueError(f"invalid {name}")
+        if self.quality_prior is not None and self.quality_prior > 1:
+            raise ValueError("prior must be in [0, 1]")
+        if self.metadata_json is not None:
+            if not isinstance(self.metadata_json, str):
+                raise ValueError("expected JSON text")
+            data = json.loads(self.metadata_json)
+            if not isinstance(data, dict):
+                raise ValueError("expected metadata object")
+            canonical = json.dumps(data, sort_keys=True, allow_nan=False)
+            object.__setattr__(self, "metadata_json", canonical)
+        object.__setattr__(self, "semantic_text", build_semantic_text(self))
+
+    def record(self) -> dict:
+        return asdict(self)
+
+
+def build_semantic_text(item: Media) -> str | None:
+    """Stable field order. Neither input records nor free-form JSON grant permission."""
+    lines = []
+    for name in TEXT_FIELDS:
+        if name not in item.provenance.semantic_fields:
+            continue
+        value = getattr(item, name)
+        if value:
+            text = value if isinstance(value, str) else " | ".join(value)
+            lines.append(f"{name}: {text}")
+    return "\n".join(lines) or None

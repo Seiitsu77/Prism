@@ -1,7 +1,9 @@
 """Synchronous entry point for the v2 API."""
 
-from .catalog import CATALOG
-from .ranking import LENGTH_FIELDS, rank
+from .catalog import CATALOG, CatalogProvider
+from .ranking import (
+    LENGTH_FIELDS, CandidateRetriever, RerankingStrategy, ScoringStrategy, prior, rank, scan,
+)
 
 __all__ = ["recommend"]
 
@@ -14,6 +16,22 @@ def _strings(values: list[str], name: str) -> set[str]:
 
 def recommend(*, filters: dict, limit: int, excluded: list[str]) -> list[dict]:
     """Rank one domain without retaining user state. Invalid inputs raise ValueError."""
+    return recommend_from(
+        catalog=lambda: CATALOG, filters=filters, limit=limit, excluded=excluded
+    )
+
+
+def recommend_from(
+    *,
+    catalog: CatalogProvider,
+    filters: dict,
+    limit: int,
+    excluded: list[str],
+    retrieve: CandidateRetriever = scan,
+    score: ScoringStrategy = prior,
+    rerank: RerankingStrategy | None = None,
+) -> list[dict]:
+    """Internal composition point. Do not pass strategies over the public API."""
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be an integer in [1, 50]")
     if not isinstance(filters, dict):
@@ -28,11 +46,15 @@ def recommend(*, filters: dict, limit: int, excluded: list[str]) -> list[dict]:
     if cap in filters and (type(maximum) is not int or maximum <= 0):
         raise ValueError(f"{cap} must be a positive integer")
 
+    themes = _strings(filters.get("themes"), "themes")
+    exclusions = _strings(excluded, "excluded")
     return rank(
-        CATALOG,
+        retrieve(catalog, domain),
         domain=domain,
-        themes=_strings(filters.get("themes"), "themes"),
+        themes=themes,
         maximum=maximum,
-        excluded=_strings(excluded, "excluded"),
+        excluded=exclusions,
         limit=limit,
+        score=score,
+        rerank=rerank,
     )

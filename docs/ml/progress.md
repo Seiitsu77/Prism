@@ -1,3 +1,65 @@
+# Phase 2.1 · 统一媒体记录、离线适配与评估
+
+分支 `feature/recommendation` 从 `8c00b14` 干净快进至 `origin/main` 的 `7d3029e`。已确认集成提交在当前历史中。本阶段只推送本功能分支。
+
+## 完成功能与架构
+
+- 冻结并校验 Media，统一四个内部频道的来源键、可选字段、版本和来源快照。v2 仍只公开动漫和电影，演示三部作品与排除行为不变。运行时不导入离线包，没有数据库或训练依赖。
+- 提供四个本地适配器、坏行和重复键诊断、同一文件的断点重放。外部字段默认不生成语义文本。MovieLens 仅接受研究电影表，拒绝个人记录，不接入应用目录。
+- 将目录、召回、硬约束、评分和重排分开。默认按先验分数排序，可独立选择结构化标签相似度与系列去重。统一语义检索是可选候选来源。保留独立的内容、ALS、稠密检索、在线学习及混合实验，不预设赢家或权重。
+- 两个频道各用 20 个合成候选和 4 个合成案例，对固定先验、Jaccard、仅标签消融分别回放 0/1/3/5/10 条可见反馈。检测支持集泄漏、重复输出和越界候选，输出 NDCG@10、Recall@10、覆盖率和空结果率。
+
+## 变更文件
+
+| 目录 | 文件 |
+| --- | --- |
+| backend/domains/ | `media.py`、`catalog.py`、`ranking.py`、`__init__.py` |
+| ml/ | `__init__.py`、`adapters.py`、`ingest.py`、`evaluate.py`、`requirements.txt` |
+| tests/ml/ | `test_media.py`、`test_adapters.py`、`test_evaluate.py`、`test_recommend.py` |
+| docs/ml/ | `schema.md`、`data_sources.md`、`offline-experiments.md`、`progress.md` |
+
+## 复现与验证
+
+环境为 Windows PowerShell 下的独立 `ml/.venv`，Python 3.13.15。已有环境未带 pip，只有集成测试需安装 API 开发依赖。以下同步命令仅记录开始时的操作，验收测试无需再次快进。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch --no-tags --no-recurse-submodules origin main:refs/remotes/origin/main feature/recommendation:refs/remotes/origin/feature/recommendation
+git merge-base --is-ancestor HEAD origin/main
+git merge-base --is-ancestor origin/feature/recommendation origin/main
+git merge-base --is-ancestor 7d3029e origin/main
+git merge --ff-only origin/main
+git merge-base --is-ancestor 7d3029e HEAD
+$env:Path = "$PWD\ml\.venv\Scripts;$env:Path"
+python -m ensurepip
+python -m pip install --disable-pip-version-check -r app/requirements-dev.txt
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -S -m unittest discover -s tests/ml -v
+python -m pytest -q -p no:cacheprovider tests/agent tests/api tests/integration
+python -m pytest -q -p no:cacheprovider tests/ml tests/agent tests/api tests/integration
+$first = python -S -m ml.evaluate
+$second = python -S -m ml.evaluate
+if ($LASTEXITCODE -ne 0 -or !$first -or $first -cne $second) { throw 'Benchmark failed' }
+python scripts/check_scope.py
+git diff --cached --check
+git diff --cached --stat
+git diff --check origin/main...HEAD
+```
+
+- 禁用 site 加载后 27 项 ML 单测通过，包含原有六步推荐结果与新增本地 CLI 进程测试。助手、API、跨频道集成测试独立运行 431 项通过。合并测试集共 458 项和 54 个子测试通过，包含模拟与本地 domains 引擎。没有运行浏览器或外部模型。
+- 两个独立 Python 进程的基准 JSON 完全相同。范围检查通过。实际差异仍由集成负责人复核。
+- 异常与警告：首次沙箱启动 PowerShell 出现 CreateProcessWithLogonW 错误 3，获准在沙箱外执行。FastAPI 的 TestClient 引入 Starlette 关于 httpx 的弃用警告，依赖调整交给 API 团队。测试未失败。TMDB 完整条款页面未能访问，未据此推断许可。
+
+## 限制、集成要求与下一步
+
+1. 当前无需改动共享契约。API 继续调用原入口，负责用户身份、已看排除、撤销与去重。系列筛选默认关闭。请集成负责人确认未来多主题规则、来源授权清单和重排时的顺序契约。
+2. [内部模式和本地转换命令](schema.md)列出 PostgreSQL 表与 pgvector 接口建议。数据库由 Claude Code 团队负责。断点需调用方验证不可变文件与快照，当前不保存进度，不做数据库写入。
+3. [来源台账](data_sources.md)按用途列出权限和未知项。只用合成输入验证格式，未验证全量上游文件、真实相关性和生产性能。无外部数据、模型权重或凭据进入提交。
+4. 下一步先做字段和用途审查，冻结用户、时间、候选及反馈预算，再按[实验设计](offline-experiments.md)逐通道比较、逐路消融，验证跨域迁移，在验证集确定权重并独立报告测试结果。本轮没有生成向量、训练 ALS、更新真实用户偏好或部署模型。
+
+---
+
 # Phase 1 · 推荐引擎进展
 
 分支 `feature/recommendation`，起始 HEAD 与 `origin/main` 均为 `3808810`，初始工作区干净。只改动本分支负责的四个目录。未下载数据、读取旧模型、训练或调用外部模型。
