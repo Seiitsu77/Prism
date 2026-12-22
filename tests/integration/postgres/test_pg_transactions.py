@@ -91,6 +91,25 @@ def test_a_write_waits_for_the_one_before_it(boot, browser, sql, second, status)
         assert other.content == winner.content
 
 
+def test_a_copy_stored_between_two_reads_of_another_is_recognised(boot, browser):
+    """Stores the first copy right after the second one has looked for it and found nothing."""
+    app = boot()
+    late = browser(app)
+    late.chat("想看心理博弈类电影")
+    first, stored = browser(boot(), late), []
+
+    def overlap(connection, cursor, statement, *_):
+        if not stored and "FROM idempotency_records" in statement:
+            stored.append(None)
+            stored[0] = tap(first, "tap")
+
+    sa_event.listen(app.state.database, "after_cursor_execute", overlap)
+    answer = tap(late, "tap")
+    assert (stored[0].status_code, answer.status_code) == (200, 200), answer.text
+    assert answer.content == stored[0].content
+    assert late.session().json()["state_version"] == 2
+
+
 def test_no_transaction_stays_open_while_the_model_thinks(boot, browser, sql):
     observed = []
 

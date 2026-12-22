@@ -57,7 +57,10 @@ class PostgreSQLSessionStore:
         if not token:
             return None
         with _available():
-            with self._engine.begin() as db:
+            # All reads see the same moment. Otherwise a copy of this request that is stored in between
+            # would be half visible, and look like a different use of its id.
+            snapshot = self._engine.execution_options(isolation_level="REPEATABLE READ")
+            with snapshot.begin() as db:
                 idle = func.now() - sessions.c.last_seen_at
                 row = db.execute(select(
                     sessions.c.id, sessions.c.state_version, (idle > _TOUCH_EVERY).label("touch"),

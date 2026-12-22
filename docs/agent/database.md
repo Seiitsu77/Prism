@@ -180,4 +180,4 @@ app\.venv\Scripts\python -m pytest tests\integration\postgres
 $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_STORAGE
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 78 项会跳过，只剩一项数据库不可用的测试会运行。
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 79 项会跳过，只剩一项数据库不可用的测试会运行。
