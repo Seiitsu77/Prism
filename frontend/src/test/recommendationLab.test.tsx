@@ -125,8 +125,8 @@ describe('Recommendation Lab schema validation & CSV export', () => {
     // Formula prefix escaped with leading apostrophe & comma quoted
     expect(lines[1]).toContain(",'=cmd|calc,");
     expect(lines[1]).toContain('"MovieLens, 32M"');
-    // Null metrics on row 2 (n_labeled, without_labels, ndcg, ci_low, ci_high, delta_als, ci_low, ci_high, delta_ref, ci_low, ci_high, recall, hit, cov, div) remain empty strings, NOT zeros!
-    expect(lines[2]).toContain('custom_reranker_v2,,,5,500,,,,,,,,,,,,,,,,3,7.2');
+    // Null metrics on row 2 (includes Phase 2.3B optional retrieval/ranking columns) remain empty strings, NOT zeros!
+    expect(lines[2]).toContain('custom_reranker_v2,,,5,500,,,,,,,,,,,,,,,,,,,,,,,,,3,7.2');
   });
 
   it('supports backward-compatible schema 1.0 reports without optional label or delta fields', () => {

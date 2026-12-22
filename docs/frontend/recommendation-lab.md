@@ -83,3 +83,29 @@ npm --prefix frontend run dev
   - 参考比值 `model NDCG@10 / reference NDCG@10` 仅在同一报告、同一预算、人数一致且参考分 `> 0` 时计算。
   - 训练耗时等资源指标按模型去重展示，绝不跨反馈预算求和。
   - 验证集（`validation`）持续提示 `Validation split — not final test results.`。
+
+## Recommendation Lab 3.0（Phase 2.3B）召回与排序诊断扩展
+
+继续保持 `schema_version: "1.0"` 向后兼容，新增支持 `protocol_id: "phase_2_3b_v1"`、`evaluation_split: "validation"`、`reference_model: "als_tuned"` 及以下 **9 个可选可空比率字段**（校验范围为 `null` 或 `[0, 1]` 内有限数值，缺省一律归一化为 `null`）：
+
+- **候选召回指标**：
+  - `recall_at_50`、`recall_at_100`、`recall_at_200`
+  - `hit_rate_at_50`、`hit_rate_at_100`、`hit_rate_at_200`
+- **假设性排序上限指标**：
+  - `oracle_ndcg_at_10_from_50`、`oracle_ndcg_at_10_from_100`、`oracle_ndcg_at_10_from_200`
+
+### 新增诊断面板与科学约束
+1. **Retrieval Diagnostics（`RetrievalDiagnosticsCard.tsx`）**：
+   - 支持切换 `Recall@K` / `HitRate@K`、同步反馈预算与候选池截断（`all | 10 | 50 | 100 | 200`）。
+   - 提供响应式柱状图与无障碍数值表（`data-testid="lab-retrieval-table"`）。
+   - 显式区分**推荐候选召回（Candidate Recall@K，相对留出相关标签）**与 **ANN 索引召回（相对精确向量检索）**，避免概念混淆。
+2. **Ranking Diagnostics（`RankingDiagnosticsCard.tsx`）**：
+   - 分组柱状图对比实际 `NDCG@10` 与 `Oracle NDCG@10`（候选池 `50 / 100 / 200`），仅当参考模型存在、有值且评估人群完全一致时绘制参考线。
+   - 支持切换差距计算候选池（`50 / 100 / 200`），在数值表中展示 `Oracle − Actual` 差距。
+   - 持续提示 `Oracle NDCG@10` 是**已有候选池的假设性重排上限**，绝不作为模型已达成性能展示，也不自动断言单一算法能够消除差距。
+3. **模型能力分类（`ResultsTable.tsx` & 筛选栏）**：
+   - 严格依据报告元数据 `model_family`（`Collaborative filtering` / `Content-based` / `Popularity` / `Hybrid` / `Unknown`）与 `uses_population_interactions`（`Uses population interactions` / `No population interactions` / `Unknown`）展示徽章与筛选，绝不从未知模型 ID 名称猜测能力。
+4. **实验对比保护与 CSV 导出**：
+   - `canCompareProtocols` 在原有 `evaluation_mode`、`evaluation_split`、`protocol_id` 基础上新增拦截 `data_mode` 不一致（`synthetic` / `development` / `full`）。
+   - `buildResultsCsv` 同步导出全部 9 个新可选字段，`null` 保持为空字符串，绝不转成 `0`。
+   - 内置合成样例升级为 `run_id: "synthetic-ui-demo-v3"`（`protocol_id: "phase_2_3b_v1"`, `data_mode: "synthetic"`, `evaluation_split: "validation"`），仅用于 UI 开发演示。

@@ -41,6 +41,15 @@ function baseRow(overrides?: Partial<BenchmarkResultRow>): BenchmarkResultRow {
     ndcg_delta_vs_reference: null,
     delta_vs_reference_ci_low: null,
     delta_vs_reference_ci_high: null,
+    recall_at_50: null,
+    recall_at_100: null,
+    recall_at_200: null,
+    hit_rate_at_50: null,
+    hit_rate_at_100: null,
+    hit_rate_at_200: null,
+    oracle_ndcg_at_10_from_50: null,
+    oracle_ndcg_at_10_from_100: null,
+    oracle_ndcg_at_10_from_200: null,
     ...overrides,
   };
 }
