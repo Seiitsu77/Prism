@@ -218,3 +218,51 @@
 - 在 [reportSchema.ts](../../frontend/src/lab/reportSchema.ts) 抽离共享函数 `checkPopulationMatch` 与 `partitionRowsByPopulation`，与 `ReferenceComparisonCard` 共用同一套 `n_users` / `n_labeled` 兼容判定规则（并保留 `null` 与非 `null` `n_labeled` 混用的向后兼容性）。
 - 更新 `RetrievalDiagnosticsCard` 与 `RankingDiagnosticsCard`：检测到任意 `n_users` 或 `n_labeled` 不一致（无论是否声明或缺失 `reference_model`）时，展示显式 `role="alert"` 警告横幅，并按人群拆分为独立图表与独立表格以供单独查看，禁止跨人群直接横向对比；`RankingDiagnosticsCard` 仅在与参考模型人群一致的分组上绘制参考线。
 - 新增 3 项回归测试（`bge_max` `40` vs `32` `n_users` 不一致、`n_users=32` 下 `n_labeled` `32` vs `28` 不一致、缺失参考模型与兼容/旧版混合 `null` 报告），`npm test` 通过 **9 passed / 70 passed**，typecheck 与双配置构建通过，`Scope OK: feature/frontend`。
+
+## 11. Phase 2.3C 完成：面向用户的个性化发现体验与首次引导
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`12acdc3`）。
+- **核心交付**：
+  1. **首次使用引导（`OnboardingFlow.tsx`）**：
+     - 非阻塞式内联双步引导（`STEP 1/2` 选择动漫/电影；`STEP 2/2` 通过真实 `POST /api/v2/recommend` 获取首批推荐并可选标记「喜欢」），支持不选直接继续、随时跳过并仅在 `localStorage` 保存无敏感信息的 `prism.onboarding.completed.v1 = 'true'` 标记；已有会话状态（`state_version > 0` 或存在作品/收藏/喜欢/事件）绝不被重复拦截。
+     - **严格顺序反馈队列**：引导页快速点击多个「喜欢」时通过 Promise 链顺序发送 `POST /api/v2/feedback`，每次使用最新权威 `state_version` 与有效 `snapshot_id`，无批量接口假设、无并发竞态。
+     - 完整处理空结果、加载骨架屏与接口失败重试。
+  2. **个性化发现看板与解释（`DashboardView.tsx`, `RecommendationCard.tsx`, `mediaMetadata.ts`）**：
+     - 新增诚实的可观测状态条（`personalization-note`，如 `已记录 1 项明确喜欢` / `已按当前筛选条件展示`），不展示排名分或虚构匹配百分比。
+     - 卡片新增平滑 `is-saved` / `is-liked` 状态过渡（遵守 `prefers-reduced-motion: reduce`）。
+     - 空结果恢复增加跨频道切换快捷操作（`去看看电影` / `去看看动漫`）。
+     - `buildGroundedExplanations` 新增基于元数据与 `evidence`/筛选主题重叠的**类型匹配**说明，保持严格有据可依，绝不编造历史喜欢引用、语义相似度或协同过滤话术。
+  3. **片库与偏好管理（`LibraryDrawer.tsx`）**：
+     - 升级为 3 标签单行视图：`已收藏` / `已喜欢` / `近期偏好`。
+     - 清晰区分 `喜欢`、`收藏`、`已看`、`跳过` 徽章并明示「收藏不会自动视为喜欢」「不推断未经确认的偏好画像」。
+     - 支持跨频道筛选（`全部频道` / `动漫` / `电影`）与分组展示，仅对 `active_events` 提供撤销操作；HTTP 模式下绝不伪造偏好或标题。
+  4. **常驻 AI 助手体验（`AssistantPanel.tsx`）**：
+     - 切换频道时保持挂载与历史上下文，新增按频道动态切换的起步建议（`试试这样问`）与追问建议（`继续追问`）。
+     - 优化移动端输入提示（`enterKeyHint="send"`）与副标题诚实说明（`跨频道推荐对话 · 仅基于当前会话`，不声称已连接真实 Gemini 模型，不暴露密钥，预留语音输入至后续阶段）。
+- **可视化 QA 与修复（`1440×900` / `768×1024` / `390×844`）**：
+  - 修复 `.library-tabs` 在 3 标签下换行问题（改为 `repeat(3, minmax(0, 1fr))` 单行布局并调整 `.library-note` 间距）。
+  - 修复桌面到平板（`1440px → 768px`）缩放时 `.prism-assistant-rail` 过渡期间短暂重叠 `<main>` 的缺陷（在 `max-width: 860px` 未打开态增加 `visibility: hidden`）。
+  - 全部 3 档视口均通过零页面级横向溢出与零控制台错误检查。
+- **新增/更新文件**：
+  - `frontend/src/components/OnboardingFlow.tsx`（新增）
+  - `frontend/src/styles/phase23c.css`（新增）
+  - `frontend/src/main.tsx`
+  - `frontend/src/App.tsx`
+  - `frontend/src/components/DashboardView.tsx`
+  - `frontend/src/components/RecommendationCard.tsx`
+  - `frontend/src/components/LibraryDrawer.tsx`
+  - `frontend/src/components/AssistantPanel.tsx`
+  - `frontend/src/presentation/mediaMetadata.ts`
+  - `frontend/src/styles/phase2.css`
+  - `frontend/src/styles/layout.css`
+  - `frontend/src/test/phase23c.test.tsx`（新增）
+  - `docs/frontend/progress.md`
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**10 passed / 78 passed**（`4.21s`；含 `phase23c.test.tsx` 8 项回归测试及全部既有测试）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - **默认构建（Lab 关闭）**：`tsc -b && vite build` 通过（`index-DEHk5_xe.js` `332.58 kB` / `98.97 kB` gzip，`index-Oz45x0nq.css` `56.67 kB` / `10.69 kB` gzip，`RecommendationLab-CN9RLPmy.js` `583.48 kB` / `163.08 kB` gzip）。
+  - **开启构建（`VITE_ENABLE_RECOMMENDATION_LAB=true`）**：`tsc -b && vite build` 通过（`index-Dr_w3Sl0.js` `332.58 kB` / `98.97 kB` gzip，`RecommendationLab-CRan02tu.js` `583.48 kB` / `163.08 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **剩余限制与 API 集成需求**：
+  - 若未来需要跨设备/跨刷新持久化引导完成状态或全量用户偏好画像，需后端新增对应会话/用户偏好接口（当前仅使用现有 `POST /api/v2/chat`、`POST /api/v2/recommend`、`POST /api/v2/feedback`、`GET /api/v2/session` 与无敏感信息的本地 `prism.onboarding.completed.v1` 标记）。
+  - 当前 HTTP 模式在服务端未返回 `description` / `genres` / `themes` / 海报时仍优雅回退占位；完整媒体元数据依赖后续契约扩展（见 `docs/frontend/metadata-proposal.md`）。
+  - 语音输入按规划预留至后续阶段。

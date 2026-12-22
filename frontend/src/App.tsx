@@ -39,6 +39,25 @@ import { DashboardView } from './components/DashboardView';
 import { AssistantPanel } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer } from './components/LibraryDrawer';
+import type { OnboardingStep } from './components/OnboardingFlow';
+
+const ONBOARDING_STORAGE_KEY = 'prism.onboarding.completed.v1';
+
+function readOnboardingCompleted(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeOnboardingCompleted(): void {
+  try {
+    window.localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore storage quota/privacy mode failures.
+  }
+}
 
 const RecommendationLab = lazy(() =>
   import('./components/lab/RecommendationLab').then((mod) => ({
@@ -181,6 +200,13 @@ export function App({
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [labOpen, setLabOpen] = useState<boolean>(false);
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(readOnboardingCompleted);
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('domain');
+  const [onboardingInProgress, setOnboardingInProgress] = useState<boolean>(false);
+  const [onboardingDomain, setOnboardingDomain] = useState<Domain>('anime');
+  const [onboardingSubmittingKeys, setOnboardingSubmittingKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
@@ -195,6 +221,9 @@ export function App({
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
+  const sessionRef = useRef<SessionState>(session);
+  sessionRef.current = session;
+  const sequentialQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -864,6 +893,114 @@ export function App({
     [client, showToast],
   );
 
+  const handleOnboardingChooseDomain = useCallback(
+    (chosenDomain: Domain) => {
+      setOnboardingDomain(chosenDomain);
+      setOnboardingInProgress(true);
+      setOnboardingStep('preferences');
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: sessionRef.current.state_version,
+        filters: {
+          domain: chosenDomain,
+          themes: [],
+        },
+        limit: 6,
+      };
+      void executeRecommend(payload);
+    },
+    [executeRecommend],
+  );
+
+  const handleOnboardingLikeItem = useCallback(
+    (item: Item) => {
+      setOnboardingSubmittingKeys((prev) => {
+        if (prev.has(item.item_key)) return prev;
+        const next = new Set(prev);
+        next.add(item.item_key);
+        return next;
+      });
+
+      sequentialQueueRef.current = sequentialQueueRef.current
+        .then(async () => {
+          const latest = sessionRef.current;
+          const targetSnapshotId =
+            latest.snapshot_id && latest.items.some((it) => it.item_key === item.item_key)
+              ? latest.snapshot_id
+              : (observedItemsMap[item.item_key]?.snapshotId ?? null);
+
+          if (!targetSnapshotId) {
+            showToast('该作品缺少有效列表快照，暂不支持提交喜欢');
+            return;
+          }
+
+          const payload: FeedbackRequest = {
+            event_id: createId(),
+            state_version: latest.state_version,
+            action: 'like',
+            item_key: item.item_key,
+            snapshot_id: targetSnapshotId,
+          };
+
+          try {
+            const result = await client.feedback(payload);
+            if (!result.staleIgnored) {
+              sessionRef.current = result.data;
+              applySessionState(result.data);
+              syncDevFaultState();
+              if (!result.data.feedback) {
+                recordFeedbackEvent({
+                  event_id: result.data.event_id,
+                  action: 'like',
+                  item_key: item.item_key,
+                  item_title: item.title,
+                  state_version: result.data.state_version,
+                  undone: false,
+                });
+              }
+            }
+          } catch (err) {
+            const apiErr =
+              err instanceof PrismApiError
+                ? err
+                : new PrismApiError(0, 'UNKNOWN', '记录偏好失败，请稍后重试');
+            setError(apiErr);
+            setPendingRetry(isRetryableError(apiErr) ? { kind: 'feedback', payload, itemTitle: item.title } : null);
+          } finally {
+            setOnboardingSubmittingKeys((prev) => {
+              const next = new Set(prev);
+              next.delete(item.item_key);
+              return next;
+            });
+          }
+        })
+        .catch(() => {
+          setOnboardingSubmittingKeys((prev) => {
+            const next = new Set(prev);
+            next.delete(item.item_key);
+            return next;
+          });
+        });
+    },
+    [applySessionState, client, observedItemsMap, recordFeedbackEvent, showToast, syncDevFaultState],
+  );
+
+  const handleOnboardingFinish = useCallback(() => {
+    writeOnboardingCompleted();
+    setOnboardingCompleted(true);
+    setOnboardingInProgress(false);
+    setOnboardingStep('domain');
+  }, []);
+
+  const handleOnboardingBackToDomain = useCallback(() => {
+    setError(null);
+    setOnboardingStep('domain');
+  }, []);
+
+  const handleOnboardingRetryDiscover = useCallback(() => {
+    handleOnboardingChooseDomain(onboardingDomain);
+  }, [handleOnboardingChooseDomain, onboardingDomain]);
+
   const handleResetSession = useCallback(() => {
     const fresh = client.resetMockSession();
     scrollPositionsRef.current = { anime: 0, movie: 0 };
@@ -872,6 +1009,9 @@ export function App({
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
+    setOnboardingInProgress(false);
+    setOnboardingStep('domain');
+    setOnboardingSubmittingKeys(new Set());
     setDetailItem(null);
     setLibraryOpen(false);
     setError(null);
@@ -883,6 +1023,14 @@ export function App({
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
+  const isFreshSession =
+    session.state_version === 0 &&
+    session.items.length === 0 &&
+    savedKeys.length === 0 &&
+    likedKeys.length === 0 &&
+    activeEventIds.length === 0;
+  const showOnboarding =
+    !onboardingCompleted && (onboardingInProgress || (isFreshSession && !error));
 
   return (
     <div className="prism-shell" data-domain={activeDomain}>
@@ -966,6 +1114,17 @@ export function App({
             activeEventIds={activeEventIds}
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
+            showOnboarding={showOnboarding}
+            onboardingStep={onboardingStep}
+            onboardingDomain={onboardingDomain}
+            onboardingSubmittingKeys={onboardingSubmittingKeys}
+            onOnboardingChooseDomain={handleOnboardingChooseDomain}
+            onOnboardingLikeItem={handleOnboardingLikeItem}
+            onOnboardingBackToDomain={handleOnboardingBackToDomain}
+            onOnboardingRetryDiscover={handleOnboardingRetryDiscover}
+            onOnboardingComplete={handleOnboardingFinish}
+            onOnboardingSkip={handleOnboardingFinish}
+            onSwitchDomain={handleDomainSwitch}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
@@ -1043,10 +1202,12 @@ export function App({
         onUndoEvent={handleUndoEvent}
       />
 
-      {/* Lightweight Personal Library Drawer */}
+      {/* Lightweight Personal Library & Preference Management Drawer */}
       <LibraryDrawer
         isOpen={libraryOpen}
         entries={libraryEntries}
+        activityEvents={displayedHistory}
+        activeEventIds={activeEventIds}
         busy={loading}
         onClose={() => setLibraryOpen(false)}
         onOpenDetail={(item) => {

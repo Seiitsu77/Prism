@@ -6,7 +6,17 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { ChatRequest, ChatTranscriptEntry, SessionState } from '../types/contract';
+import type { ChatRequest, ChatTranscriptEntry, Domain, SessionState } from '../types/contract';
+
+const STARTER_PROMPTS: Record<Domain, string[]> = {
+  anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫'],
+  movie: ['换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
+};
+
+const FOLLOWUP_PROMPTS: Record<Domain, string[]> = {
+  anime: ['换成电影频道', '放宽集数限制'],
+  movie: ['换成动漫频道', '放宽片长限制'],
+};
 
 interface AssistantPanelProps {
   session: SessionState;
@@ -44,6 +54,15 @@ export function AssistantPanel({
     onSendMessage(trimmed);
   };
 
+  const activeDomain = session.filters.domain;
+  const hasUserMessages = messages.some((m) => m.role === 'user');
+  const hasAssistantReply = messages.some((m) => m.role === 'assistant' && m.state_version != null);
+  const suggestions = !hasUserMessages
+    ? STARTER_PROMPTS[activeDomain]
+    : hasAssistantReply
+      ? FOLLOWUP_PROMPTS[activeDomain]
+      : [];
+
   return (
     <aside className="assistant-panel" aria-label="Prism 常驻对话助手" data-testid="assistant-panel">
       <div className="assistant-head">
@@ -54,7 +73,7 @@ export function AssistantPanel({
             </div>
             <div>
               <div className="assistant-name">Prism 助手</div>
-              <div className="assistant-sub">跨频道推荐对话</div>
+              <div className="assistant-sub">跨频道推荐对话 · 仅基于当前会话</div>
             </div>
           </div>
 
@@ -140,11 +159,39 @@ export function AssistantPanel({
         <div ref={bottomRef} />
       </div>
 
+      {suggestions.length > 0 && !busy && (
+        <div
+          className="assistant-suggestions"
+          data-testid={hasUserMessages ? 'assistant-followups' : 'assistant-starters'}
+        >
+          <span className="assistant-suggestions-label">
+            {hasUserMessages ? '继续追问' : '试试这样问'}
+          </span>
+          <div className="assistant-suggestion-row">
+            {suggestions.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="assistant-suggestion-chip"
+                onClick={() => onSendMessage(prompt)}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <form className="assistant-composer" onSubmit={handleSubmit}>
         <input
           type="text"
           className="composer-input"
-          placeholder="说说你想看的主题、集数或片长…"
+          enterKeyHint="send"
+          placeholder={
+            activeDomain === 'anime'
+              ? '说说你想看的动漫主题或集数上限…'
+              : '说说你想看的电影主题或片长上限…'
+          }
           aria-label="发送给 Prism 助手的消息"
           value={draft}
           onChange={(ev) => setDraft(ev.target.value)}

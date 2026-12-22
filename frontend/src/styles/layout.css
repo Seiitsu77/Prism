@@ -359,15 +359,20 @@
     height: auto;
     z-index: 40;
     transform: translateX(100%);
+    visibility: hidden;
     opacity: 1;
     pointer-events: none;
     box-shadow: -24px 0 64px rgba(0, 0, 0, 0.65);
-    transition: transform var(--dur-base) var(--ease-prism);
+    transition: transform var(--dur-base) var(--ease-prism),
+      visibility 0s linear var(--dur-base);
   }
 
   .prism-assistant-rail.is-mobile-open {
     transform: translateX(0);
+    visibility: visible;
     pointer-events: auto;
+    transition: transform var(--dur-base) var(--ease-prism),
+      visibility 0s linear 0s;
   }
 
   .assistant-mobile-backdrop.is-open {
