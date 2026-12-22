@@ -1,3 +1,56 @@
+# Phase 2.2 · 电影冷启动研究交付
+
+从干净的 `feature/recommendation` 快进到 `2665b20` 并确认集成提交在历史中。实验代码与预注册协议先提交为 `b219ad093b1c07c7b10e2d260525cbea20e6d2e0`，确保真实运行有可定位的代码版本。实验结果另作文字记录，MLflow 数据库、JSON 报告、依赖环境、数据集均留在当前工作区忽略的 `ml/raw/` 内。没有应用数据库、生产模型、额外内容源或共享契约改动。
+
+## 交付与集成
+
+- `ml/benchmark/` 下的 `download.py`、`data.py` 负责显式下载、校验与分块读取。沿用研究专用 MovieLensAdapter，保留低评分用于单独分析。`split.py` 管理时间和用户隔离，`models.py` 包含六个基线，`evaluation.py` 统一候选、指标、配对区间及验证集模型选择，`__main__.py` 和 `__init__.py` 提供本地 CLI、报告和 MLflow 记录。
+- `ml/requirements-benchmark.txt` 独立锁定直接依赖。原有 `ml/requirements.txt` 及线上推荐运行时不依赖训练库。测试在 `tests/ml/benchmark/test_research.py`。全部自动测试只使用自编合成数据。
+- 详见[预注册协议](benchmark_protocol.md)、[运行与报告格式](benchmark_report.md)、[实测与局限](benchmark_results.md)、[数据权限](data_sources.md)及[长期实验方案](offline-experiments.md)。前端只需读经审核的单个聚合报告，无需接触 MLflow、目录、用户历史或训练产物。本轮没有共享契约变更请求。
+
+## 复现及实际执行命令
+
+在仓库根目录的 PowerShell 执行。本机已存在独立应用测试环境 `ml/.venv`。以下保留起始同步与依赖安装记录。新环境用[复现说明](benchmark_report.md)中的固定版本安装即可。初始探测安装的 duckdb 未被使用，复现不需要它。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch --no-tags --no-recurse-submodules origin main:refs/remotes/origin/main feature/recommendation:refs/remotes/origin/feature/recommendation
+git merge-base --is-ancestor HEAD origin/main
+git merge-base --is-ancestor origin/feature/recommendation origin/main
+git merge-base --is-ancestor 2665b20 origin/main
+git merge --stat --ff-only origin/main
+git merge-base --is-ancestor 2665b20 HEAD
+python -m venv ml/raw/.venv
+.\ml\raw\.venv\Scripts\python.exe -m pip install --disable-pip-version-check --only-binary=:all: implicit==0.7.3 numpy scipy scikit-learn psutil duckdb
+.\ml\raw\.venv\Scripts\python.exe -m pip install --disable-pip-version-check mlflow==3.19.0
+.\ml\raw\.venv\Scripts\python.exe -m pip check
+$env:SSL_CERT_FILE = .\ml\raw\.venv\Scripts\python.exe -c "from pip._vendor import certifi;print(certifi.where())"
+python -m ml.benchmark.download --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -c "import json,psutil;from ml.benchmark.data import load;from ml.benchmark.split import partition;from ml.benchmark.download import DEFAULT_DIR;d=load(DEFAULT_DIR,official=True);print(json.dumps(d.stats));print(json.dumps(partition(d,development=True).stats));print(json.dumps(partition(d,development=False).stats));print(psutil.Process().memory_info().peak_wset)"
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark validate --mode full --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode synthetic
+.\ml\raw\.venv\Scripts\python.exe -m unittest discover -s tests/ml/benchmark -v
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode development --data-dir ml/raw/ml-32m
+.\ml\raw\.venv\Scripts\python.exe -m ml.benchmark run --mode full --data-dir ml/raw/ml-32m
+$env:Path = "$PWD\ml\.venv\Scripts;$env:Path"
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -S -m unittest discover -s tests/ml
+python -m pytest -q -p no:cacheprovider tests/ml --ignore=tests/ml/benchmark tests/agent tests/api tests/integration
+python scripts/check_scope.py
+git diff --cached --check
+git diff --cached --stat
+git diff --check origin/main...HEAD
+```
+
+## 故障与复核
+
+- 沙箱首次启动 PowerShell 报 CreateProcessWithLogonW 错误 3，获准在沙箱外重试。初次 Python 下载和 `curl.exe -sSI --max-time 30 https://files.grouplens.org/datasets/movielens/ml-32m.zip` 证书链校验失败。使用 pip 附带的 Mozilla CA 包后通过 TLS 校验，未关闭证书验证。两个 CSV 均匹配官方校验值。
+- 首次统计的 NumPy 整数无法直接序列化，改为标准整数后复跑。低秩合成矩阵令单精度 ALS 的 Cholesky 求解失败，同参数双精度通过，修正发生在查看真实分数之前。首次研究测试还发现区间容器类型不一致和 Windows 下 MLflow 连接池锁住临时库，统一返回元组并通过子进程释放句柄后通过。MLflow 中保留首次失败的合成运行，不能作为测量结果使用。
+- 研究单测 8 项通过，覆盖跨块重复、输入校验、时间边界、同秒处理、支持集、用户隔离、固定种子、冷启动回退、冻结物品因子的 ALS 折入与手算正规方程、缺失标签、指标与报告。无 site 环境下原有 35 项 ML 测试通过。原 Python 集成套件 624 项和 59 个子测试通过，未配置测试库而跳过 79 项 PostgreSQL 测试，保留原有 Starlette TestClient 弃用警告。范围检查通过。
+
+---
+
 # Phase 2.1.1 · 主题匹配与媒体导出兼容性
 
 起点为 `feature/recommendation` 的 `b9855bd`，工作区干净。修改前用两条自建记录复现了 Bangumi 标签和 TMDB 类型查询均返回空列表，以及零分钟、缺失元数据不能直接入库的问题。
