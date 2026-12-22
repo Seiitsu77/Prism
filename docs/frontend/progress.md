@@ -266,3 +266,13 @@
   - 若未来需要跨设备/跨刷新持久化引导完成状态或全量用户偏好画像，需后端新增对应会话/用户偏好接口（当前仅使用现有 `POST /api/v2/chat`、`POST /api/v2/recommend`、`POST /api/v2/feedback`、`GET /api/v2/session` 与无敏感信息的本地 `prism.onboarding.completed.v1` 标记）。
   - 当前 HTTP 模式在服务端未返回 `description` / `genres` / `themes` / 海报时仍优雅回退占位；完整媒体元数据依赖后续契约扩展（见 `docs/frontend/metadata-proposal.md`）。
   - 语音输入按规划预留至后续阶段。
+
+### Phase 2.3C 集成评审修复：引导计数口径与反馈重试/冲突恢复
+- **Issue 1（引导已喜欢计数失真）**：将 `OnboardingFlow.tsx` 的 `likedCount` 改为直接读取服务端权威 `likedKeys.length`，不再依赖当前可见 `items` 列表过滤；在后端开启个性化并立即移除已喜欢作品（包括删空列表）及撤销喜欢时，计数、提示文案与「完成并进入发现空间」按钮始终准确。
+- **Issue 2（引导页错误处理与重试失配 / 双横幅冲突）**：
+  - 抽离并复用集中式 `describeError(error, errorSource)` 与 `errorSource`（`session | recommend | feedback | chat`）；引导 Step 2 激活时抑制外层 `DashboardView` 重复错误横幅，仅保留单个 `onboarding-error` 横幅。
+  - `handleOnboardingLikeItem` 复用集中式 `executeFeedback(..., { manageLoading: false })`；HTTP `503` 点击「重试原请求」时重发**原始 `/feedback` 载荷与原 `event_id`**（不再误调 `/recommend`）；HTTP `409 STALE_STATE` 仅提供「刷新当前列表」（`GET /api/v2/session?include=feedback`），绝不自动重放过期变更。
+  - `applySessionState` 与 `invalidateSnapshot` 同步维护 `sessionRef` 与 `observedItemsRef`；队列中前序请求失败时按 epoch 立即中止后续排队请求并释放所有按钮 `disabled` 状态。
+- **回归测试**（`frontend/src/test/phase23c.test.tsx` 新增 3 项，共 11 项）：覆盖个性化移除已喜欢作品（含最后一项清空列表及撤销后回落）、`/feedback` `503` 原 `event_id` 重试 + 队列中止解锁 + 单横幅、`/feedback` `409 STALE_STATE` 刷新会话而不重放 `/recommend`。
+- **验证**：`npm test` **10 passed / 81 passed**；`typecheck` 与双配置生产构建通过；`python scripts/check_scope.py` 返回 `Scope OK: feature/frontend`。
+- **限制**：本次修复未改动后端或共享契约，前端回归测试使用隔离 `fetch` 桩模拟真实个性化排除与 `409`/`503` 响应；真实 300-item FastAPI + PostgreSQL 端到端联调待集成侧复测确认。

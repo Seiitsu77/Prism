@@ -231,9 +231,12 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
 
     await user.click(await screen.findByTestId('onboarding-choose-anime'));
     expect(await screen.findByTestId('onboarding-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('error-banner')).not.toBeInTheDocument();
 
     // Retry returns empty items -> graceful empty seed recovery
-    await user.click(within(screen.getByTestId('onboarding-error')).getByRole('button', { name: '重试' }));
+    await user.click(
+      within(screen.getByTestId('onboarding-error')).getByRole('button', { name: '重试原请求' }),
+    );
     expect(await screen.findByTestId('onboarding-empty-seeds')).toBeInTheDocument();
   });
 
@@ -410,5 +413,327 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
       expect(within(assistant).getByText('换成动漫频道')).toBeInTheDocument();
     });
     expect(within(assistant).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
+  });
+
+  it('tracks authoritative onboarding liked count when personalization removes liked items and after undo', async () => {
+    const user = userEvent.setup();
+    const movie1 = {
+      item_key: 'movie:ext:10',
+      title: '无声航线',
+      score: 0.92,
+      evidence: ['悬疑'],
+      minutes: 102,
+    };
+    const movie2 = {
+      item_key: 'movie:ext:11',
+      title: '冬夜钟声',
+      score: 0.89,
+      evidence: ['剧情'],
+      minutes: 95,
+    };
+
+    const likedState: string[] = [];
+    let currentVersion = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: currentVersion,
+          snapshot_id: null,
+          filters: { domain: 'anime', themes: [] },
+          items: [],
+          feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        currentVersion += 1;
+        return jsonResponse({
+          state_version: currentVersion,
+          snapshot_id: 'snap-pers-1',
+          filters: { domain: 'movie', themes: [] },
+          items: [movie1, movie2],
+          feedback: { saved_item_keys: [], liked_item_keys: [...likedState], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        currentVersion += 1;
+        if (body.action === 'undo') {
+          likedState.pop();
+          return jsonResponse({
+            event_id: body.event_id,
+            state_version: currentVersion,
+            snapshot_id: 'snap-pers-1',
+            filters: { domain: 'movie', themes: [] },
+            items: [movie1, movie2],
+            feedback: {
+              saved_item_keys: [],
+              liked_item_keys: [...likedState],
+              active_events: likedState.map((k, idx) => ({
+                event_id: `ev-like-${idx}`,
+                action: 'like',
+                item_key: k,
+                title: k === movie1.item_key ? movie1.title : movie2.title,
+                state_version: 2 + idx,
+              })),
+            },
+          });
+        }
+        // Simulate personalized backend immediately removing liked item from items!
+        likedState.push(String(body.item_key));
+        const remaining = [movie1, movie2].filter((it) => !likedState.includes(it.item_key));
+        return jsonResponse({
+          event_id: body.event_id,
+          state_version: currentVersion,
+          snapshot_id: 'snap-pers-2',
+          filters: { domain: 'movie', themes: [] },
+          items: remaining,
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: [...likedState],
+            active_events: likedState.map((k, idx) => ({
+              event_id: idx === 0 ? 'ev-like-0' : 'ev-like-1',
+              action: 'like',
+              item_key: k,
+              title: k === movie1.item_key ? movie1.title : movie2.title,
+              state_version: 2 + idx,
+            })),
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+
+    await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    expect(await screen.findByTestId('onboarding-item-movie:ext:10')).toBeInTheDocument();
+
+    // Like first movie -> server removes it from recommendations immediately!
+    await user.click(screen.getByTestId('onboarding-like-movie:ext:10'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('onboarding-item-movie:ext:10')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('onboarding-liked-summary')).toHaveTextContent('已记录 1 项明确喜欢');
+    expect(screen.getByTestId('onboarding-liked-summary')).not.toHaveTextContent('未选择也可以继续');
+    expect(screen.getByTestId('onboarding-continue-btn')).toHaveTextContent('完成并进入发现空间');
+
+    // Like second (last) movie -> items becomes empty, count is 2!
+    await user.click(screen.getByTestId('onboarding-like-movie:ext:11'));
+    await waitFor(() => {
+      expect(screen.getByTestId('onboarding-empty-seeds')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('onboarding-empty-seeds')).toHaveTextContent('已记录 2 项喜欢');
+    expect(screen.getByTestId('onboarding-liked-summary')).toHaveTextContent('已记录 2 项明确喜欢');
+
+    // Undo one like from Library -> count updates accurately to 1
+    await user.click(screen.getByTestId('open-library-btn'));
+    const drawer = await screen.findByTestId('library-drawer');
+    await user.click(within(drawer).getByTestId('library-tab-liked'));
+    await user.click(
+      within(within(drawer).getByTestId('library-item-movie:ext:11')).getByRole('button', {
+        name: '撤销',
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('onboarding-liked-summary')).toHaveTextContent('已记录 1 项明确喜欢');
+    });
+  });
+
+  it('retries the exact failed /feedback payload with original event_id on HTTP 503 and prevents duplicate banners', async () => {
+    const user = userEvent.setup();
+    const movieItems = [
+      { item_key: 'movie:ext:20', title: '长夜回声', score: 0.9, evidence: ['悬疑'], minutes: 100 },
+      { item_key: 'movie:ext:21', title: '灰塔来信', score: 0.85, evidence: ['剧情'], minutes: 112 },
+    ];
+    const recommendCalls: unknown[] = [];
+    const feedbackCalls: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: 0,
+          snapshot_id: null,
+          filters: { domain: 'anime', themes: [] },
+          items: [],
+          feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        recommendCalls.push(JSON.parse(String(init?.body)));
+        return jsonResponse({
+          state_version: 1,
+          snapshot_id: 'snap-503',
+          filters: { domain: 'movie', themes: [] },
+          items: movieItems,
+          feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        feedbackCalls.push(body);
+        if (feedbackCalls.length === 1) {
+          await new Promise((r) => setTimeout(r, 20));
+          return jsonResponse(
+            { error: { code: 'SERVICE_UNAVAILABLE', message: '反馈服务暂时繁忙' } },
+            503,
+          );
+        }
+        return jsonResponse({
+          event_id: body.event_id,
+          state_version: 2,
+          snapshot_id: 'snap-503',
+          filters: { domain: 'movie', themes: [] },
+          items: [movieItems[1]],
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: ['movie:ext:20'],
+            active_events: [
+              {
+                event_id: String(body.event_id),
+                action: 'like',
+                item_key: 'movie:ext:20',
+                title: '长夜回声',
+                state_version: 2,
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+
+    await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    expect(await screen.findByTestId('onboarding-seed-grid')).toBeInTheDocument();
+
+    // Queue 2 likes rapidly; first fails with 503 -> second MUST NOT fire, buttons MUST unlock
+    await user.click(screen.getByTestId('onboarding-like-movie:ext:20'));
+    await user.click(screen.getByTestId('onboarding-like-movie:ext:21'));
+
+    const errBanner = await screen.findByTestId('onboarding-error');
+    // Single banner only (no duplicate outer error-banner!)
+    expect(screen.queryByTestId('error-banner')).not.toBeInTheDocument();
+    expect(errBanner).toHaveAttribute('data-error-source', 'feedback');
+    expect(errBanner).toHaveTextContent('记录偏好失败：服务暂时不可用');
+    expect(errBanner).not.toHaveTextContent('加载初始推荐失败');
+    expect(feedbackCalls).toHaveLength(1);
+    expect(recommendCalls).toHaveLength(1);
+    expect(screen.getByTestId('onboarding-liked-summary')).toHaveTextContent('未选择也可以继续');
+
+    // Queued buttons unlocked after failure
+    await waitFor(() => {
+      expect(screen.getByTestId('onboarding-like-movie:ext:20')).not.toBeDisabled();
+      expect(screen.getByTestId('onboarding-like-movie:ext:21')).not.toBeDisabled();
+    });
+
+    // Click Retry -> replays exact ORIGINAL /feedback payload (NOT /recommend!)
+    await user.click(within(errBanner).getByRole('button', { name: '重试原请求' }));
+    await waitFor(() => {
+      expect(feedbackCalls).toHaveLength(2);
+    });
+    expect(recommendCalls).toHaveLength(1);
+    expect(feedbackCalls[1]).toEqual(feedbackCalls[0]);
+    expect(await screen.findByTestId('onboarding-liked-summary')).toHaveTextContent(
+      '已记录 1 项明确喜欢',
+    );
+    expect(screen.queryByTestId('onboarding-error')).not.toBeInTheDocument();
+  });
+
+  it('handles HTTP 409 STALE_STATE on onboarding like by refreshing session instead of replaying /recommend', async () => {
+    const user = userEvent.setup();
+    let sessionCalls = 0;
+    let recommendCalls = 0;
+    let feedbackCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        sessionCalls += 1;
+        if (sessionCalls === 1) {
+          return jsonResponse({
+            state_version: 0,
+            snapshot_id: null,
+            filters: { domain: 'anime', themes: [] },
+            items: [],
+            feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+          });
+        }
+        return jsonResponse({
+          state_version: 5,
+          snapshot_id: 'snap-fresh',
+          filters: { domain: 'movie', themes: [] },
+          items: [
+            { item_key: 'movie:ext:31', title: '新同步电影', score: 0.9, evidence: ['悬疑'], minutes: 105 },
+          ],
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: ['movie:ext:30'],
+            active_events: [
+              {
+                event_id: 'srv-other-tab-like',
+                action: 'like',
+                item_key: 'movie:ext:30',
+                title: '另一标签喜欢的电影',
+                state_version: 5,
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        recommendCalls += 1;
+        return jsonResponse({
+          state_version: 1,
+          snapshot_id: 'snap-stale',
+          filters: { domain: 'movie', themes: [] },
+          items: [
+            { item_key: 'movie:ext:30', title: '旧版电影', score: 0.88, evidence: ['悬疑'], minutes: 98 },
+          ],
+          feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+        });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        feedbackCalls += 1;
+        return jsonResponse(
+          { error: { code: 'STALE_STATE', message: '请刷新当前列表' } },
+          409,
+        );
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+
+    await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    await user.click(await screen.findByTestId('onboarding-like-movie:ext:30'));
+
+    const errBanner = await screen.findByTestId('onboarding-error');
+    expect(screen.queryByTestId('error-banner')).not.toBeInTheDocument();
+    expect(errBanner).toHaveAttribute('data-error-code', 'STALE_STATE');
+    expect(errBanner).toHaveAttribute('data-error-source', 'feedback');
+    expect(errBanner).toHaveTextContent('列表已过期，请刷新当前内容');
+    // Must NOT offer replay/retry for stale mutation
+    expect(within(errBanner).queryByRole('button', { name: '重试原请求' })).not.toBeInTheDocument();
+    expect(recommendCalls).toBe(1);
+    expect(feedbackCalls).toBe(1);
+
+    // Clicking Refresh calls GET /session (NOT /recommend!) and syncs authoritative state
+    await user.click(within(errBanner).getByRole('button', { name: '刷新当前列表' }));
+    await waitFor(() => {
+      expect(sessionCalls).toBe(2);
+    });
+    expect(recommendCalls).toBe(1);
+    expect(feedbackCalls).toBe(1);
+    expect(await screen.findByTestId('onboarding-item-movie:ext:31')).toBeInTheDocument();
+    expect(screen.getByTestId('onboarding-liked-summary')).toHaveTextContent(
+      '已记录 1 项明确喜欢',
+    );
   });
 });

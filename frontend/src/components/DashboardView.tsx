@@ -24,10 +24,13 @@ import { RecommendationCard } from './RecommendationCard';
 import { PrismLogo } from './PrismLogo';
 import { OnboardingFlow, type OnboardingStep } from './OnboardingFlow';
 
+export type RequestErrorSource = 'session' | 'recommend' | 'feedback' | 'chat';
+
 interface DashboardViewProps {
   session: SessionState;
   loading: boolean;
   error: PrismApiError | null;
+  errorSource?: RequestErrorSource | null;
   canRetry: boolean;
   savedKeys: string[];
   likedKeys: string[];
@@ -65,7 +68,10 @@ const ACTION_LABELS: Record<FeedbackRecord['action'], string> = {
   chat_event: '已应用对话操作',
 };
 
-function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
+export function describeError(
+  error: PrismApiError,
+  source?: RequestErrorSource | null,
+): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
   if (error.code === 'IDEMPOTENCY_CONFLICT') {
     return {
       title: '请求标识冲突，已阻止自动重试',
@@ -96,7 +102,12 @@ function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'e
   }
   if (error.status === 503 || error.code === 'SERVICE_UNAVAILABLE') {
     return {
-      title: '服务暂时不可用，请稍后重试',
+      title:
+        source === 'feedback'
+          ? '记录偏好失败：服务暂时不可用'
+          : source === 'recommend'
+            ? '加载初始推荐失败：服务暂时不可用'
+            : '服务暂时不可用，请稍后重试',
       tone: 'err',
       needsRefresh: false,
     };
@@ -109,7 +120,12 @@ function describeError(error: PrismApiError): { title: string; tone: 'warn' | 'e
     };
   }
   return {
-    title: '操作未完成，请稍后重试',
+    title:
+      source === 'feedback'
+        ? '记录偏好失败，请稍后重试'
+        : source === 'recommend'
+          ? '加载推荐失败，请稍后重试'
+          : '操作未完成，请稍后重试',
     tone: 'err',
     needsRefresh: false,
   };
@@ -119,6 +135,7 @@ export function DashboardView({
   session,
   loading,
   error,
+  errorSource = null,
   canRetry,
   savedKeys,
   likedKeys,
@@ -156,7 +173,7 @@ export function DashboardView({
     (isAnime && session.filters.max_episodes != null) ||
     (!isAnime && session.filters.max_minutes != null);
 
-  const errorMeta = error ? describeError(error) : null;
+  const errorMeta = error ? describeError(error, errorSource) : null;
   const personalizationText =
     likedKeys.length > 0
       ? `已记录 ${likedKeys.length} 项明确喜欢${hasFilters ? ' · 已应用当前筛选' : ''}`
@@ -205,8 +222,8 @@ export function DashboardView({
       {/* Domain-specific Filter Bar */}
       <FilterBar filters={session.filters} busy={loading} onUpdateFilters={onUpdateFilters} />
 
-      {/* Error / Conflict Banner */}
-      {error && errorMeta && (
+      {/* Error / Conflict Banner (suppressed here during Onboarding Step 2 to avoid duplicates) */}
+      {!isOnboardingStep2 && error && errorMeta && (
         <div
           className={`alert-banner ${errorMeta.tone === 'warn' ? 'alert-banner--warn' : ''}`}
           role="alert"
@@ -288,11 +305,16 @@ export function DashboardView({
           loading={loading}
           submittingItemKeys={onboardingSubmittingKeys ?? new Set()}
           error={error}
+          errorSource={errorSource}
+          canRetry={canRetry}
           metadataProvider={metadataProvider}
           onChooseDomain={onOnboardingChooseDomain}
           onLikeItem={onOnboardingLikeItem}
           onBackToDomain={onOnboardingBackToDomain}
           onRetryDiscover={onOnboardingRetryDiscover}
+          onRetry={onRetry}
+          onRefreshSession={onRefreshSession}
+          onDismissError={onDismissError}
           onComplete={onOnboardingComplete}
           onSkip={onOnboardingSkip}
           onOpenAssistant={onOpenAssistant}

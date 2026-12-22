@@ -9,6 +9,7 @@ import {
   Layers,
   Loader2,
   MessageSquareText,
+  RefreshCw,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import type { Domain, Item, PrismApiError } from '../types/contract';
 import type { MetadataProvider } from '../types/presentation';
 import { uniqueTags } from '../presentation/mediaMetadata';
 import { ItemArtwork } from './ItemArtwork';
+import { describeError, type RequestErrorSource } from './DashboardView';
 
 export type OnboardingStep = 'domain' | 'preferences';
 
@@ -28,11 +30,16 @@ interface OnboardingFlowProps {
   loading: boolean;
   submittingItemKeys: ReadonlySet<string>;
   error: PrismApiError | null;
+  errorSource?: RequestErrorSource | null;
+  canRetry?: boolean;
   metadataProvider: MetadataProvider | null;
   onChooseDomain: (domain: Domain) => void;
   onLikeItem: (item: Item) => void;
   onBackToDomain: () => void;
   onRetryDiscover: () => void;
+  onRetry?: () => void;
+  onRefreshSession?: () => void;
+  onDismissError?: () => void;
   onComplete: () => void;
   onSkip: () => void;
   onOpenAssistant: () => void;
@@ -47,18 +54,29 @@ export function OnboardingFlow({
   loading,
   submittingItemKeys,
   error,
+  errorSource = null,
+  canRetry = false,
   metadataProvider,
   onChooseDomain,
   onLikeItem,
   onBackToDomain,
   onRetryDiscover,
+  onRetry,
+  onRefreshSession,
+  onDismissError,
   onComplete,
   onSkip,
   onOpenAssistant,
 }: OnboardingFlowProps) {
   const isAnime = selectedDomain === 'anime';
-  const likedCount = items.filter((it) => likedKeys.includes(it.item_key)).length;
+  // Authoritative liked count from server feedback (never derived from visible items,
+  // because personalized backends may immediately remove liked items from recommendations).
+  const likedCount = likedKeys.length;
+  const hiddenLikedInDomain = likedKeys.filter(
+    (key) => key.startsWith(`${selectedDomain}:`) && !items.some((it) => it.item_key === key),
+  ).length;
   const queueBusy = submittingItemKeys.size > 0;
+  const errorMeta = error ? describeError(error, errorSource) : null;
 
   if (step === 'domain') {
     return (
@@ -187,20 +205,55 @@ export function OnboardingFlow({
         </div>
       )}
 
-      {error && (
-        <div className="alert-banner alert-banner--warn" role="alert" data-testid="onboarding-error">
+      {error && errorMeta && (
+        <div
+          className={`alert-banner ${errorMeta.tone === 'warn' ? 'alert-banner--warn' : ''}`}
+          role="alert"
+          data-testid="onboarding-error"
+          data-error-code={error.code}
+          data-error-source={errorSource ?? 'unknown'}
+        >
           <div className="alert-banner-content">
-            <AlertTriangle size={16} style={{ flexShrink: 0, color: 'var(--status-warn)' }} />
+            <AlertTriangle
+              size={16}
+              style={{
+                flexShrink: 0,
+                color: errorMeta.tone === 'warn' ? 'var(--status-warn)' : 'var(--status-err)',
+              }}
+            />
             <div>
-              <div className="alert-banner-title">加载初始推荐失败</div>
+              <div className="alert-banner-title">{errorMeta.title}</div>
               <div className="alert-banner-msg">{error.message}</div>
             </div>
           </div>
           <div className="alert-banner-actions">
-            <button type="button" className="accent-btn" onClick={onRetryDiscover} disabled={loading}>
-              <RotateCcw size={13} />
-              <span>重试</span>
-            </button>
+            {errorMeta.needsRefresh && onRefreshSession && (
+              <button
+                type="button"
+                className="accent-btn"
+                onClick={onRefreshSession}
+                disabled={loading || queueBusy}
+              >
+                <RefreshCw size={13} />
+                <span>刷新当前列表</span>
+              </button>
+            )}
+            {canRetry && onRetry && (
+              <button
+                type="button"
+                className="accent-btn"
+                onClick={onRetry}
+                disabled={loading || queueBusy}
+              >
+                <RotateCcw size={13} />
+                <span>重试原请求</span>
+              </button>
+            )}
+            {onDismissError && (
+              <button type="button" className="icon-btn" onClick={onDismissError}>
+                忽略
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -220,7 +273,11 @@ export function OnboardingFlow({
         </div>
       ) : items.length === 0 ? (
         <div className="onboarding-empty-seeds" data-testid="onboarding-empty-seeds">
-          <p>当前{isAnime ? '动漫' : '电影'}频道暂时没有返回可选择的初始作品。</p>
+          <p>
+            {likedCount > 0
+              ? `当前${isAnime ? '动漫' : '电影'}频道的初始推荐已全部处理（已记录 ${likedCount} 项喜欢），你可以进入发现空间继续探索。`
+              : `当前${isAnime ? '动漫' : '电影'}频道暂时没有返回可选择的初始作品。`}
+          </p>
           <div className="onboarding-empty-actions">
             <button type="button" className="icon-btn" onClick={onRetryDiscover} disabled={loading}>
               <RotateCcw size={13} />
@@ -324,8 +381,14 @@ export function OnboardingFlow({
       )}
 
       <div className="onboarding-footer onboarding-footer--actions">
-        <span className="onboarding-hint mono-num">
-          {likedCount > 0 ? `已记录 ${likedCount} 项明确喜欢` : '未选择也可以继续'}
+        <span className="onboarding-hint mono-num" data-testid="onboarding-liked-summary">
+          {likedCount > 0
+            ? `已记录 ${likedCount} 项明确喜欢${
+                hiddenLikedInDomain > 0 && items.length > 0
+                  ? '（已喜欢作品已从推荐中移除，可在片库查看或撤销）'
+                  : ''
+              }`
+            : '未选择也可以继续'}
         </span>
         <button
           type="button"
