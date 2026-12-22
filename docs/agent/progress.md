@@ -13,6 +13,7 @@ Phase 2.3B 已完成：审核过的语义文本可以导出给生成向量的程
 - **质量诊断**：`python -m app.db metadata-quality` 按频道和来源统计字段缺失、放行情况、文本长度、重复和信息不足，有文字和 JSON 两种格式。报告只有数量，不含片名、文本或作品键。
 - **向量失效**：内容、放行字段、文本格式、模型版本变化或来源撤下，都能识别。`embeddings` 命令改为按来源分行，并新增 `revoked`，统计撤下后仍留在库里的向量。
 - **文本格式有了编号** `semantic-text-1`。推荐模块改变拼法时，导出会拒绝执行，测试也会失败，不会悄悄混用。
+- **导出不会损坏别的文件**（评审后修复）：最初的版本会清空并删除已有的 `<文件名>.partial`，在 Linux 上还可能覆盖导出期间别人创建的目标文件。现在临时文件名随机且独占创建，成品用硬链接发布，名字被占用时必定失败。不支持硬链接的目录会报错，不改用不安全的做法。
 - **复用现有机制**：文本和哈希仍由 `Media.semantic_text` 得出，许可仍由 `approve` 记录，没有第二套审核。
 - **新迁移 `0004`**：只加一列导出许可。
 
@@ -201,7 +202,7 @@ HTTP 路由 main.py
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全） |
 | `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`） |
 | `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、语义检索、元数据就绪情况、性能说明和契约扩展提案 |
 
@@ -216,6 +217,7 @@ HTTP 路由 main.py
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
 | 数据库专项 `tests/integration/postgres` | 296 通过 | 296 通过 |
 | 目录、向量与文本的格式，字段映射 | 220 通过 | 220 通过 |
+| 导出时的文件安全 | 30 通过 | 30 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
@@ -234,7 +236,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。九轮共故意破坏 260 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十轮共故意破坏 283 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -251,6 +253,7 @@ HTTP 路由 main.py
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
 - 读写耗时随单个会话的有效反馈数线性增长。本机实测：21 条时读 3 毫秒、写 7 毫秒，521 条时读 23 毫秒、写 28 毫秒。
 - 语义检索的局限见 [semantic-retrieval.md](semantic-retrieval.md#局限)，其中最主要的是每个作品每个空间只保存一个向量。
+- 导出的文件安全只在 Windows（NTFS）上实际运行过。测试模拟了 Linux 上 `rename` 会覆盖文件的行为，但没有在真实的 Linux 上运行。`tests/integration/test_export_files.py` 不需要数据库，可以直接在 Linux 上执行。
 - 导出的文本文件收不回来。作品撤下后，要由持有文件的一方删除。
 - 存储期限、训练和再分发许可没有对应的字段，程序无法检查，见 [metadata-readiness.md](metadata-readiness.md#权限要分开看)。
 - 导入时未写入的关系只出现在报告里，不存入数据库。目标作品入库后要重新导入同一文件。

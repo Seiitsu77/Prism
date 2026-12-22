@@ -9,7 +9,9 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
+import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +24,8 @@ from app.catalog.media import REPRESENTATION, check_representation, content_hash
 from app.catalog.records import research_only
 from app.db.connection import reading
 from app.db.tables import catalog_entries, catalog_revisions
+
+logger = logging.getLogger("prism.catalog")
 
 SCHEMA_VERSION = "1.0"
 _BATCH = 1000
@@ -91,11 +95,12 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
     a failure leaves none behind, and there is no file either if nothing may be exported.
     """
     check_representation()
-    if path.exists():
+    if os.path.lexists(path):  # Only saves the work: another program can still create it until `_publish`.
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
-    partial, digest = path.with_name(path.name + ".partial"), hashlib.sha256()
+    unfinished, digest = path.with_name(f"prism-export-{secrets.token_hex(8)}.partial"), hashlib.sha256()
+    file = unfinished.open("xb")  # Fails if there is such a file, so from here on it is ours to delete.
     try:
-        with partial.open("wb") as file, reading(engine) as db:
+        with file, reading(engine) as db:
             report = ExportReport(db.scalar(select(func.max(catalog_revisions.c.revision))))
             for found in approved_texts(db, domain=domain, source=source):
                 reason = "export_not_allowed" if found.status == "usable" and not found.exportable else found.status
@@ -108,12 +113,31 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
                 digest.update(line)
                 file.write(line)
                 report.exported += 1
+            file.flush()
+            os.fsync(file.fileno())  # Otherwise a power failure could leave an empty file under the final name.
         if report.exported:
-            partial.rename(path)
+            _publish(unfinished, path)
             report.written, report.sha256 = True, digest.hexdigest()
     finally:
-        partial.unlink(missing_ok=True)
+        try:
+            unfinished.unlink(missing_ok=True)
+        except OSError as exc:  # It changes nothing about the export, and must not hide why that failed.
+            logger.warning("Please delete %s, which this export could not: %s", unfinished, exc.strerror)
     return report
+
+
+def _publish(unfinished: Path, path: Path) -> None:
+    """Gives the finished file its name in a single step, which fails if anything has that name already.
+
+    `rename` replaces an existing file on Linux, and a hard link does so nowhere. Some file systems have
+    none, such as FAT. The export fails there, because every other way could cost somebody a file.
+    """
+    try:
+        os.link(unfinished, path)
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path)) from None
+    except OSError as exc:
+        raise OSError(exc.errno, f"{exc.strerror} (the file system has to support hard links)", str(path)) from exc
 
 
 def _line(found: ApprovedText) -> dict[str, Any]:

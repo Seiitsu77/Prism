@@ -275,6 +275,11 @@ def test_command_line(library, monkeypatch, capsys, tmp_path):
                            (("approve", "--source", "synthetic", "--basis", "b", "--allow-export"), "name the fields")):
         with pytest.raises(SystemExit, match=message):
             main([*map(str, wrong)])
+    with monkeypatch.context() as patch:
+        patch.setattr(texts.os, "link", lambda *args: (_ for _ in ()).throw(PermissionError(1, "Not permitted")))
+        with pytest.raises(SystemExit, match="Cannot write .*Not permitted .*hard links"):
+            main(["export-texts", str(tmp_path / "other.jsonl")])
+    assert [found.name for found in tmp_path.iterdir()] == [path.name]
     with pytest.raises(SystemExit) as stopped:
         main(["export-texts", str(path), "--domain", "book"])
     assert stopped.value.code == 2
