@@ -1,4 +1,8 @@
-"""python -m app.db check | seed | import | approve | withdraw | catalog, using PRISM_DATABASE_URL."""
+"""python -m app.db COMMAND, using PRISM_DATABASE_URL.
+
+Commands: check | seed | import | approve | withdraw | catalog
+          import-embeddings | index-embeddings | embeddings
+"""
 from __future__ import annotations
 
 import argparse
@@ -6,14 +10,17 @@ import json
 import os
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from backend.domains.media import TEXT_FIELDS
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.catalog.approval import approve, overview, withdraw
+from app.catalog.embeddings import coverage, import_embeddings
 from app.catalog.importer import ImportReport, import_records
 from app.db.connection import DatabaseNotReady, check_ready, make_engine
+from app.db.embeddings import EmbeddingSpace, build_index, index_name
 from app.engine.fake import CATALOG
 
 
@@ -24,6 +31,22 @@ def seed(engine: Engine) -> ImportReport:
         "quality_prior": work["score"], "episodes": work.get("episodes"), "minutes": work.get("minutes"),
         "provenance": {"dataset": "synthetic", "snapshot": "contracts/flow.json"},
     }) for work in CATALOG], strict=True, approve="invented for contracts/flow.json")
+
+
+def _import_embeddings(engine: Engine, file: Path, space: EmbeddingSpace, **options: bool) -> tuple[dict[str, Any], bool]:
+    with file.open("rb") as lines:
+        result = import_embeddings(engine, lines, space, **options)
+    # A wrong file rejects every line for the same reason, so a few examples say enough.
+    return {**asdict(result), "rejected": result.reasons, "examples": [asdict(r) for r in result.rejected[:20]],
+            }, bool(result.rejected)
+
+
+def _index_embeddings(engine: Engine, space: EmbeddingSpace, memory: str) -> dict[str, str]:
+    domains = [found.domain for found in coverage(engine) if found.space == space and found.current]
+    if not domains:
+        raise ValueError(f"{space.model} {space.version} has no usable vectors of {space.dimension} dimensions")
+    return {domain: ("built " if build_index(engine, space, domain, memory=memory) else "exists already: ")
+            + index_name(space, domain) for domain in domains}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -47,6 +70,17 @@ def main(argv: list[str] | None = None) -> int:
         selection.add_argument("--item", dest="items", nargs="+", metavar="ITEM_KEY")
         command.add_argument("--basis", required=True, type=_basis, help="why, for the record")
     commands.add_parser("catalog", help="what is imported and what is served")
+    embedding = commands.add_parser("import-embeddings", help="store precomputed vectors of approved texts")
+    embedding.add_argument("file", type=Path, help="JSON Lines, see docs/agent/semantic-retrieval.md")
+    embedding.add_argument("--strict", action="store_true", help="store nothing if any record is rejected")
+    embedding.add_argument("--dry-run", action="store_true", help="only report what would happen")
+    indexing = commands.add_parser("index-embeddings", help="build the HNSW indexes for approximate search")
+    indexing.add_argument("--memory", default="256MB", help="maintenance_work_mem for the build, by default 256MB")
+    for command in (embedding, indexing):
+        command.add_argument("--model", required=True)
+        command.add_argument("--model-version", required=True, help="exact and unchanging, so not 'latest'")
+        command.add_argument("--dimension", required=True, type=int)
+    commands.add_parser("embeddings", help="how many approved items have a usable vector in each space")
     args = parser.parse_args(argv)
     if not (url := os.environ.get("PRISM_DATABASE_URL")):
         raise SystemExit("Set PRISM_DATABASE_URL first. See app/infra/.env.example.")
@@ -56,7 +90,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             print("Database is ready.")
             return 0
-        refused = ()
+        refused = False
+        if "embeddings" in args.command and "model" in args:
+            space = EmbeddingSpace(args.model, args.model_version, args.dimension)
         if args.command == "catalog":
             report = overview(engine)
         elif args.command == "withdraw":
@@ -64,7 +100,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "approve":
             result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=args.items,
                              semantic_fields=args.semantic_fields)
-            report, refused = asdict(result), result.refused
+            report, refused = asdict(result), bool(result.refused)
+        elif args.command == "import-embeddings":
+            report, refused = _import_embeddings(engine, args.file, space, strict=args.strict, dry_run=args.dry_run)
+        elif args.command == "index-embeddings":
+            report = _index_embeddings(engine, space, args.memory)
+        elif args.command == "embeddings":
+            report = [asdict(found) for found in coverage(engine)]
         else:
             if args.command == "seed":
                 result = seed(engine)
@@ -72,15 +114,19 @@ def main(argv: list[str] | None = None) -> int:
                 with args.file.open("rb") as lines:
                     result = import_records(engine, lines, strict=args.strict, approve=args.approve)
             report = asdict(result)
-            refused = result.rejected or (result.approval.refused if result.approval else ())
+            refused = bool(result.rejected or (result.approval and result.approval.refused))
     except DatabaseNotReady as exc:
         raise SystemExit(str(exc)) from None
     except OSError as exc:
         raise SystemExit(f"Cannot read {args.file}: {exc.strerror}") from None
+    except ValueError as exc:
+        raise SystemExit(f"Nothing was written: {exc}") from None
     except SQLAlchemyError as exc:
         # The first line names the rule that was broken. Later ones would repeat the data.
         reason = str(getattr(exc, "orig", None) or type(exc).__name__).partition("\n")[0]
-        raise SystemExit(f"Nothing was written: {reason}") from None
+        partly = args.command == "import-embeddings" and not (args.strict or args.dry_run)
+        raise SystemExit(f"Stopped, and earlier batches are stored, so run it again: {reason}" if partly
+                         else f"Nothing was written: {reason}") from None
     finally:
         engine.dispose()
     print(json.dumps(report, indent=2))

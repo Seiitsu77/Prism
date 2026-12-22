@@ -98,7 +98,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0002"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0003"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -237,3 +237,30 @@ def test_catalogue_accepts_future_domains_sources_and_relations(sql):
             "VALUES ('tv:x:1', 'tv:x:1', 'sequel_of', 'x')")
     assert sql("SELECT item_key FROM media_items WHERE themes && ARRAY['悬疑'] AND domain = 'game'") == [("game:x:1",)]
     assert sql("DELETE FROM media_items WHERE item_key LIKE '%:x:1'") == 2
+
+
+def test_texts_cleared_before_vectors_existed_have_to_be_approved_again(library):
+    """0003 cannot know the hash of an earlier approval, and says so instead of guessing."""
+    from alembic import command
+
+    from app.catalog.approval import approve
+    from app.catalog.embeddings import coverage, import_embeddings
+    from app.db import alembic_config
+    films = [library.record("m1"), library.record("m2")]
+    library.publish(films[0])
+    library.publish(films[1], fields=())
+    library.embed((films[0], [1, 0, 0]))
+    library.index()
+    config = alembic_config(library.shop.url)
+    command.downgrade(config, "0002")  # Works with indexes and vectors in place, and keeps the vectors.
+    command.upgrade(config, "head")
+    assert library.shop.sql("SELECT semantic_fields, semantic_hash FROM catalog_entries ORDER BY item_key") == [
+        (["tags", "title"], None), ([], None)]
+    assert [(c.current, c.stale, c.missing, c.without_text) for c in coverage(library.engine)] == [(0, 0, 0, 2)]
+    line = library.line(films[0], [1, 0, 0])
+    assert import_embeddings(library.engine, [line], library.space).reasons == {"no_semantic_text": 1}
+    options = {"source": "synthetic", "basis": "test", "semantic_fields": ["title", "tags"]}
+    assert approve(library.engine, **options).updated == 2
+    assert approve(library.engine, **options).unchanged == 2
+    found = library.retrieval().search(library.space, [1, 0, 0], {"domain": "movie"}, limit=5)
+    assert [m.item.title for m in found.items] == ["片m1"]

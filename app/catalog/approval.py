@@ -13,7 +13,7 @@ from typing import Any
 from backend.domains.ranking import features
 from sqlalchemy import ARRAY, Connection, Engine, Text, any_, func, insert, literal, select, text, update
 
-from app.catalog.media import to_media
+from app.catalog.media import content_hash, to_media
 from app.catalog.records import research_only
 from app.db.tables import catalog_entries, catalog_revisions
 
@@ -27,6 +27,7 @@ _REVIEW = """
                  FROM media_relations r WHERE r.from_item_key = m.item_key ORDER BY r.to_item_key, r.relation
            )) AS record,
            served.record AS served_record, served.semantic_fields AS served_fields,
+           served.semantic_hash AS served_hash,
            EXISTS (SELECT FROM catalog_entries e WHERE e.item_key = m.item_key) AS known
       FROM media_items m
       LEFT JOIN catalog_entries served ON served.item_key = m.item_key AND served.to_revision IS NULL
@@ -89,7 +90,8 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
             except ValueError as exc:
                 refused.append(Refused(row.item_key, str(exc)))
                 continue
-            if (row.served_record, row.served_fields) == (row.record, fields):
+            # The hash also differs if the recommendation module now builds the text in another way.
+            if (row.served_record, row.served_fields, row.served_hash) == (row.record, fields, entry["semantic_hash"]):
                 unchanged += 1
                 continue
             entries.append(entry)
@@ -160,7 +162,7 @@ def _entry(record: dict[str, Any], semantic_fields: list[str]) -> dict[str, Any]
     media = to_media(record, semantic_fields)
     return {"item_key": media.item_key, "domain": media.domain, "labels": sorted(features(media)),
             "episodes": media.episodes, "minutes": media.minutes, "semantic_fields": semantic_fields,
-            "record": record}
+            "semantic_hash": content_hash(media), "record": record}
 
 
 def _require_selection(source: str | None, items: Collection[str] | None) -> None:
