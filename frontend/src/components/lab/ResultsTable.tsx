@@ -9,6 +9,7 @@ import {
   getModelColor,
   getModelFamilyLabel,
   getModelLabel,
+  getPopulationInteractionLabel,
   hasDeltaVsAls,
   hasDeltaVsReference,
   hasLabelBreakdown,
@@ -65,7 +66,7 @@ function buildColumns(report: BenchmarkReport): ColumnDef[] {
 
   const all: ColumnDef[] = [
     { key: 'model', label: '模型' },
-    { key: 'model_family', label: '模型家族', optionalGroup: 'family' },
+    { key: 'model_family', label: '能力分类', optionalGroup: 'family' },
     { key: 'feedback_budget', label: '反馈预算' },
     { key: 'n_users', label: '评估用户' },
     { key: 'n_labeled', label: '有标签', optionalGroup: 'labels' },
@@ -244,7 +245,24 @@ export function ResultsTable({ report, visibleModels }: ResultsTableProps) {
                         <span>{getModelLabel(row.model)}</span>
                       </span>
                     </td>
-                    {showFamilyCol && <td>{getModelFamilyLabel(row.model_family)}</td>}
+                    {showFamilyCol && (
+                      <td>
+                        <div className="lab-cap-badges">
+                          <span className="lab-cap-badge">{getModelFamilyLabel(row.model_family)}</span>
+                          <span
+                            className={`lab-cap-badge ${
+                              row.uses_population_interactions === true
+                                ? 'lab-cap-badge--pop'
+                                : row.uses_population_interactions === false
+                                  ? 'lab-cap-badge--solo'
+                                  : ''
+                            }`}
+                          >
+                            {getPopulationInteractionLabel(row.uses_population_interactions)}
+                          </span>
+                        </div>
+                      </td>
+                    )}
                     <td className="mono-num">{row.feedback_budget}</td>
                     <td className="mono-num">{row.n_users.toLocaleString()}</td>
                     {showLabelCols && (

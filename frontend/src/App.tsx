@@ -926,7 +926,11 @@ export function App({
       />
 
       {labEnabled && labOpen && (
-        <main className="prism-main" style={{ flex: 1 }} data-testid="lab-scroll-container">
+        <main
+          className="prism-main"
+          style={{ flex: 1, minHeight: 0, zIndex: 1 }}
+          data-testid="lab-scroll-container"
+        >
           <Suspense
             fallback={
               <div className="lab-page" style={{ color: 'var(--ink-muted)' }}>

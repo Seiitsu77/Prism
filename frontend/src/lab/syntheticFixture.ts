@@ -31,6 +31,20 @@ function makeSyntheticRow(
   const clamp01 = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
   const clampDelta = (v: number) => Number(Math.max(-1, Math.min(1, v)).toFixed(4));
 
+  // Deterministic synthetic diagnostics strictly for UI development (NOT measured performance)
+  const recall_at_50 = recall_at_10 !== null ? clamp01(recall_at_10 * 1.95) : null;
+  const recall_at_100 = recall_at_10 !== null ? clamp01(recall_at_10 * 2.55) : null;
+  const recall_at_200 = recall_at_10 !== null ? clamp01(recall_at_10 * 3.15) : null;
+  const hit_rate_at_50 = hit_rate_at_10 !== null ? clamp01(hit_rate_at_10 * 1.55) : null;
+  const hit_rate_at_100 = hit_rate_at_10 !== null ? clamp01(hit_rate_at_10 * 1.85) : null;
+  const hit_rate_at_200 = hit_rate_at_10 !== null ? clamp01(hit_rate_at_10 * 2.1) : null;
+  const oracle_ndcg_at_10_from_50 =
+    ndcg_at_10 !== null ? clamp01(ndcg_at_10 + 0.085) : null;
+  const oracle_ndcg_at_10_from_100 =
+    ndcg_at_10 !== null ? clamp01(ndcg_at_10 + 0.132) : null;
+  const oracle_ndcg_at_10_from_200 =
+    ndcg_at_10 !== null ? clamp01(ndcg_at_10 + 0.174) : null;
+
   return {
     model,
     feedback_budget,
@@ -59,20 +73,29 @@ function makeSyntheticRow(
       deltaVsRef !== null && deltaRefCiHalf !== null ? clampDelta(deltaVsRef - deltaRefCiHalf) : null,
     delta_vs_reference_ci_high:
       deltaVsRef !== null && deltaRefCiHalf !== null ? clampDelta(deltaVsRef + deltaRefCiHalf) : null,
+    recall_at_50,
+    recall_at_100,
+    recall_at_200,
+    hit_rate_at_50,
+    hit_rate_at_100,
+    hit_rate_at_200,
+    oracle_ndcg_at_10_from_50,
+    oracle_ndcg_at_10_from_100,
+    oracle_ndcg_at_10_from_200,
   };
 }
 
 /**
- * Deterministic illustrative synthetic fixture strictly for Recommendation Lab 2.0 UI development.
+ * Deterministic illustrative synthetic fixture strictly for Recommendation Lab 3.0 (Phase 2.3B) UI development.
  * NOT measured recommendation performance and NOT final test results.
  */
 export const SYNTHETIC_DEMO_REPORT: BenchmarkReport = {
   schema_version: '1.0',
   dataset: 'Synthetic UI Demo Fixture',
   data_mode: 'synthetic',
-  run_id: 'synthetic-ui-demo-v2',
+  run_id: 'synthetic-ui-demo-v3',
   evaluation_mode: 'full_catalog',
-  protocol_id: 'synthetic-demo-protocol-v2',
+  protocol_id: 'phase_2_3b_v1',
   evaluation_split: 'validation',
   reference_model: 'als_tuned',
   results: [

@@ -267,6 +267,10 @@
   grid-template-columns: minmax(0, 1fr) 0px;
 }
 
+.prism-body[hidden] {
+  display: none;
+}
+
 /* Main scrollable dashboard viewport */
 .prism-main {
   position: relative;

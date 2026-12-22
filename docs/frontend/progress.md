@@ -166,3 +166,55 @@
   - **开启构建（`VITE_ENABLE_RECOMMENDATION_LAB=true`）**：`tsc -b && vite build` 通过。
   - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
 - **剩余限制**：真实 `als_tuned`、`recvae`、`semantic_embedding` 基准数据待 ML 侧导出真实报告后导入验证；当前内置演示数据仅为确定性合成样例（`data_mode: "synthetic"`, `evaluation_split: "validation"`）。
+
+## 10. Phase 2.3B 完成：Recommendation Lab 3.0（召回与排序诊断）
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`96a5d8b`）。
+- **契约兼容性扩展（保持 `schema_version: "1.0"`）**：
+  - 支持 `protocol_id: "phase_2_3b_v1"`、`evaluation_split: "validation"`、`reference_model: "als_tuned"`。
+  - 新增 9 个可选可空比率字段（`null` 或 `[0, 1]` 内有限数值，缺省归一化为 `null`）：
+    - `recall_at_50`、`recall_at_100`、`recall_at_200`
+    - `hit_rate_at_50`、`hit_rate_at_100`、`hit_rate_at_200`
+    - `oracle_ndcg_at_10_from_50`、`oracle_ndcg_at_10_from_100`、`oracle_ndcg_at_10_from_200`
+  - 完全向后兼容旧版报告；未知模型 ID 严格依据 `model_family` 与 `uses_population_interactions` 分类，不从模型名称猜测。
+- **新增诊断面板与科学保护**：
+  - **Retrieval Diagnostics（`RetrievalDiagnosticsCard.tsx`）**：展示 `Recall@10/50/100/200` 与 `HitRate@10/50/100/200`，支持指标切换、反馈预算联动与候选池截断筛选（`all | 10 | 50 | 100 | 200`），附无障碍数值表及 **Candidate Recall@K（相对留出真实标签）与 ANN 索引召回率（相对精确向量搜索）** 的显式口径区分说明。
+  - **Ranking Diagnostics（`RankingDiagnosticsCard.tsx`）**：分组柱状图对比实际 `NDCG@10` 与 `Oracle NDCG@10`（候选池 `50 / 100 / 200`），仅在参考模型存在、有值且评估人群一致时绘制参考线；支持切换差距计算池计算 `Oracle − Actual`，并持续提示 `Oracle NDCG@10` 为假设性重排上限（绝不视为已达成性能，也不断言单一算法能消除差距）。
+  - **模型能力徽章与筛选（`ResultsTable.tsx` & `RecommendationLab.tsx`）**：展示并筛选 `Collaborative filtering`、`Content-based`、`Popularity`、`Hybrid`、`Uses population interactions`、`No population interactions`、`Unknown`。
+  - **协议保护强化**：`canCompareProtocols` 新增拦截 `data_mode` 不一致（`synthetic` / `development` / `full`）。
+  - **CSV 导出（`csvExport.ts`）**：同步导出 9 个新可选字段，`null` 保持为空字符串，绝不转 `0`。
+  - **确定性合成样例（`syntheticFixture.ts`）**：升级至 `run_id: "synthetic-ui-demo-v3"`（`protocol_id: "phase_2_3b_v1"`, `data_mode: "synthetic"`, `evaluation_split: "validation"`），仅用于 UI 开发演示。
+- **可视化 QA 与修复**：
+  - 浏览器实测发现并修复 **`.prism-body[hidden]` 被 `display: grid` 覆盖导致 Lab 视图下半屏漏出发现空间** 的布局缺陷（`layout.css` 增加 `.prism-body[hidden] { display: none; }`，`App.tsx` Lab `<main>` 增加 `minHeight: 0; zIndex: 1`）。
+  - 修复 Recharts 图例默认按字母序排列（`k10, k100, k200, k50` 与 `oracle100, oracle200, oracle50`）问题，设置 `itemSorter={null}` 并为 `Bar` 增加 `${poolSelection}-${cutoff}` key，确保顺序严格为 `10 / 50 / 100 / 200` 与 `Actual / Pool 50 / Pool 100 / Pool 200`。
+  - 优化移动端图表图例换行间距（移除固定 `height` 改为 `paddingBottom`）与底部 X 轴旋转标签留白（`bottom: 52/56`）。
+- **新增/更新文件**：
+  - `frontend/src/lab/reportSchema.ts`
+  - `frontend/src/lab/csvExport.ts`
+  - `frontend/src/lab/syntheticFixture.ts`
+  - `frontend/src/components/lab/RetrievalDiagnosticsCard.tsx`（新增）
+  - `frontend/src/components/lab/RankingDiagnosticsCard.tsx`（新增）
+  - `frontend/src/components/lab/ResultsTable.tsx`
+  - `frontend/src/components/lab/RecommendationLab.tsx`
+  - `frontend/src/styles/lab.css`
+  - `frontend/src/styles/layout.css`
+  - `frontend/src/App.tsx`
+  - `frontend/src/test/recommendationLab.test.tsx`
+  - `frontend/src/test/recommendationLab2.test.tsx`
+  - `frontend/src/test/recommendationLab3.test.tsx`（新增）
+  - `docs/frontend/recommendation-lab.md`
+  - `docs/frontend/progress.md`
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**9 passed / 67 passed**（`3.96s`；含 `recommendationLab3.test.tsx` 7 项测试及全部既有回归）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - **默认构建（Lab 关闭）**：`tsc -b && vite build` 通过（`index-DkSQJIZf.js` `314.77 kB` / `94.48 kB` gzip，`index-B41YX6Cb.css` `47.23 kB` / `9.36 kB` gzip，按需 `RecommendationLab-BiAGu008.js` `579.59 kB` / `162.06 kB` gzip）。
+  - **开启构建（`VITE_ENABLE_RECOMMENDATION_LAB=true`）**：`tsc -b && vite build` 通过（`index-Z7720CDz.js` `314.77 kB` / `94.48 kB` gzip，`RecommendationLab-CvfLdvo3.js` `579.59 kB` / `162.06 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+  - **浏览器实测（`1440×900` & `390×844`）**：零控制台错误、零页面级横向溢出、Lab 全屏无背景漏出、图例严格按 `10/50/100/200` 与 `Actual/Pool 50/Pool 100/Pool 200` 排列、移动端图例换行与 X 轴标签零遮挡零裁切。
+- **剩余限制与集成请求**：
+  - 当前内置演示数据为合成样例，真实 `phase_2_3b_v1` 实验结论待 ML 侧导出真实 `benchmark_report.json`（含 `recall_at_50/100/200`、`hit_rate_at_50/100/200`、`oracle_ndcg_at_10_from_50/100/200`）后导入验证。
+  - 若 ML 侧未来新增 ANN 索引召回率字段，建议与 `recall_at_*` 严格分离命名（例如 `ann_recall_at_*`），避免语义混用。
+
+### Phase 2.3B 评审修复：诊断卡片评估人群一致性保护
+- 在 [reportSchema.ts](../../frontend/src/lab/reportSchema.ts) 抽离共享函数 `checkPopulationMatch` 与 `partitionRowsByPopulation`，与 `ReferenceComparisonCard` 共用同一套 `n_users` / `n_labeled` 兼容判定规则（并保留 `null` 与非 `null` `n_labeled` 混用的向后兼容性）。
+- 更新 `RetrievalDiagnosticsCard` 与 `RankingDiagnosticsCard`：检测到任意 `n_users` 或 `n_labeled` 不一致（无论是否声明或缺失 `reference_model`）时，展示显式 `role="alert"` 警告横幅，并按人群拆分为独立图表与独立表格以供单独查看，禁止跨人群直接横向对比；`RankingDiagnosticsCard` 仅在与参考模型人群一致的分组上绘制参考线。
+- 新增 3 项回归测试（`bge_max` `40` vs `32` `n_users` 不一致、`n_users=32` 下 `n_labeled` `32` vs `28` 不一致、缺失参考模型与兼容/旧版混合 `null` 报告），`npm test` 通过 **9 passed / 70 passed**，typecheck 与双配置构建通过，`Scope OK: feature/frontend`。

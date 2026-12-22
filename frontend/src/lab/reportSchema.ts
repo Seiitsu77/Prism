@@ -50,7 +50,23 @@ export interface BenchmarkResultRow {
   ndcg_delta_vs_reference: number | null;
   delta_vs_reference_ci_low: number | null;
   delta_vs_reference_ci_high: number | null;
+  // Optional Phase 2.3B retrieval & ranking diagnostics fields (nullable ratios in [0, 1])
+  recall_at_50: number | null;
+  recall_at_100: number | null;
+  recall_at_200: number | null;
+  hit_rate_at_50: number | null;
+  hit_rate_at_100: number | null;
+  hit_rate_at_200: number | null;
+  oracle_ndcg_at_10_from_50: number | null;
+  oracle_ndcg_at_10_from_100: number | null;
+  oracle_ndcg_at_10_from_200: number | null;
 }
+
+export type CandidatePoolSize = 50 | 100 | 200;
+export type RetrievalCutoff = 10 | 50 | 100 | 200;
+
+export const RETRIEVAL_CUTOFFS: readonly RetrievalCutoff[] = [10, 50, 100, 200];
+export const CANDIDATE_POOL_SIZES: readonly CandidatePoolSize[] = [50, 100, 200];
 
 export interface BenchmarkReport {
   schema_version: typeof SUPPORTED_SCHEMA_VERSION;
@@ -135,8 +151,8 @@ export const LATENCY_DEFINITIONS = [
 ] as const;
 
 export const MODEL_FAMILY_LABELS: Record<ModelFamily, string> = {
-  collaborative: 'Collaborative',
-  content: 'Content',
+  collaborative: 'Collaborative filtering',
+  content: 'Content-based',
   popularity: 'Popularity',
   hybrid: 'Hybrid',
 };
@@ -187,8 +203,14 @@ export function getModelColor(modelId: string): string {
 }
 
 export function getModelFamilyLabel(family: ModelFamily | null): string {
-  if (!family) return '未标注';
+  if (!family) return 'Unknown';
   return MODEL_FAMILY_LABELS[family];
+}
+
+export function getPopulationInteractionLabel(usesPopulation: boolean | null): string {
+  if (usesPopulation === true) return 'Uses population interactions';
+  if (usesPopulation === false) return 'No population interactions';
+  return 'Unknown';
 }
 
 export function formatMetricValue(value: number | null, digits = 3): string {
@@ -531,6 +553,32 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
         errors.push(`${prefix}.delta_vs_reference_ci_low 不能大于 delta_vs_reference_ci_high`);
       }
 
+      // Phase 2.3B optional retrieval & ranking diagnostics fields
+      const recall_at_50 = parseNullableFiniteNumber(row.recall_at_50, `${prefix}.recall_at_50`, errors, { min: 0, max: 1 });
+      const recall_at_100 = parseNullableFiniteNumber(row.recall_at_100, `${prefix}.recall_at_100`, errors, { min: 0, max: 1 });
+      const recall_at_200 = parseNullableFiniteNumber(row.recall_at_200, `${prefix}.recall_at_200`, errors, { min: 0, max: 1 });
+      const hit_rate_at_50 = parseNullableFiniteNumber(row.hit_rate_at_50, `${prefix}.hit_rate_at_50`, errors, { min: 0, max: 1 });
+      const hit_rate_at_100 = parseNullableFiniteNumber(row.hit_rate_at_100, `${prefix}.hit_rate_at_100`, errors, { min: 0, max: 1 });
+      const hit_rate_at_200 = parseNullableFiniteNumber(row.hit_rate_at_200, `${prefix}.hit_rate_at_200`, errors, { min: 0, max: 1 });
+      const oracle_ndcg_at_10_from_50 = parseNullableFiniteNumber(
+        row.oracle_ndcg_at_10_from_50,
+        `${prefix}.oracle_ndcg_at_10_from_50`,
+        errors,
+        { min: 0, max: 1 },
+      );
+      const oracle_ndcg_at_10_from_100 = parseNullableFiniteNumber(
+        row.oracle_ndcg_at_10_from_100,
+        `${prefix}.oracle_ndcg_at_10_from_100`,
+        errors,
+        { min: 0, max: 1 },
+      );
+      const oracle_ndcg_at_10_from_200 = parseNullableFiniteNumber(
+        row.oracle_ndcg_at_10_from_200,
+        `${prefix}.oracle_ndcg_at_10_from_200`,
+        errors,
+        { min: 0, max: 1 },
+      );
+
       results.push({
         model,
         feedback_budget: typeof row.feedback_budget === 'number' ? row.feedback_budget : 0,
@@ -557,6 +605,15 @@ export function validateBenchmarkReport(input: unknown): ValidationResult {
         ndcg_delta_vs_reference,
         delta_vs_reference_ci_low,
         delta_vs_reference_ci_high,
+        recall_at_50,
+        recall_at_100,
+        recall_at_200,
+        hit_rate_at_50,
+        hit_rate_at_100,
+        hit_rate_at_200,
+        oracle_ndcg_at_10_from_50,
+        oracle_ndcg_at_10_from_100,
+        oracle_ndcg_at_10_from_200,
       });
     });
   }
@@ -645,6 +702,59 @@ export function hasResourceMetrics(report: BenchmarkReport): boolean {
     (r) =>
       r.training_seconds !== null || r.model_size_mb !== null || r.peak_memory_mb !== null,
   );
+}
+
+export function hasRetrievalDiagnostics(report: BenchmarkReport): boolean {
+  return report.results.some(
+    (r) =>
+      r.recall_at_50 !== null ||
+      r.recall_at_100 !== null ||
+      r.recall_at_200 !== null ||
+      r.hit_rate_at_50 !== null ||
+      r.hit_rate_at_100 !== null ||
+      r.hit_rate_at_200 !== null,
+  );
+}
+
+export function hasRankingDiagnostics(report: BenchmarkReport): boolean {
+  return report.results.some(
+    (r) =>
+      r.oracle_ndcg_at_10_from_50 !== null ||
+      r.oracle_ndcg_at_10_from_100 !== null ||
+      r.oracle_ndcg_at_10_from_200 !== null,
+  );
+}
+
+export function getRecallAtCutoff(row: BenchmarkResultRow, cutoff: RetrievalCutoff): number | null {
+  if (cutoff === 10) return row.recall_at_10;
+  if (cutoff === 50) return row.recall_at_50;
+  if (cutoff === 100) return row.recall_at_100;
+  return row.recall_at_200;
+}
+
+export function getHitRateAtCutoff(row: BenchmarkResultRow, cutoff: RetrievalCutoff): number | null {
+  if (cutoff === 10) return row.hit_rate_at_10;
+  if (cutoff === 50) return row.hit_rate_at_50;
+  if (cutoff === 100) return row.hit_rate_at_100;
+  return row.hit_rate_at_200;
+}
+
+export function getOracleNdcgForPool(
+  row: BenchmarkResultRow,
+  poolSize: CandidatePoolSize,
+): number | null {
+  if (poolSize === 50) return row.oracle_ndcg_at_10_from_50;
+  if (poolSize === 100) return row.oracle_ndcg_at_10_from_100;
+  return row.oracle_ndcg_at_10_from_200;
+}
+
+export function computeOracleGap(
+  row: BenchmarkResultRow,
+  poolSize: CandidatePoolSize,
+): number | null {
+  const oracle = getOracleNdcgForPool(row, poolSize);
+  if (oracle === null || row.ndcg_at_10 === null) return null;
+  return Number((oracle - row.ndcg_at_10).toFixed(4));
 }
 
 export function getAvailableModels(report: BenchmarkReport): string[] {
@@ -737,6 +847,28 @@ export interface ReferenceComparabilityResult {
 }
 
 /**
+ * Shared population compatibility check reused across ReferenceComparisonCard,
+ * RetrievalDiagnosticsCard, and RankingDiagnosticsCard.
+ * Matches when n_users are equal and, if both rows provide n_labeled, n_labeled are equal.
+ */
+export function checkPopulationMatch(
+  row: BenchmarkResultRow,
+  baselineRow: BenchmarkResultRow,
+): ReferenceComparabilityResult {
+  if (row.n_users !== baselineRow.n_users) {
+    return { comparable: false, reason: '评估总人数不一致，不展示比较指标' };
+  }
+  if (
+    row.n_labeled !== null &&
+    baselineRow.n_labeled !== null &&
+    row.n_labeled !== baselineRow.n_labeled
+  ) {
+    return { comparable: false, reason: '有标签用户数不一致，不展示比较指标' };
+  }
+  return { comparable: true };
+}
+
+/**
  * Determine whether a row is comparable to the reference row at the same budget
  * in the same report (reference present and evaluation populations compatible).
  */
@@ -747,17 +879,153 @@ export function checkReferenceComparability(
   if (!referenceRow) {
     return { comparable: false, reason: '参考模型在当前预算缺少记录' };
   }
-  if (row.n_users !== referenceRow.n_users) {
-    return { comparable: false, reason: '评估总人数不一致，不展示比较指标' };
+  return checkPopulationMatch(row, referenceRow);
+}
+
+export interface PopulationGroup {
+  key: string;
+  n_users: number;
+  n_labeled: number | null;
+  label: string;
+  rows: BenchmarkResultRow[];
+  matchesReference: boolean;
+  mismatchReason?: string;
+}
+
+export interface PopulationPartition {
+  hasPopulationMismatch: boolean;
+  referenceModel: string | null;
+  referenceRow: BenchmarkResultRow | undefined;
+  referenceMissing: boolean;
+  groups: PopulationGroup[];
+  warningMessage: string | null;
+}
+
+function formatPopulationLabel(nUsers: number, nLabeled: number | null): string {
+  return nLabeled !== null
+    ? `n_users = ${nUsers.toLocaleString()}, n_labeled = ${nLabeled.toLocaleString()}`
+    : `n_users = ${nUsers.toLocaleString()}`;
+}
+
+/**
+ * Partition visible rows at a single feedback budget into compatible evaluation populations.
+ * Never treats rows with conflicting n_users or n_labeled as directly comparable.
+ */
+export function partitionRowsByPopulation(
+  allRowsAtBudget: readonly BenchmarkResultRow[],
+  visibleRowsAtBudget: readonly BenchmarkResultRow[],
+  referenceModel: string | null | undefined,
+): PopulationPartition {
+  const normalizedRef = referenceModel ?? null;
+  const referenceRow = normalizedRef
+    ? allRowsAtBudget.find((row) => row.model === normalizedRef)
+    : undefined;
+  const referenceMissing = Boolean(normalizedRef && !referenceRow);
+
+  // Detect any pairwise population contradiction among visible rows or against the reference row.
+  let hasPopulationMismatch = false;
+  let mismatchKind: 'n_users' | 'n_labeled' | 'both' | null = null;
+  const recordMismatch = (reason: string | undefined) => {
+    hasPopulationMismatch = true;
+    if (reason?.includes('评估总人数')) {
+      mismatchKind = mismatchKind === 'n_labeled' || mismatchKind === 'both' ? 'both' : 'n_users';
+    } else if (reason?.includes('有标签用户数')) {
+      mismatchKind = mismatchKind === 'n_users' || mismatchKind === 'both' ? 'both' : 'n_labeled';
+    }
+  };
+
+  for (let i = 0; i < visibleRowsAtBudget.length; i += 1) {
+    const rowA = visibleRowsAtBudget[i];
+    if (referenceRow) {
+      const refCheck = checkPopulationMatch(rowA, referenceRow);
+      if (!refCheck.comparable) {
+        recordMismatch(refCheck.reason);
+      }
+    }
+    for (let j = i + 1; j < visibleRowsAtBudget.length; j += 1) {
+      const pairCheck = checkPopulationMatch(rowA, visibleRowsAtBudget[j]);
+      if (!pairCheck.comparable) {
+        recordMismatch(pairCheck.reason);
+      }
+    }
   }
-  if (
-    row.n_labeled !== null &&
-    referenceRow.n_labeled !== null &&
-    row.n_labeled !== referenceRow.n_labeled
-  ) {
-    return { comparable: false, reason: '有标签用户数不一致，不展示比较指标' };
+
+  // Only split into separate population groups when an actual conflict exists so
+  // legacy reports mixing null and non-null n_labeled on the same n_users stay unified.
+  if (!hasPopulationMismatch) {
+    const first = visibleRowsAtBudget[0];
+    const singleGroup: PopulationGroup[] =
+      visibleRowsAtBudget.length === 0
+        ? []
+        : [
+            {
+              key: first ? `${first.n_users}::${first.n_labeled ?? 'na'}` : 'empty',
+              n_users: first.n_users,
+              n_labeled: first.n_labeled,
+              label: formatPopulationLabel(first.n_users, first.n_labeled),
+              rows: [...visibleRowsAtBudget],
+              matchesReference: Boolean(
+                referenceRow &&
+                  visibleRowsAtBudget.every((r) => checkPopulationMatch(r, referenceRow).comparable),
+              ),
+            },
+          ];
+
+    return {
+      hasPopulationMismatch: false,
+      referenceModel: normalizedRef,
+      referenceRow,
+      referenceMissing,
+      groups: singleGroup,
+      warningMessage: null,
+    };
   }
-  return { comparable: true };
+
+  const groupMap = new Map<string, PopulationGroup>();
+  for (const row of visibleRowsAtBudget) {
+    const key = `${row.n_users}::${row.n_labeled ?? 'na'}`;
+    let group = groupMap.get(key);
+    if (!group) {
+      const refCheck = referenceRow ? checkPopulationMatch(row, referenceRow) : null;
+      group = {
+        key,
+        n_users: row.n_users,
+        n_labeled: row.n_labeled,
+        label: formatPopulationLabel(row.n_users, row.n_labeled),
+        rows: [],
+        matchesReference: Boolean(refCheck?.comparable),
+        mismatchReason: refCheck && !refCheck.comparable ? refCheck.reason : undefined,
+      };
+      groupMap.set(key, group);
+    }
+    group.rows.push(row);
+  }
+
+  const groups = Array.from(groupMap.values()).sort((a, b) => {
+    if (a.matchesReference !== b.matchesReference) {
+      return a.matchesReference ? -1 : 1;
+    }
+    if (a.n_users !== b.n_users) return a.n_users - b.n_users;
+    return (a.n_labeled ?? -1) - (b.n_labeled ?? -1);
+  });
+
+  const detail =
+    mismatchKind === 'both'
+      ? '评估总人数（n_users）与有标签用户数（n_labeled）均存在差异'
+      : mismatchKind === 'n_labeled'
+        ? '有标签用户数（n_labeled）存在差异'
+        : '评估总人数（n_users）存在差异';
+
+  const warningMessage = `检测到当前预算存在不兼容的评估人群（${detail}）。已按人群拆分为 ${groups.length} 个独立视图以供单独查看，禁止直接横向比较不同人群的指标。`;
+
+  return {
+    hasPopulationMismatch: true,
+    referenceModel: normalizedRef,
+    referenceRow,
+    referenceMissing,
+    groups,
+    warningMessage,
+  };
 }
 
 export interface ReferenceRatioResult {
@@ -795,6 +1063,12 @@ export function canCompareProtocols(
   base: BenchmarkReport,
   candidate: BenchmarkReport,
 ): { allowed: boolean; reason?: string } {
+  if (base.data_mode !== candidate.data_mode) {
+    return {
+      allowed: false,
+      reason: `数据模式不一致：当前为 ${base.data_mode}，新报告为 ${candidate.data_mode}，禁止混排比较。`,
+    };
+  }
   if (base.evaluation_mode !== candidate.evaluation_mode) {
     return {
       allowed: false,

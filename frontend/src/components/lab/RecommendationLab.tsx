@@ -38,7 +38,9 @@ import {
   getModelMetaMap,
   hasModelFamilyMetadata,
   hasPopulationFlagMetadata,
+  hasRankingDiagnostics,
   hasResourceMetrics,
+  hasRetrievalDiagnostics,
   LATENCY_DEFINITIONS,
   METRIC_DEFINITIONS,
   summarizeLabeledUsers,
@@ -53,6 +55,8 @@ import { ReportImporter } from './ReportImporter';
 import { ResultsTable } from './ResultsTable';
 import { ResourceEfficiencyCard } from './ResourceEfficiencyCard';
 import { ReferenceComparisonCard } from './ReferenceComparisonCard';
+import { RetrievalDiagnosticsCard } from './RetrievalDiagnosticsCard';
+import { RankingDiagnosticsCard } from './RankingDiagnosticsCard';
 
 interface RecommendationLabProps {
   onBackToDashboard: () => void;
@@ -102,6 +106,8 @@ export function RecommendationLab({
   const showFamilyFilter = useMemo(() => (report ? hasModelFamilyMetadata(report) : false), [report]);
   const showPopFilter = useMemo(() => (report ? hasPopulationFlagMetadata(report) : false), [report]);
   const showResources = useMemo(() => (report ? hasResourceMetrics(report) : false), [report]);
+  const showRetrieval = useMemo(() => (report ? hasRetrievalDiagnostics(report) : false), [report]);
+  const showRanking = useMemo(() => (report ? hasRankingDiagnostics(report) : false), [report]);
 
   useEffect(() => {
     if (!report) return;
@@ -503,7 +509,7 @@ export function RecommendationLab({
                         {fam === 'all'
                           ? '全部'
                           : fam === 'unspecified'
-                            ? '未标注'
+                            ? 'Unknown'
                             : getModelFamilyLabel(fam)}
                       </button>
                     ),
@@ -519,8 +525,9 @@ export function RecommendationLab({
                   {(
                     [
                       { key: 'all', label: '全部' },
-                      { key: 'yes', label: '使用群体交互' },
-                      { key: 'no', label: '仅内容特征' },
+                      { key: 'yes', label: 'Uses population interactions' },
+                      { key: 'no', label: 'No population interactions' },
+                      { key: 'unspecified', label: 'Unknown' },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -848,6 +855,25 @@ export function RecommendationLab({
               )}
             </section>
           </div>
+
+          {/* Phase 2.3B: Retrieval & Ranking Diagnostics (shown only when metrics exist) */}
+          {showRetrieval && (
+            <RetrievalDiagnosticsCard
+              report={report}
+              visibleModels={visibleModels}
+              budgets={budgets}
+              selectedBudget={selectedBudget}
+              onSelectBudget={setSelectedBudget}
+            />
+          )}
+
+          {showRanking && (
+            <RankingDiagnosticsCard
+              report={report}
+              visibleModels={visibleModels}
+              selectedBudget={selectedBudget}
+            />
+          )}
 
           {/* Resource Efficiency (deduplicated per model, never summed across budgets) */}
           {showResources && (

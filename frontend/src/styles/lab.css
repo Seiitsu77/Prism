@@ -502,3 +502,95 @@
     align-items: flex-start;
   }
 }
+
+/* Phase 2.3B capability classification badges */
+.lab-cap-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lab-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--line-medium);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.lab-cap-badge--pop {
+  border-color: rgba(244, 114, 182, 0.4);
+  background: rgba(244, 114, 182, 0.1);
+  color: #fbcfe8;
+}
+
+.lab-cap-badge--solo {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.1);
+  color: #bae6fd;
+}
+
+/* Phase 2.3B population-separated diagnostic groups */
+.lab-pop-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lab-pop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-medium);
+  background: rgba(11, 15, 26, 0.48);
+}
+
+.lab-pop-group--mismatch {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.05);
+}
+
+.lab-pop-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lab-pop-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.lab-pop-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--line-medium);
+  color: var(--ink-secondary);
+}
+
+.lab-pop-badge--ok {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+}
+
+.lab-pop-badge--warn {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
