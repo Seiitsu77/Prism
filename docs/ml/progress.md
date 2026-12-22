@@ -1,3 +1,33 @@
+# Phase 2.3C · 多阶段推荐与学习排序
+
+分支 `feature/recommendation`。检查状态和分支、阅读开发规则及前序研究后，在干净工作区执行 `git fetch origin`、`git merge --ff-only origin/main`，起点为 `12acdc3`。先以 `1403c68` 冻结[协议](phase23c_protocol.md)。开发及全量均使用干净代码 `8fe11db7a24d3a45f6ab450fef1496cee7aca0d4`。见[实测结果](phase23c_results.md)与[复现手册](phase23c_runbook.md)。
+
+## 完成项、文件与设计
+
+- `ml/multistage/__init__.py`、`__main__.py` 提供独立 CLI，沿用验证人群与本地 MLflow schema 1.0。`ml/requirements-multistage.txt` 单独引入 LightGBM，运行时无新依赖。
+- `ml/multistage/history.py`、`base.py` 将历史基础用户、后续排序训练用户和验证用户隔离。历史基础模型用 2018 年前信息，排序标签窗口在 2020 年前结束。验证前重建基础模型。无真实测试样本评估。
+- `ml/multistage/retrieval.py`、`ranker.py`、`pipeline.py` 实现五路召回、去重等额轮询、等权和加权 RRF、LambdaRank、单池对照、通道和特征消融及类型 MMR。未命中正例不注入。B 轨只读文本、类型与个人可见反馈，不用热度或交互模型打分。
+- `ml/multistage/metrics.py` 统计深度 50、100、200 的诊断指标、通道贡献与交叠、曝光、多样性、时延和配对区间。反馈档和模型重复使用同一验证人群。
+- `tests/ml/multistage/test_channel_fusion.py`、`test_temporal_ranking.py`、`test_multistage_report.py` 覆盖融合差分、泄漏反例、同池比较、训练分组、纯内容隔离、CPU 降级与跟踪。文档仅改 `docs/ml/phase23c_protocol.md`、`phase23c_runbook.md`、`phase23c_results.md` 和本文件。
+
+## 执行与检查
+
+在仓库根目录按复现手册设置本地 v23 环境与离线变量。开发耗时 35.11 秒，峰值 RSS 2,126 MiB，显存 354 MB。全量前可用 RAM 约 14.8 GiB，GPU 为 16 GiB RTX 5080 Laptop。按历史和验证两次拟合、9,400 个验证请求，预估 8–18 分钟、RAM 小于 8 GiB、显存小于 4 GiB。
+
+- `& $py -m pip install --disable-pip-version-check --only-binary=:all: lightgbm==4.6.0` 与 `& $py -m pip check` 成功。未下载数据集、权重或元数据。
+- `& $py -u -m ml.multistage --mode synthetic` 在开发中和实现提交后各执行一次。首次为 `a0b01b4437a842678885760fabe9ce6e`，未提交版本。复跑的非资源行指标、配对区间、交叠完全一致。另执行 `& $py -u -m ml.multistage --mode development` 和 `& $py -u -m ml.multistage --mode full`。四次均成功，正式运行 ID 见结果文档。全量耗时 438.28 秒，峰值 RSS 2,605 MiB，PyTorch 显存分配峰值 733 MB。无需降级。
+- 只读检查本地 SQLite 与聚合 JSON。每次 140 行、7,152 个数值行指标均一致，MLflow 状态 FINISHED，报告副本字节一致。旧六份向量缓存 SHA-256 前后一致。开发和全量分别复核 40 和 45 组历史基线，质量指标无偏移。独立验证同池的 Recall@200、命中率、Oracle 与头部曝光不因重排改变。
+- `python -m pytest -q tests/ml` 通过 84 项和 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 40 项。`python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v` 分别通过 8、12、11、13 项。
+- `python scripts/check_scope.py` 和 `git diff --check 12acdc3` 通过。默认沙箱进程启动曾报 Windows 错误 3，以受审查的本机命令重试。研究与测试没有遗留失败。仅提交代码、研究依赖、合成测试与文档。未改后端生产策略、历史实验、共享契约或其他团队目录。
+
+## 结论、已知问题与集成
+
+5 条反馈时，主排序器 NDCG@10 为 0.31457，比同池加权融合提高 0.01308，比调参 ALS 提高 0.02015，两项配对区间均为正。单独 RecVAE 的候选 Recall@200 最高。换到 ALS 单池后学习排序的差值区间跨零，尚无证据表明多通道池对学习排序的最终前十有额外收益。加入显式热度和语义特征的增量均不确定。B 轨轮询的 0.06746 只在点估计上领先 BGE Max。
+
+前 1% 曝光 89.00%，超过调参 ALS 的 82.08%。类型 MMR 改善多样性但头部曝光进一步增加。未观测反馈不等于负偏好，只有一个验证人群和种子，未验证线上效果。下一步先比较 RecVAE 单池与简化特征，在独立时间窗、多种子下评估头部曝光约束和冷启动分组。保留测试集不用于调参。
+
+无阻塞契约变更。用 Node 的 `--input-type=module` 只读调用既有 `parseBenchmarkReportJson`，四份报告均解析出 140 行与新协议号。当前解析器忽略新增曝光字段及 `primary_comparisons`。若实验室需要展示，请前端按协议和 metric 区分比较项，保留可选曝光、交叠及分阶段成本。应用不接收 MovieLens 研究制品。未合并或部署。
+
 # Phase 2.3B · 推荐质量诊断与改进
 
 起点 `96a5d8b`。先查工作区和分支，执行 `git fetch origin` 与 `git merge --ff-only origin/main`，无本地变更。协议先于实验冻结在 `a0398cb`。真实实验使用干净代码 `730bd3ddcd3271fc4d710c11632e4b02a5b182a5`。生产排序、应用、前端与既有 2.2 和 2.3A 源码及结果保持不变。未调用测试集评估或重新训练 RecVAE。
