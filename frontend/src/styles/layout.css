@@ -342,6 +342,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .prism-body.has-mobile-drawer {
+    z-index: 50;
+  }
+
   .prism-assistant-rail {
     position: fixed;
     top: var(--header-h);
