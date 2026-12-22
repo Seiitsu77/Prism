@@ -9,6 +9,7 @@ method and how to read the numbers. They describe one machine and are not a prod
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import platform
@@ -78,7 +79,7 @@ def percentile(values: list[float], share: float) -> float:
 
 
 def summary(seconds: list[float]) -> dict[str, float]:
-    return {"p50_ms": round(percentile(seconds, 0.5) * 1000, 2), "p95_ms": round(percentile(seconds, 0.95) * 1000, 2)}
+    return {f"p{share}_ms": round(percentile(seconds, share / 100) * 1000, 2) for share in (50, 95, 99)}
 
 
 def timed(call: Callable[[], Any]) -> float:
@@ -87,21 +88,27 @@ def timed(call: Callable[[], Any]) -> float:
     return time.perf_counter() - start
 
 
-def compare(backends: dict[str, Recommend], samples: int) -> dict[str, Any]:
-    """One request at a time. The backends take turns, so that a slow moment of the machine hits both."""
-    results = {}
+def one_at_a_time(recommend: Recommend, samples: int) -> tuple[dict[str, Any], list[str]]:
+    """Times and answers for every scenario. Only watches the garbage collector, and never controls it."""
+    results, answers, pauses, begun = {}, [], [], [0.0]
+
+    def watch(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            begun[0] = time.perf_counter()
+        elif info["generation"] == 2:
+            pauses.append(time.perf_counter() - begun[0])
+
+    gc.callbacks.append(watch)
     for name, scenario in SCENARIOS.items():
-        answers = {key: call(*scenario) for key, call in backends.items()}
-        if len({repr(items) for items in answers.values()}) != 1:
-            raise AssertionError(f"the backends disagree: {name}")
-        seconds: dict[str, list[float]] = {key: [] for key in backends}
-        for turn in range(WARM_UP + samples):
-            for key in list(backends)[::1 if turn % 2 else -1]:
-                elapsed = timed(lambda: backends[key](*scenario))
-                if turn >= WARM_UP:
-                    seconds[key].append(elapsed)
-        results[name] = {key: summary(values) for key, values in seconds.items()}
-    return results
+        answers.append(repr(recommend(*scenario)))
+        for _ in range(WARM_UP):
+            recommend(*scenario)
+        pauses.clear()
+        results[name] = summary([timed(lambda: recommend(*scenario)) for _ in range(samples)]) | {
+            "full_collections": len(pauses),
+            "pause_ms": round(sum(pauses) / len(pauses) * 1000, 1) if pauses else None}
+    gc.callbacks.remove(watch)
+    return results, answers
 
 
 def http_load(kind: str, database: str, *, clients: int, duration: float) -> dict[str, Any]:
@@ -227,11 +234,21 @@ def run(size: int, samples: int, duration: float) -> dict[str, Any]:
         result["candidates"] = {
             name: len(catalog.candidates("movie", themes=filters["themes"], maximum=filters.get("max_minutes"),
                                          excluded=excluded).items) for name, (filters, excluded) in SCENARIOS.items()}
-        result["one_at_a_time"] = compare(
-            {"memory": through(in_memory(everything(engine))), "postgres": database}, samples)
         result["reading_only"] = {name: summary([timed(lambda: catalog.candidates(
             "movie", themes=filters["themes"], maximum=filters.get("max_minutes"), excluded=excluded))
             for _ in range(WARM_UP + samples)][WARM_UP:]) for name, (filters, excluded) in SCENARIOS.items()}
+        # One after the other, each without the other's records in the process.
+        from_database, answers = one_at_a_time(database, samples)
+        half = PostgresCatalog(engine, max_kept=result["candidates"]["no filter"] // 2)
+        crowded = through(CatalogEngine(half))
+        crowded(*first)
+        result["twice_the_capacity"] = summary([timed(lambda: crowded(*first)) for _ in range(20)])
+        del catalog, database, half, crowded
+        from_memory, expected = one_at_a_time(through(in_memory(everything(engine))), samples)
+        if answers != expected:
+            raise AssertionError("the backends disagree")
+        result["one_at_a_time"] = {name: {"memory": from_memory[name], "postgres": from_database[name]}
+                                   for name in SCENARIOS}
         address = url.render_as_string(hide_password=False)
         result["http"] = {
             f"{clients} client{'s' * (clients > 1)}": {

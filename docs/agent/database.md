@@ -199,4 +199,4 @@ $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\a
 $env:PRISM_TEST_CATALOG = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_CATALOG
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 130 项会跳过。
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 141 项会跳过。

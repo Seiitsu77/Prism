@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from typing import Any
 
 from backend.domains.media import Media, Provenance
@@ -34,11 +35,15 @@ def to_media(row: Mapping[str, Any], semantic_fields: Iterable[str] = ()) -> Med
         relations=(*(r["item_key"] for r in row["relations"]),
                    *_list(provenance.get("untyped_relations", []), "untyped_relations")),
         metadata_json=json.dumps(row["metadata_json"]) if row["metadata_json"] else None,
-        provenance=Provenance(provenance["snapshot"], tuple(semantic_fields)),
+        provenance=_provenance(provenance["snapshot"], tuple(semantic_fields)),
     )
     if (media.domain, media.source, media.external_id) != (row["domain"], row["source"], row["external_id"]):
         raise ValueError("item_key does not match its parts")
     return media
+
+
+# Records from one snapshot share it, which saves an object for each of them.
+_provenance = lru_cache(maxsize=1024)(Provenance)
 
 
 def _creator(value: Any) -> str:

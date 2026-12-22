@@ -7,6 +7,7 @@ import random
 import threading
 import time
 import unicodedata
+import weakref
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 
 from app.catalog.approval import approve, withdraw
+from app.catalog.media import to_media
 from app.config import Settings
 from app.engine.catalog import CatalogEngine
 from app.main import create_app
@@ -341,54 +343,203 @@ def test_only_what_qualifies_is_loaded(shop):
                  work("m4", tags=["悬疑"]), work("m5", tags=["悬疑"], minutes=None))
     catalog = shop.catalog()
     found = catalog.candidates("movie", themes=["悬疑"], maximum=120, excluded=["movie:synthetic:4"])
-    assert [m.title for m in found.items] == ["m1"] and set(catalog._kept) == {"movie:synthetic:1"}
+    assert [m.title for m in found.items] == ["m1"] and set(catalog._kept) == {"1 movie:synthetic:1"}
 
 
-def test_memory_is_bounded_and_never_decides_what_is_served(shop):
+class Kept(dict):
+    """Stands in for the kept records and remembers the most there ever were."""
+    most = 0
+
+    def update(self, records):
+        super().update(records)
+        self.most = max(self.most, len(self))
+
+    def __setitem__(self, version, media):
+        self.update([(version, media)])
+
+
+@pytest.fixture
+def watched(shop):
+    def start(**options):
+        catalog = shop.catalog(**options)
+        catalog._kept = Kept()
+        return catalog
+    return start
+
+
+@pytest.fixture
+def loads(shop):
+    """How many records each query for records asked for."""
+    sizes = []
+
+    def listen(_connection, _cursor, statement, values, *_):
+        if "AS asked" in statement:
+            sizes.append(len(next(v for v in values.values() if isinstance(v, list))))
+
+    event.listen(shop.engine, "before_cursor_execute", listen)
+    return sizes
+
+
+def in_everyones_memory(shop):
+    """The approved records as a list, read without the catalogue under test."""
+    return [to_media(record) for (record,) in shop.sql("SELECT record FROM catalog_entries WHERE to_revision IS NULL")]
+
+
+def test_an_oversized_batch_is_ranked_whole_and_kept_in_part(shop, watched, loads):
+    rng = random.Random(7)
+    shop.publish(*(work(f"m{n}", quality_prior=rng.random(), tags=rng.sample(["甲", "乙", "丙"], 1),
+                        minutes=rng.choice([None, 60, 120])) for n in range(1000)))
+    everything, catalog = in_everyones_memory(shop), watched(max_kept=100)
+    engine = CatalogEngine(catalog)
+    for themes, limits in (([], {}), ([], {}), (["甲"], {}), (["乙", "丙"], {"max_minutes": 60}), ([], {})):
+        options = {"filters": {"domain": "movie", "themes": themes, **limits}, "limit": 50,
+                   "excluded": [everything[3].item_key]}
+        assert engine(**options).items == recommend_from(catalog=lambda: everything, **options)
+        assert len(catalog.candidates("movie").items) == 1000
+        assert len(catalog._kept) == 100
+    assert catalog._kept.most == 100
+    assert loads[0] == 999 and max(loads[1:]) == 900  # What was kept stays useful, instead of being pushed out by the rest.
+
+
+@pytest.mark.parametrize("capacity", [0, 1, 99, 100, 101])
+def test_the_capacity_is_exact(shop, watched, loads, capacity):
+    shop.publish(*(work(f"m{n}") for n in range(100)))
+    catalog = watched(max_kept=capacity)
+    for _ in range(3):
+        assert len({m.item_key for m in catalog.candidates("movie").items}) == 100
+        assert len(catalog._kept) == catalog._kept.most == min(capacity, 100)
+    assert loads == ([100] if capacity >= 100 else [100, 100 - capacity, 100 - capacity])
+
+
+def test_a_capacity_must_make_sense(shop):
+    with pytest.raises(ValueError, match="max_kept"):
+        shop.catalog(max_kept=-1)
+
+
+def test_records_that_the_request_does_not_need_make_room(shop, watched, loads):
+    shop.publish(*(work(f"m{n}", tags=["早" if n < 20 else "晚"]) for n in range(40)), *(work(f"a{n}") for n in range(30)))
+    catalog = watched(max_kept=50)
+    catalog.candidates("movie", themes=["早"])
+    catalog.candidates("movie", themes=["晚"])
+    assert len(catalog.candidates("anime").items) == 30
+    assert len(catalog._kept) == 50
+    loads.clear()
+    assert len(catalog.candidates("anime").items) == 30
+    assert len(catalog.candidates("movie", themes=["晚"]).items) == 20
+    assert loads == []  # Only the oldest were dropped.
+    assert len(catalog.candidates("movie", themes=["早"]).items) == 20
+    assert loads == [20]
+
+    # Now the anime are the oldest, and still in use. The movies make room for the new ones.
+    shop.publish(*(work(f"a{n}") for n in range(30, 40)))
+    for _ in range(2):
+        assert len(catalog.candidates("anime").items) == 40
+    assert loads == [20, 10] and catalog._kept.most == 50
+
+
+def test_kept_records_never_decide_what_is_served(shop, watched):
     shop.publish(*(work(f"m{n}") for n in range(30)))
-    catalog = shop.catalog(max_kept=10)
+    catalog = watched(max_kept=10)
     assert len(catalog.candidates("movie").items) == 30
-    shop.publish(work("m30"))
-    assert len(catalog.candidates("movie").items) == 31
-    assert len(catalog._kept) == 1  # Over the limit, so it started afresh.
     # A record that is only in memory is not served, and neither is an outdated one.
+    shop.publish(*(work(f"m{n}", title=f"改名{n}") for n in range(2, 30)))
     withdraw(shop.engine, items=["movie:synthetic:1"], basis="b")
-    shop.publish(work("m2", title="改名"))
     now = {m.title for m in catalog.candidates("movie").items}
-    assert "m1" not in now and "m2" not in now and "改名" in now
+    assert now == {"m0", *(f"改名{n}" for n in range(2, 30))}
     # Looking at the past does not leave the past behind for the next request.
-    assert {"m1", "m2"} <= {m.title for m in catalog.candidates("movie", revision=1).items}
+    assert {m.title for m in catalog.candidates("movie", revision=1).items} == {f"m{n}" for n in range(30)}
     assert {m.title for m in catalog.candidates("movie").items} == now
+    assert catalog._kept.most == 10
 
 
-def test_kept_records_do_not_slow_down_garbage_collection(shop):
-    """At 10,000 records, full collections made one request in twenty take four times as long."""
-    shop.publish(*(work(f"m{n}") for n in range(1000)))
-    catalog = shop.catalog()
-    try:
-        kept = catalog.candidates("movie").items
-        assert len(kept) == 1000 and not any(isinstance(o, Media) for o in gc.get_objects())
-    finally:
-        gc.unfreeze()
+def test_replaced_versions_are_not_kept(shop, watched):
+    catalog = watched()
+    for edition in range(5):
+        shop.publish(*(work(f"m{n}", title=f"第{edition}版") for n in range(20)))
+        assert {m.title for m in catalog.candidates("movie").items} == {f"第{edition}版"}
+        assert len(catalog._kept) == 20
 
 
-def test_a_crowd_loads_new_records_once(shop, statements):
-    shop.publish(*(work(f"m{n}") for n in range(500)))
-    catalog, results = shop.catalog(), []
-    statements.clear()
-    threads = [threading.Thread(target=lambda: results.append(len(catalog.candidates("movie").items)))
-               for _ in range(8)]
-    with catalog._loading:  # Nobody loads until all of them have found out that they need the records.
-        for thread in threads:
-            thread.start()
-        deadline = time.monotonic() + 20
-        while len(statements) < 16 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        time.sleep(0.2)
+def test_the_capacity_holds_while_many_read_and_the_catalogue_changes(shop, watched):
+    def edition(number):
+        return [work(f"{'ma'[n % 2]}{n}", title=f"第{number}版", tags=[str(n % 3)]) for n in range(120)]
+
+    shop.publish(*edition(1))
+    catalog, done, problems, answers = watched(max_kept=50), threading.Event(), [], itertools.count()
+    keys = {(domain, tag): {f"{domain}:synthetic:{n}" for n in range(120)
+                            if n % 2 == (domain == "anime") and tag in (None, str(n % 3))}
+            for domain in ("movie", "anime") for tag in (None, "0", "1", "2")}
+
+    def read(seed):
+        rng = random.Random(seed)
+        while not done.is_set():
+            domain, tag = rng.choice(list(keys))
+            found = catalog.candidates(domain, themes=[tag] if tag else [])
+            # Complete, without duplicates, and all from the revision that was reported.
+            if (sorted(m.item_key for m in found.items) != sorted(keys[domain, tag])
+                    or {m.title for m in found.items} != {f"第{found.revision}版"}):
+                problems.append((domain, tag, found.revision))
+            next(answers)
+
+    threads = [threading.Thread(target=read, args=(seed,)) for seed in range(8)]
+    for thread in threads:
+        thread.start()
+    for number in range(2, 16):
+        shop.publish(*edition(number))
+    done.set()
     for thread in threads:
         thread.join()
-    assert results == [500] * 8
-    assert sum("unnest" in s for s in statements) == 1
+    assert problems == [] and next(answers) > 50
+    assert len(catalog._kept) <= catalog._kept.most <= 50
+
+
+@pytest.mark.parametrize("options", [{}, {"max_kept": 100}])
+def test_garbage_collection_is_left_to_the_process(shop, open_shop, monkeypatch, options):
+    """Freezing the loaded records froze everything else in the process too, garbage included."""
+    class Node:
+        pass
+
+    shop.publish(*(work(f"m{n}") for n in range(1500)))
+    policy, frozen, calls = (gc.isenabled(), gc.get_threshold()), gc.get_freeze_count(), []
+    collect = gc.collect
+    for name in ("freeze", "unfreeze", "collect", "enable", "disable", "set_threshold", "set_debug"):
+        monkeypatch.setattr(gc, name, lambda *_, name=name: calls.append(name))
+    node = Node()
+    node.itself, alive = node, weakref.ref(node)
+
+    catalog, sizes = shop.catalog(**options), []
+    readers = [threading.Thread(target=lambda: sizes.extend(len(catalog.candidates("movie").items) for _ in range(3)))
+               for _ in range(4)]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
+    assert sizes == [1500] * 12
+    assert len(titles(open_shop().recommend(MOVIES, limit=50))) == 50
+
+    assert calls == [] and (gc.isenabled(), gc.get_threshold(), gc.get_freeze_count()) == (*policy, frozen)
+    del node
+    collect()
+    assert alive() is None
+
+
+def test_a_crowd_loads_new_records_once(shop, loads):
+    shop.publish(*(work(f"m{n}") for n in range(500)))
+    catalog, results = shop.catalog(), []
+    load = catalog._load
+
+    def slowly(wanted):
+        time.sleep(0.5)  # Long enough for everybody to find out that they need the records.
+        return load(wanted)
+
+    catalog._load = slowly
+    threads = [threading.Thread(target=lambda: results.append(len(catalog.candidates("movie").items)))
+               for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [500] * 8 and loads == [500]
 
 
 @pytest.mark.parametrize("filters, index", [
