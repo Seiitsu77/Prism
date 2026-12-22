@@ -9,6 +9,8 @@ x-postgres: &postgres
     POSTGRES_USER: prism
     POSTGRES_DB: prism
     POSTGRES_PASSWORD: ${PRISM_DB_PASSWORD:?Copy app/infra/.env.example to app/infra/.env and set a password}
+  # Parallel index builds use this, up to the --memory of `python -m app.db index-embeddings`.
+  shm_size: 512mb
   healthcheck:
     # Over TCP, because the image also starts a socket-only server while it initialises.
     test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "prism", "-d", "prism"]

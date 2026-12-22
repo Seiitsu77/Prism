@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import islice
 
 from backend.domains.media import Media, clean
-from sqlalchemy import ARRAY, BigInteger, Engine, Text, all_, cast, func, literal, or_, select
+from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, cast, func, literal, or_, select
 
 from app.catalog.media import to_media
 from app.db.connection import available, check_ready
@@ -33,11 +33,32 @@ class Candidates:
 
 
 # "3 movie:synthetic:7" is what revision 3 approved for that item. Neither part contains a space.
-_VERSION = cast(catalog_entries.c.from_revision, Text) + " " + catalog_entries.c.item_key
+VERSION = cast(catalog_entries.c.from_revision, Text) + " " + catalog_entries.c.item_key
 
 
 def _item_key(version: str) -> str:
     return version.partition(" ")[2]
+
+
+def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
+               excluded: Collection[str] = (), revision: int | None = None) -> list[ColumnElement[bool]]:
+    """The conditions on catalog_entries that every kind of retrieval has in common.
+
+    They only save work where the engine repeats them. `revision` looks at the catalogue as it was then.
+    """
+    entry = catalog_entries.c
+    conditions = [entry.domain == domain]
+    if revision is None:
+        conditions.append(entry.to_revision.is_(None))
+    else:
+        conditions += [entry.from_revision <= revision, or_(entry.to_revision.is_(None), entry.to_revision > revision)]
+    if themes:
+        conditions.append(entry.labels.op("&&")(literal([clean(t) for t in themes], ARRAY(Text))))
+    if maximum is not None:
+        conditions.append(entry[LENGTH_FIELD[domain]] <= maximum)  # Never true if the length is unknown.
+    if excluded:
+        conditions.append(entry.item_key != all_(literal(list(excluded), ARRAY(Text))))
+    return conditions
 
 
 class PostgresCatalog:
@@ -46,7 +67,7 @@ class PostgresCatalog:
             raise ValueError("max_kept must not be negative")
         self._engine = engine
         self._max_kept = max_kept
-        # By version, written as in _VERSION. Read without the lock and changed only while holding it.
+        # By version, written as in VERSION. Read without the lock and changed only while holding it.
         self._kept: dict[str, Media] = {}
         self._loading = threading.Lock()
 
@@ -54,30 +75,18 @@ class PostgresCatalog:
                    excluded: Collection[str] = (), revision: int | None = None) -> Candidates:
         """Every item that can pass the engine's own checks, in no particular order.
 
-        The conditions only save work: the engine repeats them. Nothing is cut off here, because that
-        would mean ranking before the engine does. `revision` looks at the catalogue as it was then.
+        Nothing is cut off here, because that would mean ranking before the engine does.
         """
-        entry = catalog_entries.c
         # A single array, because a row for each candidate would be thousands of objects per request.
-        wanted = select(func.array_agg(_VERSION)).where(entry.domain == domain)
-        if revision is None:
-            wanted = wanted.where(entry.to_revision.is_(None))
-        else:
-            wanted = wanted.where(entry.from_revision <= revision,
-                                  or_(entry.to_revision.is_(None), entry.to_revision > revision))
-        if themes:
-            wanted = wanted.where(entry.labels.op("&&")(literal([clean(t) for t in themes], ARRAY(Text))))
-        if maximum is not None:
-            wanted = wanted.where(entry[LENGTH_FIELD[domain]] <= maximum)  # Never true if the length is unknown.
-        if excluded:
-            wanted = wanted.where(entry.item_key != all_(literal(list(excluded), ARRAY(Text))))
+        wanted = select(func.array_agg(VERSION)).where(
+            *qualifying(domain, themes=themes, maximum=maximum, excluded=excluded, revision=revision))
         # Both reads see the same moment, so the revision is the one that the items belong to.
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
         with available():
             with moment.begin() as db:
                 current = db.execute(select(func.max(catalog_revisions.c.revision))).scalar_one()
                 versions = db.execute(wanted).scalar_one() or []  # Null if there are none.
-            return Candidates(current if revision is None else revision, self._records(versions))
+            return Candidates(current if revision is None else revision, self.records(versions))
 
     def check(self) -> None:
         check_ready(self._engine)
@@ -88,7 +97,8 @@ class PostgresCatalog:
             if not db.scalar(select(select(catalog_entries).where(catalog_entries.c.to_revision.is_(None)).exists())):
                 logger.warning("No approved records in the catalogue. Run: python -m app.db approve --help")
 
-    def _records(self, wanted: list[str]) -> list[Media]:
+    def records(self, wanted: list[str]) -> list[Media]:
+        """What was approved, for versions written as in VERSION. In no particular order."""
         found = list(map(self._kept.get, wanted))
         if all(found):
             return found
@@ -119,7 +129,7 @@ class PostgresCatalog:
         asked = func.unnest(literal(list(keys), ARRAY(Text)), literal([int(r) for r in revisions], ARRAY(BigInteger))
                             ).table_valued("item_key", "from_revision").render_derived(name="asked")
         with self._engine.begin() as db:
-            rows = db.execute(select(_VERSION, entry.record, entry.semantic_fields).join(
+            rows = db.execute(select(VERSION, entry.record, entry.semantic_fields).join(
                 asked, (entry.item_key == asked.c.item_key) & (entry.from_revision == asked.c.from_revision))).all()
         if len(rows) != len(wanted):
             raise RuntimeError("approved records were deleted while they were being read")

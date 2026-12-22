@@ -71,12 +71,18 @@ def test_every_problem_is_listed_without_repeating_the_data():
     {"research_only": True}, {"research_only": "yes"}, {"research_only": None},
     {"provenance": {"snapshot": "s", "research_only": True}},
     {"item_key": "movie:movielens:1"}, {"item_key": "movie:MovieLens-32m:1"}, {"source": "movielens"},
+    {"item_key": "anime:mal:1"}, {"item_key": "anime:mal-2020:1"}, {"item_key": "anime:myanimelist:1"},
+    {"provenance": {"snapshot": "MAL"}}, {"provenance": {"snapshot": "s", "dataset": "Anime Compass"}},
     {"provenance": {"snapshot": "s", "dataset": "MovieLens 32M"}}, {"provenance": {"snapshot": "movielens-32m"}},
     # Named as research data even if the rest does not fit the format either.
     {"research_only": True, "schema_version": OMIT, "item_key": "movie:movielens:1", "genres": None},
 ])
 def test_research_records_are_refused_as_such(changes):
     assert parse_one(**changes).reason == "research_only"
+
+
+def test_names_that_only_begin_alike_are_not_research_data():
+    assert parse_one(item_key="movie:malmo:1", provenance={"snapshot": "Malta 2026"}).media.source == "malmo"
 
 
 def test_unreadable_lines_do_not_stop_the_others():

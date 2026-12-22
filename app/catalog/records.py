@@ -5,6 +5,7 @@ Records are checked, never repaired. A value that breaks a rule rejects its reco
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import isfinite
@@ -23,8 +24,8 @@ from pydantic import (
 
 # Read as: this record has <relation> to the other item. Add a type here once its meaning is agreed.
 RELATION_TYPES = frozenset({"sequel_of", "adaptation_of"})
-# Licensed for research, so they must never reach a catalogue that serves users.
-RESEARCH_SOURCES = ("movielens",)
+# Not cleared for anything but research, so they must never reach a catalogue that serves users.
+RESEARCH_SOURCES = re.compile(r"(movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass)", re.IGNORECASE)
 
 ItemKey = Annotated[str, StringConstraints(max_length=128, pattern=r"^(anime|movie|tv|game):[a-z0-9_-]+:[^:\s]+$")]
 Text = Annotated[str, StringConstraints(pattern=r"\S")]  # Anything but blank.
@@ -159,7 +160,7 @@ def research_only(data: dict[str, Any], key: str | None) -> str | None:
         return "marked research_only"
     # The provenance counts too: matching such a record to another database's id does not free it.
     sources = [data.get("source"), *(key or "").split(":")[1:2], *provenance.values()]
-    if any(isinstance(s, str) and s.casefold().startswith(RESEARCH_SOURCES) for s in sources):
+    if any(isinstance(s, str) and RESEARCH_SOURCES.match(s) for s in sources):
         return "the source is licensed for research only"
     return None
 

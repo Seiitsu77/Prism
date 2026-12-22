@@ -86,7 +86,7 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数�
 满足任一条件就拒绝，`--strict` 与否都一样：
 
 - 记录或 `provenance` 带有 `research_only`，且值不是 `false`。
-- `item_key`、`source` 或 `provenance` 顶层的任一文本值以 `movielens` 开头，不分大小写。
+- `item_key`、`source` 或 `provenance` 顶层的任一文本值以 `movielens`、`myanimelist`、`mal` 或 `anime compass` 开头，不分大小写。`mal` 要求是完整的词，所以 `mal-2024` 会被拒绝，`malta` 不会。
 
 这只能拦住有标记的记录。去掉标记后改名的数据无法识别，授权审核仍由数据提供方负责。其他来源的许可也不由导入程序判断。
 

@@ -1,6 +1,7 @@
 """From a stored media_items row to the recommendation module's own record."""
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
@@ -11,6 +12,12 @@ from backend.domains.media import Media, Provenance
 _PLAIN = ("title", "original_title", "description", "release_year", "family_id", "quality_prior", "popularity",
           "rating_count", "episodes", "minutes")
 _LABELS = ("alternative_titles", "genres", "themes", "tags", "studios", "platforms")
+
+
+def content_hash(media: Media) -> str | None:
+    """Identifies the text that vectors are computed from: its exact UTF-8 bytes. None if there is no text."""
+    text = media.semantic_text
+    return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def to_media(row: Mapping[str, Any], semantic_fields: Iterable[str] = ()) -> Media:

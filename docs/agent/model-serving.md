@@ -35,7 +35,7 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 - **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。
 - **审核的是当时的内容。** 之后重新导入了新版本，推荐仍用审核过的旧版本，直到再次审核。
 - **每次审核都要写明依据**（`--basis`），与时间一起保存在 `catalog_revisions`。
-- **研究数据永远不能通过。** 导入、审核、`Media` 类和数据库约束各查一次。来源或 `provenance` 指向 MovieLens、或带有 `research_only` 标记的记录都会被拒绝。去掉标记后改名的数据程序认不出来，仍要靠审核人把关。
+- **研究数据永远不能通过。** 导入、审核、`Media` 类和数据库约束各查一次。来源或 `provenance` 指向 MovieLens、MAL 或 Anime Compass，或带有 `research_only` 标记的记录都会被拒绝。去掉标记后改名的数据程序认不出来，仍要靠审核人把关。
 - **合成数据没有特权**，同样要审核，依据写“自编数据”即可。
 - **不合格的逐条拒绝**并说明原因，其余照常通过。
 
@@ -88,7 +88,7 @@ COMMIT;
 | `provenance.snapshot` | `provenance.snapshot` | 来源修订号、许可和网址等保留在审核记录里 |
 | `provenance.semantic_fields` | **不采用** | 见下 |
 
-**语义字段的授权由审核人决定。** 记录自带的 `semantic_fields` 只是声明，不会生效。默认不授权任何字段，所以 `semantic_text` 为空。需要时用 `approve … --semantic-fields title themes` 明确放行。目前没有功能使用语义文本，也不生成向量。
+**语义字段的授权由审核人决定。** 记录自带的 `semantic_fields` 只是声明，不会生效。默认不授权任何字段，所以 `semantic_text` 为空。需要时用 `approve … --semantic-fields title themes` 明确放行。审核时会保存这段文本的哈希，内部的[语义检索](semantic-retrieval.md)据此判断向量是否可用。推荐本身不使用语义文本。
 
 推荐模块 `Media.to_database_record()` 或 `ml.ingest --database` 的输出可以直接导入，已有测试覆盖前者的往返。
 

@@ -10,6 +10,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Column,
+    Computed,
     DateTime,
     Double,
     ForeignKey,
@@ -267,10 +268,14 @@ catalog_entries = Table(
     Column("minutes", Integer),
     # Which texts the reviewer cleared for semantic use. What the record itself claims does not count.
     _labels("semantic_fields"),
+    # SHA-256 of the text these fields make up. Vectors of any other text are not used. Null if there is no text.
+    Column("semantic_hash", Text),
     # The media_items row and its typed relations, exactly as they were reviewed.
     Column("record", JSONB, nullable=False),
     PrimaryKeyConstraint("item_key", "from_revision"),
     CheckConstraint("to_revision > from_revision", name="to_revision"),
+    CheckConstraint("semantic_hash IS NULL OR semantic_hash ~ '^[0-9a-f]{64}$' AND semantic_fields <> '{}'",
+                    name="semantic_hash"),
     CheckConstraint("record @> jsonb_build_object('item_key', item_key, 'domain', domain, 'episodes', episodes, "
                     "'minutes', minutes)", name="record"),
     CheckConstraint("split_part(item_key, ':', 2) !~* '^movielens' AND NOT record ? 'research_only'", name="research"),
@@ -300,16 +305,20 @@ media_embeddings = Table(
     Column("embedding_model", Text, nullable=False),
     Column("model_version", Text, nullable=False),
     Column("embedding_dimension", Integer, nullable=False),
+    # Of the text that the vector was computed from. Compare with catalog_entries.semantic_hash.
     Column("content_hash", Text, nullable=False),
-    # No fixed dimension: no model has been chosen yet.
+    # No fixed dimension, because models differ. HNSW indexes are made for each space by app/db/embeddings.py.
     Column("embedding", Vector(), nullable=False),
     _now("created_at"),
+    Column("domain", Text, Computed("split_part(item_key, ':', 1)", persisted=True), nullable=False),
     PrimaryKeyConstraint("item_key", "embedding_model", "model_version"),
     ForeignKeyConstraint(
         ["embedding_model", "model_version", "embedding_dimension"],
         ["embedding_spaces.embedding_model", "embedding_spaces.model_version",
          "embedding_spaces.embedding_dimension"]),
     CheckConstraint("vector_dims(embedding) = embedding_dimension", name="embedding_dimension"),
+    CheckConstraint("split_part(item_key, ':', 2) !~* '^(movielens|myanimelist|mal([ 0-9_:-]|$)|anime[_-]?compass)'",
+                    name="research"),
     # Cosine similarity with a zero vector is undefined.
     CheckConstraint("vector_norm(embedding) > 0", name="embedding_norm"),
 )

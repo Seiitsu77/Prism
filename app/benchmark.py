@@ -13,13 +13,12 @@ import gc
 import json
 import os
 import platform
-import random
 import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -34,9 +33,8 @@ from app.db.testing import temporary_database
 from app.engine.adapter import EngineAdapter
 from app.engine.catalog import CatalogEngine
 from app.schemas import parse_filters
+from app.synthetic import LABELS, records
 
-LABELS = [f"标签{n:03}" for n in range(200)]
-WEIGHTS = [1 / (n + 1) for n in range(200)]  # A few labels are everywhere and most are rare.
 WATCHED = [f"movie:synthetic:{n}" for n in range(0, 100, 2)]
 SCENARIOS: dict[str, tuple[dict[str, Any], list[str]]] = {
     "no filter": ({"themes": []}, []),
@@ -47,21 +45,6 @@ SCENARIOS: dict[str, tuple[dict[str, Any], list[str]]] = {
 }
 WARM_UP = 20
 Recommend = Callable[[dict[str, Any], list[str]], Any]
-
-
-def records(size: int) -> Iterator[str]:
-    """Half movies, half anime. A tenth has no known length and another tenth no quality prior."""
-    rng = random.Random(size)
-    for number in range(size):
-        domain, unit, lengths = (("movie", "minutes", (60, 200)), ("anime", "episodes", (1, 60)))[number % 2]
-        labels = rng.choices(LABELS, WEIGHTS, k=8)
-        yield json.dumps({
-            "schema_version": 1, "item_key": f"{domain}:synthetic:{number}", "title": f"合成作品 {number}",
-            "description": "自编简介。" * 40, "themes": labels[:2], "genres": labels[2:4], "tags": labels[4:],
-            "creators": [{"name": f"作者{rng.randrange(size)}", "role": "导演"}], "studios": ["合成工作室"],
-            "release_year": rng.randint(1960, 2026), "quality_prior": rng.random() if rng.random() > 0.1 else None,
-            unit: rng.randint(*lengths) if rng.random() > 0.1 else None,
-            "provenance": {"snapshot": f"benchmark-{size}", "license": "CC0-1.0"}})
 
 
 def everything(engine: Engine) -> tuple[Any, ...]:

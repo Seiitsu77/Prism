@@ -68,10 +68,13 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 |---|---|
 | `0001` | 全部业务表 |
 | `0002` | 审核目录 `catalog_revisions`、`catalog_entries`，以及快照的 `catalog_revision`、`config_revision`、`ranked_at` |
+| `0003` | `catalog_entries.semantic_hash`（放行文本的哈希），`media_embeddings.domain`（由键生成），以及拒绝研究数据向量的约束 |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
-回滚会删除数据，所以有数据时拒绝执行。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0003` 不改动任何已有内容。之前审核时已放行语义字段的作品，哈希为空，要用同样的命令**重新审核一次**才能导入向量。文本由 Python 代码拼接，迁移不去猜它。没有放行过字段的不受影响。
+
+回滚会删除数据，所以有数据时拒绝执行。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -92,7 +95,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | `media_items` `media_sources` `media_relations` | 导入的作品、来源、作品间关系 | 使用中，**待审核**，推荐不读取 |
 | `catalog_revisions` | 审核目录的每个版本：操作、依据、时间 | 使用中 |
 | `catalog_entries` | 审核过的作品内容，以及它在哪些目录版本中有效 | 使用中，推荐只读这张表 |
-| `embedding_spaces` `media_embeddings` | 向量空间登记、作品向量 | 已建表，仅测试使用 |
+| `embedding_spaces` `media_embeddings` | 向量空间登记、作品向量 | 使用中，只供内部的[语义检索](semantic-retrieval.md) |
 | `users` `user_profiles` | 注册用户、长期偏好 | **未建**，见[后续扩展](#后续扩展) |
 
 ### 主要决定
@@ -104,28 +107,21 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 - **`item_key` 必须等于 `domain:source:id`。** 数据库逐段检查，来源不能含冒号，所以只有一种拆法。`game:`、`tv:` 等新频道不需要改表。
 - **推荐记录不外键到 `media_items`。** 引擎自带的作品不一定入库。使用数据库目录时，快照用外键指向目录版本。
 - **审核目录与导入表分开。** `catalog_entries` 保存审核时的完整内容，重新导入不会改动它。每行有起止版本，所以能读出任何一个旧版本的目录。
-- **研究数据由约束挡住。** 来源以 `movielens` 开头或带 `research_only` 的内容无法写入 `catalog_entries`，绕过程序直接写 SQL 也不行。
+- **研究数据由约束挡住。** 来源以 `movielens` 开头或带 `research_only` 的内容无法写入 `catalog_entries`，绕过程序直接写 SQL 也不行。来源以 `movielens`、`myanimelist`、`mal` 或 `anime-compass` 开头的作品，向量也无法写入 `media_embeddings`。
 - **审核目录的索引只覆盖当前版本**：频道加长度的覆盖索引、标签的 GIN 索引。查询计划见 [performance.md](performance.md#查询计划)。
 
 ## 向量
 
-还没有选定模型，所以列类型是不限维度的 `vector`。
+导入、检索和索引的用法见 [semantic-retrieval.md](semantic-retrieval.md)，这里只说表。还没有选定模型，所以列类型是不限维度的 `vector`。
 
 - `embedding_spaces` 登记每个 `(embedding_model, model_version)` 的维度，登记后不能改。换维度必须换版本号。
 - `media_embeddings` 的主键是 `(item_key, embedding_model, model_version)`，新旧模型的向量可以并存，逐步切换后再删旧的。
 - 外键和检查约束保证维度一致，零向量和 NaN 会被拒绝。
 - 不同模型可能维度相同，数据库比较它们不会报错，但结果没有意义。所以 `app/db/embeddings.py` 的每个函数都要求指明空间。直接写 SQL 时必须同时按模型和版本筛选。
-- `content_hash` 是生成向量所用文本的哈希，用来判断是否需要重新生成。
-
-目前按余弦相似度精确扫描，小目录足够。选定模型后，为该空间加一个部分索引：
-
-```sql
-CREATE INDEX CONCURRENTLY ix_media_embeddings_example ON media_embeddings
-  USING hnsw ((embedding::vector(384)) vector_cosine_ops)
-  WHERE embedding_model = 'example' AND model_version = '1';
-```
-
-查询也要写成 `embedding::vector(384) <=> …` 并带上同样的条件，否则用不到索引。pgvector 的 HNSW 索引对 `vector` 类型最多支持 2000 维。
+- `content_hash` 是生成向量所用文本的哈希。只有等于 `catalog_entries.semantic_hash` 时，这个向量才会被使用。
+- `domain` 由 `item_key` 生成，用来按频道划分索引。
+- **HNSW 索引不在迁移里**，因为它们取决于用了哪些模型。用 `python -m app.db index-embeddings` 按空间和频道建立，名称以 `hnsw_` 开头。
+- `app/db/embeddings.py` 的 `nearest` 不检查审核，只供测试和诊断。面向用户的检索一律通过 `SemanticRetrieval`。
 
 ## 供实验使用的查询
 
@@ -165,7 +161,7 @@ SELECT e.session_id, e.state_version, e.action, e.item_key, e.snapshot_id, e.cre
 1. **模型版本**：已提供 `MODEL_VERSION`，后端会记入每份快照。排序逻辑或自带作品变化时请更新它，否则旧列表无法复现。
 2. **目录入库**：已提供 `--database` 导出，可以直接导入。导入后还要审核才会被推荐。
 3. **作品关系**：请给出 `relation` 的词表。目前只接受 `sequel_of` 和 `adaptation_of`，方向为 `from` 具有 `relation` `to`，例如“第二季 sequel_of 第一季”。
-4. **向量**：选定模型后告知名称、版本、维度，以及 `content_hash` 由哪些字段计算。
+4. **向量**：按[约定的格式](semantic-retrieval.md#向量文件)提供文件，并告知模型名称、确切版本和维度。`content_hash` 按审核时放行的字段计算。
 5. **访问方式**：推荐模块不需要连接数据库，候选由后端读出后传给 `recommend_from`。离线训练请用只读账号。
 
 ## 后续扩展
@@ -199,4 +195,4 @@ $env:PRISM_TEST_STORAGE = 'postgres'; app\.venv\Scripts\python -m pytest tests\a
 $env:PRISM_TEST_CATALOG = 'postgres'; app\.venv\Scripts\python -m pytest tests\api; Remove-Item env:PRISM_TEST_CATALOG
 ```
 
-没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 141 项会跳过。
+没有设置 `PRISM_TEST_DATABASE_URL` 时，需要数据库的 254 项会跳过。

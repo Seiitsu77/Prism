@@ -2,7 +2,25 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.2 已完成：推荐可以来自 PostgreSQL 里审核过的作品目录，每份列表都记录引擎、模型、目录和配置的版本。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+Phase 2.3A 已完成：可以导入预先算好的文本向量，并在审核过的目录里做语义检索。它只是内部功能，推荐结果不受影响。四个 v2 接口的行为不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 2.3A：语义检索的基础设施
+
+详见 [semantic-retrieval.md](semantic-retrieval.md)（文件格式、导入规则、检索设计、基准、待定事项）。
+
+- **向量导入**：`python -m app.db import-embeddings` 读取本地 JSON Lines，支持严格模式、试运行、中断后续传和增量更新。空间由操作者在命令行指明，文件只能与之相符。
+- **只用当前审核过的文本。** 审核时保存放行文本的哈希，向量的哈希与它一致才会被使用。撤下作品、收回字段授权或改了文本，下一次检索立即生效。
+- **检索**：默认精确比较，HNSW 索引需要主动开启。索引找不够时自动改用精确检索，所以结果少于要求的数量，就表示确实没有更多。
+- **历史目录不会用到新向量**：文本已变的作品在旧版本里缺席，而不是拿新向量顶替。
+- **不改推荐**：没有新接口、新字段或新的打分方式，应用也不加载模型、不依赖 PyTorch。有测试确认导入向量前后推荐结果完全相同。
+- **自编数据**：`python -m app.synthetic` 生成目录、向量和查询，不依赖推荐模块的文件。
+- **新迁移 `0003`**：一列文本哈希，一列频道，一条拒绝研究数据的约束。
+
+**需要评审的行为变化**：
+
+- 之前审核时已放行语义字段的作品，升级后要重新审核一次，才能导入向量。
+- 研究来源除了 MovieLens，现在还包括 MAL、MyAnimeList 和 Anime Compass，目录导入和审核也会拒绝它们。
+- `app/infra/compose.yaml` 增加了 `shm_size: 512mb`，因为 Docker 默认的 64MB 不够并行建索引。没有实际启动过容器。
 
 ## Phase 2.2：数据库目录与推荐服务
 
@@ -93,6 +111,7 @@ Phase 2.2 已完成：推荐可以来自 PostgreSQL 里审核过的作品目录�
 - PostgreSQL 会话存储、数据库迁移、版本化向量存储和健康检查。
 - 作品目录的校验导入、审核、撤下，以及基于它的推荐。
 - 推荐的版本记录和计时日志。
+- 文本向量的校验导入，以及内部的精确和近似语义检索。
 
 ## 运行
 
@@ -154,18 +173,19 @@ HTTP 路由 main.py
 | `app/schemas.py` | v2 契约的 Pydantic 模型 |
 | `app/service.py`、`app/session.py` | 写入流程、不可变的会话状态与规则 |
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
-| `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选） |
+| `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选）。Phase 2.3A 新增 `embeddings.py`（向量导入、覆盖统计）和 `semantic.py`（语义检索） |
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
-| `app/benchmark.py` | 可重复的本地性能基准 |
-| `app/db/` | 连接、表定义、向量存取、数据库命令、测试用临时库 |
-| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001`、`0002` |
+| `app/benchmark.py`、`app/retrieval_benchmark.py` | 可重复的本地性能基准：推荐、语义检索 |
+| `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用 |
+| `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
+| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0003` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py` |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，以及 Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、性能说明和契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py` |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），以及 Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`） |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、语义检索、性能说明和契约扩展提案 |
 
 ## 测试结果
 
@@ -176,8 +196,8 @@ HTTP 路由 main.py
 | API，PostgreSQL 会话（同一套测试） | 174 通过 | 174 通过 |
 | API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 143 通过 | 143 通过 |
-| 目录记录格式与字段映射 | 129 通过 | 129 通过 |
+| 数据库专项 `tests/integration/postgres` | 261 通过 | 261 通过 |
+| 目录与向量记录的格式、字段映射 | 200 通过 | 200 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
@@ -187,6 +207,7 @@ HTTP 路由 main.py
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
 - 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
+- 语义检索只用自编向量测试过，没有真实模型的数据。检索质量要等模型选定后由推荐模块评估。
 - 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的)。没有测试数据库主备切换。
 
 非命令消息的回归测试分两层：
@@ -194,7 +215,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。七轮共故意破坏 144 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。八轮共故意破坏 196 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -210,6 +231,7 @@ HTTP 路由 main.py
 - 统计计数只在各进程内累加，需要由日志系统汇总。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
 - 读写耗时随单个会话的有效反馈数线性增长。本机实测：21 条时读 3 毫秒、写 7 毫秒，521 条时读 23 毫秒、写 28 毫秒。
+- 语义检索的局限见 [semantic-retrieval.md](semantic-retrieval.md#局限)，其中最主要的是每个作品每个空间只保存一个向量。
 - 导入时未写入的关系只出现在报告里，不存入数据库。目标作品入库后要重新导入同一文件。
 - 导入无法判断快照新旧。撤回的作品要由人执行撤下，彻底删除需要手动运行 SQL。
 
@@ -223,7 +245,8 @@ HTTP 路由 main.py
 - `excluded` 只含当前频道的作品键。
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
-- 其他要求（关系词表、向量）见 [database.md](database.md#对推荐模块的要求featurerecommendation)，训练模型的接入方式见 [model-serving.md](model-serving.md#以后接入训练好的模型)。
+- 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，已保存的哈希和向量都要重新生成，请提前告知。
+- 其他要求（关系词表、向量文件）见 [database.md](database.md#对推荐模块的要求featurerecommendation)，训练模型的接入方式见 [model-serving.md](model-serving.md#以后接入训练好的模型)。
 
 **前端（feature/frontend）**
 

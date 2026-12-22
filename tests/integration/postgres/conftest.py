@@ -160,3 +160,69 @@ def helpers():
         keys = staticmethod(keys)
         error_code = staticmethod(error_code)
     return Helpers
+
+
+class Library:
+    """Approved items with vectors made up by hand. Distances are easy to see in three dimensions."""
+
+    def __init__(self, shop):
+        from app.db.embeddings import EmbeddingSpace
+        self.shop, self.engine, self.space = shop, shop.engine, EmbeddingSpace("synthetic", "1", 3)
+
+    def record(self, name, **changes):
+        """"m1" is a movie and "a1" an anime."""
+        domain, unit = {"m": ("movie", "minutes"), "a": ("anime", "episodes")}[name[0]]
+        return {"schema_version": 1, "item_key": f"{domain}:synthetic:{name}", "title": f"片{name}", unit: 90,
+                "provenance": {"snapshot": "fixture-1"}, **changes}
+
+    def publish(self, *records, fields=("title", "tags")):
+        from app.catalog.approval import approve
+        self.shop.load(*records)
+        report = approve(self.engine, items=[r["item_key"] for r in records], basis="invented", semantic_fields=fields)
+        assert report.refused == ()
+        return report
+
+    def line(self, record, vector, fields=("title", "tags"), space=None, **changes):
+        """The hash is worked out from the record alone, not read from the database."""
+        import json
+
+        from app.synthetic import content_hash
+        space = space or self.space
+        return json.dumps({"schema_version": "1.0", "item_key": record["item_key"], "embedding_model": space.model,
+                           "model_version": space.version, "dimension": space.dimension, "embedding": vector,
+                           "content_hash": content_hash(record, fields), **changes})
+
+    def embed(self, *pairs, space=None, **options):
+        """Imports (record, vector) pairs, all of which have to be accepted."""
+        from app.catalog.embeddings import import_embeddings
+        space = space or self.space
+        report = import_embeddings(self.engine, [self.line(*pair, space=space, **options) for pair in pairs], space)
+        assert report.rejected == [], report.rejected
+        return report
+
+    def index(self, *spaces):
+        from app.db.embeddings import build_index
+        for space in spaces or (self.space,):
+            for domain in ("movie", "anime"):
+                build_index(self.engine, space, domain)
+
+    def retrieval(self, engine=None, **options):
+        from app.catalog.semantic import SemanticRetrieval
+        return SemanticRetrieval(engine or self.engine, self.shop.catalog(**options))
+
+    def stored(self):
+        return self.shop.sql("SELECT item_key, model_version, content_hash, embedding::text, created_at "
+                             "FROM media_embeddings ORDER BY item_key, model_version")
+
+    def clean(self):
+        for (name,) in self.shop.sql("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'hnsw%'"):
+            self.shop.sql(f"DROP INDEX {name}")
+        self.shop.sql("DELETE FROM media_embeddings")
+        self.shop.sql("DELETE FROM embedding_spaces")
+
+
+@pytest.fixture
+def library(shop):
+    library = Library(shop)
+    yield library
+    library.clean()
