@@ -245,4 +245,115 @@ describe('Recommendation Lab 2.0 schema, models & scientific rules', () => {
     expect(screen.getByTestId('lab-reference-missing')).toHaveTextContent('未声明');
     expect(screen.getByTestId('lab-reference-missing')).toHaveTextContent('delta_vs_als');
   });
+
+  it('suppresses paired delta and CI in ReferenceComparisonCard when reference row is missing or populations differ', () => {
+    render(
+      <RecommendationLab
+        onBackToDashboard={() => {}}
+        initialReport={{
+          ...SYNTHETIC_DEMO_REPORT,
+          reference_model: 'als_tuned',
+          results: [
+            // Missing reference row at budget 5!
+            baseRow({
+              model: 'recvae',
+              feedback_budget: 5,
+              n_users: 200,
+              n_labeled: 184,
+              ndcg_at_10: 0.19,
+              ndcg_delta_vs_reference: 0.012,
+              delta_vs_reference_ci_low: -0.005,
+              delta_vs_reference_ci_high: 0.029,
+            }),
+          ],
+        }}
+      />,
+    );
+
+    const missingRefRow = within(screen.getByTestId('lab-reference-card')).getByTestId(
+      'lab-ref-row-recvae',
+    );
+    expect(missingRefRow).toHaveTextContent('参考模型在当前预算缺少记录');
+    expect(missingRefRow).not.toHaveTextContent('+0.012');
+    expect(missingRefRow).not.toHaveTextContent('[-0.005, +0.029]');
+  });
+
+  it('suppresses paired delta and CI when evaluation populations are incompatible', () => {
+    render(
+      <RecommendationLab
+        onBackToDashboard={() => {}}
+        initialReport={{
+          ...SYNTHETIC_DEMO_REPORT,
+          reference_model: 'als_tuned',
+          results: [
+            baseRow({
+              model: 'als_tuned',
+              feedback_budget: 5,
+              n_users: 200,
+              n_labeled: 184,
+              ndcg_at_10: 0.18,
+            }),
+            baseRow({
+              model: 'recvae',
+              feedback_budget: 5,
+              n_users: 200,
+              n_labeled: 170, // incompatible labeled population!
+              ndcg_at_10: 0.19,
+              ndcg_delta_vs_reference: 0.01,
+              delta_vs_reference_ci_low: -0.01,
+              delta_vs_reference_ci_high: 0.03,
+            }),
+          ],
+        }}
+      />,
+    );
+
+    const mismatchRow = within(screen.getByTestId('lab-reference-card')).getByTestId(
+      'lab-ref-row-recvae',
+    );
+    expect(mismatchRow).toHaveTextContent('有标签用户数不一致');
+    expect(mismatchRow).not.toHaveTextContent('+0.010');
+    expect(mismatchRow).not.toHaveTextContent('[-0.010, +0.030]');
+  });
+
+  it('suppresses ratio on zero reference score while keeping valid paired delta and CI', () => {
+    render(
+      <RecommendationLab
+        onBackToDashboard={() => {}}
+        initialReport={{
+          ...SYNTHETIC_DEMO_REPORT,
+          reference_model: 'als_tuned',
+          results: [
+            baseRow({
+              model: 'als_tuned',
+              feedback_budget: 5,
+              n_users: 200,
+              n_labeled: 184,
+              ndcg_at_10: 0,
+            }),
+            baseRow({
+              model: 'recvae',
+              feedback_budget: 5,
+              n_users: 200,
+              n_labeled: 184,
+              ndcg_at_10: 0.05,
+              ndcg_delta_vs_reference: 0.05,
+              delta_vs_reference_ci_low: 0.02,
+              delta_vs_reference_ci_high: 0.08,
+            }),
+          ],
+        }}
+      />,
+    );
+
+    const zeroRefRow = within(screen.getByTestId('lab-reference-card')).getByTestId(
+      'lab-ref-row-recvae',
+    );
+    // Ratio suppressed due to division by zero
+    expect(zeroRefRow).toHaveTextContent('参考模型 NDCG@10 为 0，无法计算比值');
+    expect(zeroRefRow).not.toHaveTextContent('×');
+    // Paired delta and CI remain visible because difference against 0 is mathematically valid!
+    expect(zeroRefRow).toHaveTextContent('+0.050');
+    expect(zeroRefRow).toHaveTextContent('[+0.020, +0.080]');
+  });
 });

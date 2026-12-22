@@ -731,6 +731,35 @@ export function buildResourceSummary(
   return Array.from(byModel.values());
 }
 
+export interface ReferenceComparabilityResult {
+  comparable: boolean;
+  reason?: string;
+}
+
+/**
+ * Determine whether a row is comparable to the reference row at the same budget
+ * in the same report (reference present and evaluation populations compatible).
+ */
+export function checkReferenceComparability(
+  row: BenchmarkResultRow,
+  referenceRow: BenchmarkResultRow | undefined,
+): ReferenceComparabilityResult {
+  if (!referenceRow) {
+    return { comparable: false, reason: '参考模型在当前预算缺少记录' };
+  }
+  if (row.n_users !== referenceRow.n_users) {
+    return { comparable: false, reason: '评估总人数不一致，不展示比较指标' };
+  }
+  if (
+    row.n_labeled !== null &&
+    referenceRow.n_labeled !== null &&
+    row.n_labeled !== referenceRow.n_labeled
+  ) {
+    return { comparable: false, reason: '有标签用户数不一致，不展示比较指标' };
+  }
+  return { comparable: true };
+}
+
 export interface ReferenceRatioResult {
   ratio: number | null;
   reason?: string;
@@ -739,25 +768,16 @@ export interface ReferenceRatioResult {
 /**
  * Calculate model NDCG@10 / reference NDCG@10 ONLY when:
  * - reference model row exists at the same feedback budget in the same report
- * - both NDCG@10 values are non-null and reference NDCG@10 > 0
  * - evaluation populations match (n_users and, when both provided, n_labeled)
+ * - both NDCG@10 values are non-null and reference NDCG@10 > 0
  */
 export function computeReferenceRatio(
   row: BenchmarkResultRow,
   referenceRow: BenchmarkResultRow | undefined,
 ): ReferenceRatioResult {
-  if (!referenceRow) {
-    return { ratio: null, reason: '参考模型在当前预算缺少记录' };
-  }
-  if (row.n_users !== referenceRow.n_users) {
-    return { ratio: null, reason: '评估总人数不一致，不计算比值' };
-  }
-  if (
-    row.n_labeled !== null &&
-    referenceRow.n_labeled !== null &&
-    row.n_labeled !== referenceRow.n_labeled
-  ) {
-    return { ratio: null, reason: '有标签用户数不一致，不计算比值' };
+  const comparability = checkReferenceComparability(row, referenceRow);
+  if (!comparability.comparable || !referenceRow) {
+    return { ratio: null, reason: comparability.reason };
   }
   if (referenceRow.ndcg_at_10 === null) {
     return { ratio: null, reason: '参考模型 NDCG@10 缺失' };

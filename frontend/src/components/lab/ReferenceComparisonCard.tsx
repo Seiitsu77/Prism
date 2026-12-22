@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Scale } from 'lucide-react';
 import {
+  checkReferenceComparability,
   computeReferenceRatio,
   formatMetricValue,
   formatRatioValue,
@@ -32,9 +33,12 @@ export function ReferenceComparisonCard({
     const visibleRows = rowsAtBudget.filter((r) => visibleModels.has(r.model));
 
     const items = visibleRows.map((row) => {
+      const comparability = checkReferenceComparability(row, refRow);
       const ratioResult = computeReferenceRatio(row, refRow);
       return {
         row,
+        comparable: comparability.comparable,
+        comparabilityReason: comparability.reason,
         ratio: ratioResult.ratio,
         ratioReason: ratioResult.reason,
         isReference: row.model === referenceModel,
@@ -107,7 +111,7 @@ export function ReferenceComparisonCard({
                 </td>
               </tr>
             ) : (
-              comparisonRows.map(({ row, ratio, ratioReason, isReference }) => (
+              comparisonRows.map(({ row, comparable, comparabilityReason, ratio, ratioReason, isReference }) => (
                 <tr key={row.model} data-testid={`lab-ref-row-${row.model}`}>
                   <td>
                     <span className="lab-model-cell">
@@ -134,15 +138,24 @@ export function ReferenceComparisonCard({
                       </span>
                     )}
                   </td>
-                  <td className="mono-num">
-                    {isReference ? '—' : formatSignedMetricValue(row.ndcg_delta_vs_reference)}
+                  <td className="mono-num" title={!comparable ? comparabilityReason : undefined}>
+                    {isReference ? (
+                      '—'
+                    ) : !comparable ? (
+                      <span style={{ color: 'var(--ink-muted)' }}>—</span>
+                    ) : (
+                      formatSignedMetricValue(row.ndcg_delta_vs_reference)
+                    )}
                   </td>
-                  <td className="mono-num">
+                  <td className="mono-num" title={!comparable ? comparabilityReason : undefined}>
                     {!isReference &&
+                    comparable &&
                     row.delta_vs_reference_ci_low !== null &&
-                    row.delta_vs_reference_ci_high !== null
-                      ? `[${formatSignedMetricValue(row.delta_vs_reference_ci_low)}, ${formatSignedMetricValue(row.delta_vs_reference_ci_high)}]`
-                      : '—'}
+                    row.delta_vs_reference_ci_high !== null ? (
+                      `[${formatSignedMetricValue(row.delta_vs_reference_ci_low)}, ${formatSignedMetricValue(row.delta_vs_reference_ci_high)}]`
+                    ) : (
+                      <span style={{ color: 'var(--ink-muted)' }}>—</span>
+                    )}
                   </td>
                 </tr>
               ))
