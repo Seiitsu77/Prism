@@ -4,7 +4,7 @@
 
 Works in a database of its own on PRISM_TEST_DATABASE_URL and drops it afterwards. Everything in it is
 invented by app/synthetic.py. The numbers come from the same measurements that the server writes to
-its log. docs/agent/personalization.md explains them. They describe one machine and no real users.
+its log. docs/agent/serving-readiness.md explains them. They describe one machine and no real users.
 """
 from __future__ import annotations
 
@@ -14,29 +14,28 @@ import logging
 import os
 import platform
 import random
-import socket
-import subprocess
-import sys
-import threading
-import time
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
-import httpx
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from app import telemetry
-from app.benchmark import count_queries, percentile, summary, timed
+from app.benchmark import count_queries, timed
 from app.catalog.approval import approve
 from app.catalog.embeddings import import_embeddings
 from app.catalog.importer import import_records
 from app.catalog.semantic import SemanticRetrieval
 from app.catalog.serving import PostgresCatalog
+from app.config import Settings
 from app.db.connection import make_engine
 from app.db.embeddings import EmbeddingSpace, build_index
 from app.db.testing import temporary_database
 from app.engine.adapter import EngineAdapter
 from app.engine.catalog import CatalogEngine
+from app.load_test import MOVIES, TARGET_P95_MS, Visitor, cold_start, percentiles, under_load
+from app.main import create_app
 from app.personalization.engine import PersonalizedEngine
 from app.schemas import parse_filters
 from app.session import Signals
@@ -44,8 +43,8 @@ from app.synthetic import SEMANTIC_FIELDS, embeddings, records
 
 LIKES = (0, 1, 5, 50)
 STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "engine_ms")
-MOVIES = {"domain": "movie", "themes": []}
 WARM_UP = 10
+PAUSE = 2.0
 
 
 class Lines(logging.Handler):
@@ -73,73 +72,24 @@ def step_by_step(engine: Engine, adapter: EngineAdapter, size: int, likes: int, 
             adapter.recommend(filters, 10, person.liked, person)
     logger.removeHandler(lines)
     measured = lines.found[WARM_UP:]
-    return {step: {f"p{share}": percentile([line[step] for line in measured], share / 100) for share in (50, 95)}
-            for step in STEPS if step in measured[0]} | {
+    return {step: percentiles([line[step] for line in measured]) for step in STEPS if step in measured[0]} | {
+        "fallbacks": dict(Counter(line["fallback"] for line in measured if line.get("fallback"))),
         "strategies": dict(Counter(line.get("strategy", "default") for line in measured)),
         "queries": count_queries(engine, lambda: adapter.recommend(filters, 10, people[-1].liked, people[-1]))}
 
 
-def over_http(database: str, settings: dict[str, str], *, clients: int, duration: float) -> dict[str, Any]:
-    """A real server with sessions in PostgreSQL. A third of the visitors like nothing, a third one film,
-    and a third five. After that they only ask for recommendations."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "error"],
-        env={**os.environ, "PRISM_ENGINE": "domains", "PRISM_CATALOG": "postgres", "PRISM_STORAGE": "postgres",
-             "PRISM_DATABASE_URL": database, **settings}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    seconds, likes, lock, problems = [], [], threading.Lock(), []
-    try:
-        deadline = time.monotonic() + 60
-        while True:
-            try:
-                httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=5).raise_for_status()
-                break
-            except httpx.HTTPError:
-                if server.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("the server did not start") from None
-                time.sleep(0.2)
-
-        def visit(number: int) -> None:
-            mine, rng = [], random.Random(number)
-            try:
-                with httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v2/", timeout=60) as http:
-                    def ask(path: str, **body: Any) -> dict[str, Any]:
-                        response = http.post(path, json=body)
-                        response.raise_for_status()
-                        return response.json()
-
-                    first = state = ask("recommend", request_id="first", state_version=0, limit=50, filters=MOVIES)
-                    for turn, item in enumerate(rng.sample(first["items"], (0, 1, 5)[number % 3])):
-                        start = time.perf_counter()
-                        state = ask("feedback", event_id=f"like-{turn}", state_version=state["state_version"],
-                                    action="like", item_key=item["item_key"], snapshot_id=first["snapshot_id"])
-                        with lock:
-                            likes.append(time.perf_counter() - start)
-                    until = time.perf_counter() + duration
-                    while time.perf_counter() < until:
-                        version = state["state_version"]
-                        start = time.perf_counter()
-                        state = ask("recommend", request_id=str(version), state_version=version, limit=10, filters=MOVIES)
-                        mine.append(time.perf_counter() - start)
-            except Exception as problem:
-                problems.append(problem)
-            with lock:
-                seconds.extend(mine[2:])  # The first ones may have to wait for the others' warm-up.
-
-        threads = [threading.Thread(target=visit, args=(number,)) for number in range(clients)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-    finally:
-        server.terminate()
-        server.wait(10)
-    if problems:
-        raise problems[0]
-    return {**summary(seconds), "requests": len(seconds), "requests_per_second": round(len(seconds) / duration, 1),
-            "like_p50_ms": round(percentile(likes, 0.5) * 1000, 2) if likes else None}
+def queries_per_request(database: str, settings: dict[str, str]) -> dict[str, int]:
+    """Statements for a whole POST /recommend, with the session and the new list, in a warm process."""
+    counts = {}
+    environment = {"PRISM_ENGINE": "domains", "PRISM_CATALOG": "postgres", "PRISM_STORAGE": "postgres",
+                   "PRISM_DATABASE_URL": database, **settings}
+    for likes in (0, 1, 5):
+        app = create_app(Settings.from_env(environment))
+        with TestClient(app) as http:
+            visitor = Visitor(http)
+            visitor.arrive(likes)  # Which also reads the catalogue into memory.
+            counts[f"{likes} likes"] = count_queries(app.state.database, visitor.recommend)
+    return counts
 
 
 def prepare(engine: Engine, size: int, space: EmbeddingSpace) -> dict[str, Any]:
@@ -157,36 +107,53 @@ def prepare(engine: Engine, size: int, space: EmbeddingSpace) -> dict[str, Any]:
         return {name: db.scalar(text(f"SHOW {name}")) for name in ("server_version", "shared_buffers")}
 
 
-def run(size: int, dimension: int, samples: int, duration: float) -> dict[str, Any]:
+def in_the_engine(engine: Engine, size: int, space: EmbeddingSpace, samples: int) -> dict[str, Any]:
+    catalog = PostgresCatalog(engine)
+    steps = {"default": step_by_step(engine, EngineAdapter(CatalogEngine(catalog)), size, 1, samples)}
+    kinds = {"labels": EngineAdapter(PersonalizedEngine(catalog), personal=True)}
+    semantic = EngineAdapter(PersonalizedEngine(catalog, SemanticRetrieval(engine, catalog), space), personal=True)
+    if space.dimension:
+        kinds["semantic, exact"] = semantic
+    for name, adapter in kinds.items():
+        for likes in LIKES:
+            steps[f"{name}, {likes} likes"] = step_by_step(engine, adapter, size, likes, samples)
+    if space.dimension:
+        build_index(engine, space, "movie")
+        for likes in LIKES[1:]:
+            steps[f"semantic, with index, {likes} likes"] = step_by_step(engine, semantic, size, likes, samples)
+    return steps
+
+
+def over_http(database: str, space: EmbeddingSpace, duration: float, clients: Sequence[int],
+              readers: Sequence[int], workers: int) -> dict[str, Any]:
+    kinds = {"default": {}, "labels": {"PRISM_PERSONALIZATION": "labels"}}
+    if space.dimension:
+        kinds["semantic"] = {
+            "PRISM_PERSONALIZATION": "semantic", "PRISM_EMBEDDING_MODEL": space.model,
+            "PRISM_EMBEDDING_VERSION": space.version, "PRISM_EMBEDDING_DIMENSION": str(space.dimension)}
+    loads = [(f"{count} without a pause", {"visitors": count}) for count in clients]
+    loads += [(f"{count} pausing {PAUSE:g} s", {"visitors": count, "pause": PAUSE}) for count in readers]
+    return {
+        "queries_per_request": {kind: queries_per_request(database, chosen) for kind, chosen in kinds.items()},
+        "cold_start": {kind: cold_start(database, chosen) for kind, chosen in kinds.items()},
+        # The kinds take turns, so that a slow minute of the machine does not count against one of them.
+        "http": {f"{kind}, {load}": under_load(database, chosen, seconds=duration, workers=workers, **options)
+                 for load, options in loads for kind, chosen in kinds.items()}}
+
+
+def run(size: int, dimension: int, samples: int, duration: float, clients: Sequence[int],
+        readers: Sequence[int], workers: int) -> dict[str, Any]:
     space = EmbeddingSpace("synthetic", "1", dimension)
     with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
         engine = make_engine(url)
-        result: dict[str, Any] = {"size": size, "dimension": dimension, "samples": samples}
+        result: dict[str, Any] = {"size": size, "dimension": dimension, "samples": samples, "seconds": duration,
+                                  "target_p95_ms": TARGET_P95_MS}
         result["prepared_in_seconds"] = round(timed(lambda: result.update(prepare(engine, size, space))), 1)
-
-        catalog = PostgresCatalog(engine)
-        steps = result["step_by_step"] = {
-            "default": step_by_step(engine, EngineAdapter(CatalogEngine(catalog)), size, 1, samples)}
-        kinds = {"labels": EngineAdapter(PersonalizedEngine(catalog), personal=True)}
-        semantic = EngineAdapter(PersonalizedEngine(catalog, SemanticRetrieval(engine, catalog), space), personal=True)
-        if dimension:
-            kinds["semantic, exact"] = semantic
-        for name, adapter in kinds.items():
-            for likes in LIKES:
-                steps[f"{name}, {likes} likes"] = step_by_step(engine, adapter, size, likes, samples)
-        if dimension:
-            result["index_seconds"] = round(timed(lambda: build_index(engine, space, "movie")), 1)
-            for likes in LIKES[1:]:
-                steps[f"semantic, with index, {likes} likes"] = step_by_step(engine, semantic, size, likes, samples)
-
-        address = url.render_as_string(hide_password=False)
-        settings = {"default": {}, "labels": {"PRISM_PERSONALIZATION": "labels"}}
-        if dimension:
-            settings["semantic"] = {
-                "PRISM_PERSONALIZATION": "semantic", "PRISM_EMBEDDING_MODEL": space.model,
-                "PRISM_EMBEDDING_VERSION": space.version, "PRISM_EMBEDDING_DIMENSION": str(dimension)}
-        result["http"] = {f"{name}, {clients} clients": over_http(address, chosen, clients=clients, duration=duration)
-                          for name, chosen in settings.items() for clients in (3, 9)}
+        if samples:  # In a function of its own, so that its catalogue is gone when the visitors start.
+            result["step_by_step"] = in_the_engine(engine, size, space, samples)
+        elif dimension:
+            build_index(engine, space, "movie")
+        result |= over_http(url.render_as_string(hide_password=False), space, duration, clients, readers, workers)
         engine.dispose()
     return result
 
@@ -195,13 +162,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("--size", type=int, default=1000, help="number of works, half of them movies")
     parser.add_argument("--dimension", type=int, default=64, help="of the vectors, or 0 to leave them out")
-    parser.add_argument("--samples", type=int, default=100, help="measured requests per line")
+    parser.add_argument("--samples", type=int, default=100, help="measured requests per line, or 0 for HTTP only")
     parser.add_argument("--seconds", type=float, default=4, help="length of each HTTP run")
+    parser.add_argument("--clients", type=int, nargs="*", default=[1, 9],
+                        help="HTTP runs with so many visitors who send one request right after the other")
+    parser.add_argument("--workers", type=int, default=1, help="server processes in the HTTP runs")
+    parser.add_argument("--readers", type=int, nargs="*", default=[30],
+                        help=f"HTTP runs with so many visitors who wait {PAUSE:g} seconds on average in between")
     args = parser.parse_args()
     if not os.environ.get("PRISM_TEST_DATABASE_URL"):
         raise SystemExit("Set PRISM_TEST_DATABASE_URL first. See app/infra/.env.example.")
     machine = {"python": platform.python_version(), "system": platform.platform(), "logical_processors": os.cpu_count()}
-    print(json.dumps({"machine": machine, **run(args.size, args.dimension, args.samples, args.seconds)},
+    print(json.dumps({"machine": machine, **run(
+        args.size, args.dimension, args.samples, args.seconds, args.clients, args.readers, args.workers)},
                      ensure_ascii=False, indent=2))
 
 

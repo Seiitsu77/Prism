@@ -2,7 +2,20 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.3C 已完成：用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+Phase 2.3D 已完成：测量了个性化服务的就绪度，写好了真实电影目录的接入方案和元数据契约提案。应用的行为没有变化。
+
+用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 2.3D：个性化服务的就绪度与真实目录的准备
+
+没有新增模型、接口、迁移或默认设置。新增的代码只用于测量和评估，服务本身不导入它们。
+
+- **就绪度**：[serving-readiness.md](serving-readiness.md)。目标是推荐接口 P95 ≤ 300 毫秒，以下都是本机合成数据。1,000 部作品时三种模式都达到；10,000 部时个性化在每个进程每秒约 15 次请求以内达到；**50,000 部时个性化只有 1 人使用才达到**。测量中没有出错的请求。
+- **行为评估**：用自编的四类用户和没有历史的用户，经过 v2 接口比较“不个性化、本人的偏好、别人的偏好”。列表确实跟随本人的喜欢，没有历史的用户看到的与关闭时完全相同。同时发现**列表会过窄**，喜欢同一类型的 3 部作品后只剩这一种类型。只说明行为，不说明推荐质量。
+- **真实电影目录**：[movie-catalog-integration.md](movie-catalog-integration.md)。**TMDB 现在不能直接接入**，它的条款禁止用于机器学习应用，需要书面答复。建议先用 CC0 的 Wikidata，但它没有评分、简介和海报。
+- **元数据契约提案**：同一文档的[第五节](movie-catalog-integration.md#五元数据契约提案)。列表用可选的 `include=metadata`，详情用 `GET /api/v2/items/{item_key}`。只是提案，没有实现。
+- **产品指标提案**：[product-metrics-proposal.md](product-metrics-proposal.md)。定义了曝光、详情、最终选择、决策时间和 3 分钟成功率。喜欢和收藏不算做出了选择。没有加任何统计代码。
+- **测量工具**：`app/load_test.py` 启动真实的服务进程，从客户端计时，分开冷启动与热身后的结果。失败的请求算错误，样本不足时不给百分位。`app/persona_evaluation.py` 做行为评估。
 
 ## Phase 2.3C：由反馈驱动的个性化推荐
 
@@ -224,6 +237,7 @@ HTTP 路由 main.py
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
 | `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py` |
 | `app/benchmark.py`、`app/retrieval_benchmark.py`、`app/personalization_benchmark.py` | 可重复的本地性能基准：推荐、语义检索、个性化 |
+| `app/load_test.py`、`app/persona_evaluation.py` | Phase 2.3D 新增：对真实服务进程的压力测试，用合成用户评估个性化行为 |
 | `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品 |
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0004` |
@@ -231,21 +245,21 @@ HTTP 路由 main.py
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置） |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明和契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py` |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估） |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、产品指标提案和契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 365 通过 | 365 通过 |
+| 单元测试 `tests/agent` | 375 通过 | 375 通过 |
 | API，内存存储 `tests/api` | 174 通过 | 174 通过 |
 | API，PostgreSQL 会话（同一套测试） | 174 通过 | 174 通过 |
 | API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 354 通过 | 354 通过 |
+| 数据库专项 `tests/integration/postgres` | 370 通过 | 370 通过 |
 | 目录、向量与文本的格式，字段映射 | 220 通过 | 220 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
@@ -266,14 +280,14 @@ HTTP 路由 main.py
 - 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
 - 语义检索只用自编向量测试过，没有真实模型的数据。检索质量要等模型选定后由推荐模块评估。
 - 导出的文本没有用真实编码模型跑通过。用推荐模块的示例编码器（`ml.research.fixture`，不是真实模型）试过一次：读取导出文件、编码、导入都成功，与它自带的示例向量一致。
-- 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的)。没有测试数据库主备切换。
+- 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的) 和 [serving-readiness.md](serving-readiness.md#没有测的)。没有测试数据库主备切换。
 
 非命令消息的回归测试分两层：
 
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十二轮共故意破坏 370 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十三轮共故意破坏 393 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -285,7 +299,8 @@ HTTP 路由 main.py
 - 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
 - 模型和引擎调用没有超时。接入 Gemini 前必须补上，否则慢调用会占住工作线程。慢调用已不再占用锁和数据库连接。
 - 收藏只记录和返回，不影响排序。喜欢默认也一样，[开启个性化](personalization.md#开启)后才影响排序。
-- 个性化的局限见 [personalization.md](personalization.md#局限)，其中最主要的是权重没有评估过，也没有用真实向量验证过。
+- 个性化的局限见 [personalization.md](personalization.md#局限)，其中最主要的是权重没有评估过、列表会过窄，也没有用真实向量验证过。性能上的阻碍见 [serving-readiness.md](serving-readiness.md#阻碍)。
+- 新进程的第 1 次推荐要把目录读进内存，50,000 部作品时超过 1 秒。`/healthz` 不等它读完。
 - 审核依据只是一段文字，程序不核实审核人的身份，权限取决于谁能连接数据库。
 - 统计计数只在各进程内累加，需要由日志系统汇总。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
@@ -308,6 +323,8 @@ HTTP 路由 main.py
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
+- 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
+- 真实目录多半没有评分。请决定没有质量先验时怎样排序，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -347,6 +364,8 @@ HTTP 路由 main.py
 | 未预期错误 | 500 `INTERNAL_ERROR`，格式不变 | 补入状态码列表 |
 | 推荐理由的含义（Phase 2.3C） | `evidence` 是一组标签，可能是命中的条件，也可能是与喜欢的作品共有的，前端分不清 | 增加可选参数 `include=reasons`，成功时附加 `reasons`：每个作品键对应 `kind`（`filter` 或 `liked`）、`labels`，以及 `liked` 时的 `because`（喜欢的作品键）。不带参数时响应不变 |
 | 喜欢过的作品是否继续推荐（已决定） | 开启个性化时不再推荐，关闭时照常显示 | 写入契约说明 |
+| 展示作品资料（Phase 2.3D） | 只返回现有的 `items` 字段，前端显示占位图和“暂无” | 可选参数 `include=metadata` 和详情接口，见 [movie-catalog-integration.md](movie-catalog-integration.md#五元数据契约提案) |
+| 最终选择（Phase 2.3D） | 不记录。喜欢和收藏都不算 | 新接口 `POST /api/v2/decisions`，见 [product-metrics-proposal.md](product-metrics-proposal.md#最终选择怎样接入) |
 | 在对话中说出偏好（Phase 2.3C） | 不记录，“我喜欢科幻”只当作搜索条件或反问 | 需要新的事件类型，才能撤销和重放。例如 `prefer`，带 `label` 而不是 `item_key` |
 
 ## 建议的下一步
@@ -354,7 +373,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 选定第一个可公开使用的作品来源，按 [metadata-readiness.md](metadata-readiness.md#权限要分开看) 逐项核实许可后导出、导入并审核，再与推荐模块核对结果。
-5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重。
+4. 评审[真实目录的接入方案和元数据契约](movie-catalog-integration.md#待决定)，决定第一个来源，并就 TMDB 的使用取得书面答复。
+5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。
