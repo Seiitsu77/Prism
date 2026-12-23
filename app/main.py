@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Body, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -34,6 +34,9 @@ from app.service import PrismService, Reply
 from app.session import Exclusions, ServingIdentity, utcnow
 from app.storage import InMemorySessionStore, SessionStore
 
+if TYPE_CHECKING:
+    from app.personalization.strategies import Strategy
+
 PREFIX = "/api/v2"
 COOKIE = "prism_session"
 
@@ -49,8 +52,12 @@ def random_id(kind: str) -> str:
 
 def create_app(settings: Settings | None = None, *, engine: RecommendFn | None = None,
                parser: IntentParser | None = None, store: SessionStore | None = None,
-               new_id: Callable[[str], str] = random_id, clock: Callable[[], datetime] = utcnow) -> FastAPI:
-    """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock."""
+               strategy: Strategy | None = None, new_id: Callable[[str], str] = random_id,
+               clock: Callable[[], datetime] = utcnow) -> FastAPI:
+    """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock.
+
+    `strategy` takes the place of the one that the settings name, for one that has no setting yet.
+    """
     settings = settings or Settings.from_env()
     settings.validate()
     database = catalog = None
@@ -67,17 +74,21 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             catalog = PostgresCatalog(database)
     sessions = store or InMemorySessionStore()
     personalized = settings.personalization != "off" and not engine
+    if strategy and not personalized:
+        raise ValueError("a ranking strategy has no effect without personalisation")
     exclusions = Exclusions(settings.skip_ttl, clock, liked=personalized)
     identity = ServingIdentity("injected") if engine else describe_engine(settings.engine)
     config, personal = exclusions.revision, None
     if personalized:
         from app.personalization.engine import PersonalizedEngine
-        personal = PersonalizedEngine(catalog)
+        from app.personalization.strategies import STRATEGIES
+        strategy = strategy or STRATEGIES[settings.personalization]()
+        personal = PersonalizedEngine(catalog, strategy=strategy)
         if settings.personalization == "semantic":
             from app.catalog.semantic import SemanticRetrieval
             from app.db.embeddings import EmbeddingSpace
             personal = PersonalizedEngine(catalog, SemanticRetrieval(database, catalog), EmbeddingSpace(
-                settings.embedding_model, settings.embedding_version, settings.embedding_dimension))
+                settings.embedding_model, settings.embedding_version, settings.embedding_dimension), strategy=strategy)
         config += f";{personal.revision}"
     recommend_fn = engine or personal or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
     adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None,

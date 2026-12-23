@@ -237,7 +237,7 @@ def snapshots(shop):
 
 
 def test_what_is_recorded_is_enough_to_compute_every_list_again(shop, open_shop):
-    from app.storage.postgres import _active
+    from app.storage.postgres import active_feedback
     clock = Clock()
     api = open_shop(work("m1", tags=["悬疑"]), work("m2", tags=["悬疑"]), work("m3", tags=["恐怖"]), work("a1"),
                     clock=clock)
@@ -262,7 +262,7 @@ def test_what_is_recorded_is_enough_to_compute_every_list_again(shop, open_shop)
     for row in recorded:
         ttl = timedelta(seconds=int(row.config_revision.rpartition("=")[2]))
         with shop.engine.begin() as db:
-            active = _active(db, row.session_id, row.state_version)
+            active = active_feedback(db, row.session_id, row.state_version)
         excluded = Exclusions(ttl).keys(row.filters["domain"], active, row.ranked_at)
         again = engine(filters=row.filters, limit=row.item_limit, excluded=excluded,
                        avoided=tuple(row.avoided), revision=row.catalog_revision)

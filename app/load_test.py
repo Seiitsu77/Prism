@@ -17,7 +17,7 @@ import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -29,7 +29,7 @@ from app.benchmark import percentile
 TARGET_P95_MS = 300  # The proposed engineering target for POST /recommend. Nobody has agreed to it yet.
 MOVIES = {"domain": "movie", "themes": []}
 LOG_CONFIG = Path(__file__).with_name("logging.json")
-SERVER_STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "total_ms")
+SERVER_STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "rerank_ms", "total_ms")
 
 
 @dataclass(frozen=True)
@@ -220,11 +220,15 @@ def under_load(database: str, settings: Mapping[str, str], *, visitors: int, sec
     samples: list[Sample] = []
     liking: list[float] = []
     failures: list[Exception] = []
-    lock, moment = threading.Lock(), {}  # When counting begins and ends, by time.perf_counter.
+    lock = threading.Lock()
+    # Counting begins by the time of day, like the server's log. Between two clocks, or between two looks
+    # at them on a busy machine, there would be room for requests that only one side counts.
+    counts_from: list[datetime] = []
+    ends_at: list[float] = []
 
     def begin() -> None:
-        moment["counts"] = time.perf_counter() + warm_up
-        moment["ends"] = moment["counts"] + seconds
+        counts_from.append(datetime.now(timezone.utc) + timedelta(seconds=warm_up))
+        ends_at.append(time.perf_counter() + warm_up + seconds)
 
     everybody = threading.Barrier(visitors, action=begin)
 
@@ -236,9 +240,10 @@ def under_load(database: str, settings: Mapping[str, str], *, visitors: int, sec
                 visitor.arrive(likes[number % len(likes)], seed=number)
                 everybody.wait(300)
                 time.sleep(rng.uniform(0, pause))
-                while (now := time.perf_counter()) < moment["ends"]:
+                while time.perf_counter() < ends_at[0]:
+                    counts = datetime.now(timezone.utc) >= counts_from[0]
                     sample = visitor.recommend()
-                    if now >= moment["counts"]:
+                    if counts:
                         mine.append(sample)
                     time.sleep(rng.uniform(0.5, 1.5) * pause)
         except Exception as problem:
@@ -258,6 +263,6 @@ def under_load(database: str, settings: Mapping[str, str], *, visitors: int, sec
         if failures:
             # The others only noticed that somebody did not come.
             raise next((f for f in failures if not isinstance(f, threading.BrokenBarrierError)), failures[0])
-        seen = server.lines(datetime.fromtimestamp(time.time() - time.perf_counter() + moment["counts"], timezone.utc))
+        seen = server.lines(counts_from[0])
     return {"visitors": visitors, "pause_seconds": pause, "workers": workers, **outcome(samples, seconds),
             "like_p50_ms": round(median(liking) * 1000, 2) if liking else None, "server": server_side(seen)}

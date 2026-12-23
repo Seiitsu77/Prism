@@ -77,11 +77,13 @@ def note(**fields: Any) -> None:
 
 @contextmanager
 def timed(name: str) -> Iterator[None]:
+    """Adds to what was already measured under this name, if a request takes the same step again."""
     start = perf_counter()
     try:
         yield
     finally:
-        note(**{name: _milliseconds(start)})
+        if (current := _request.get()) is not None:
+            current[name] = round(current.get(name, 0) + _milliseconds(start), 3)
 
 
 def count_database_failure() -> None:

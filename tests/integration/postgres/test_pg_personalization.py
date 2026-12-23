@@ -546,7 +546,7 @@ def test_the_labels_of_works_that_were_never_approved_say_nothing(shop, browser)
 
 
 def test_what_is_recorded_is_enough_to_compute_personal_lists_again(shop, browser):
-    from app.storage.postgres import _active
+    from app.storage.postgres import active_feedback
     clock = Clock()
     api = open_(shop, browser, film("m1", genres=["科幻"], themes=["时间旅行"]), film("m2", genres=["喜剧"]),
                 film("m3", genres=["科幻"]), film("a1"), film("a2", themes=["时间旅行"]), clock=clock)
@@ -571,7 +571,7 @@ def test_what_is_recorded_is_enough_to_compute_personal_lists_again(shop, browse
     engine = PersonalizedEngine(shop.catalog())
     for row in rows:
         with shop.engine.begin() as db:
-            active = _active(db, row.session_id, row.state_version)
+            active = active_feedback(db, row.session_id, row.state_version)
         again = engine(filters=row.filters, limit=row.item_limit, signals=Signals.of(active),
                        excluded=Exclusions(liked=True).keys(row.filters["domain"], active, row.ranked_at),
                        revision=row.catalog_revision)

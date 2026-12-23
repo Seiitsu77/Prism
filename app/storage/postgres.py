@@ -130,10 +130,10 @@ def _state(db: Connection, session_id: UUID, version: int) -> SessionState:
     if version == 0:
         return SessionState()
     current = _snapshot(db, session_id, recommendation_snapshots.c.state_version == version)
-    return SessionState(version, current, _active(db, session_id, version))
+    return SessionState(version, current, active_feedback(db, session_id, version))
 
 
-def _active(db: Connection, session_id: UUID, version: int) -> tuple[FeedbackEvent, ...]:
+def active_feedback(db: Connection, session_id: UUID, version: int) -> tuple[FeedbackEvent, ...]:
     """Feedback that was in effect at `version`. The history only grows, so this never changes."""
     event, undo = interaction_events, interaction_events.alias("undo")
     undone = exists().where(undo.c.session_id == session_id, undo.c.target_event_id == event.c.event_id,
@@ -155,7 +155,7 @@ def _original(db: Connection, session_id: UUID, key: RequestKey) -> Answer | Non
         return None
     if row.fingerprint != key.fingerprint:
         raise IdempotencyConflict()
-    return Answer(row.response, _active(db, session_id, row.state_version))
+    return Answer(row.response, active_feedback(db, session_id, row.state_version))
 
 
 def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:

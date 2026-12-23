@@ -88,6 +88,32 @@ def demonstration(movies: int = 24, anime: int = 6) -> Iterator[str]:
                     "provenance": {"snapshot": "taste-demo-1", "license": "CC0-1.0"}}, ensure_ascii=False)
 
 
+# How many of 5,000 real films have each genre, as published in docs/agent/wikidata-import-plan.md.
+FILM_GENRES = {"剧情": 2517, "喜剧": 959, "动作": 919, "惊悚": 634, "犯罪": 480, "冒险": 452, "恐怖": 447, "科幻": 443,
+               "恋爱": 417, "奇幻": 407, "战争": 264, "历史": 127, "纪录": 96}
+WITHOUT_GENRE, WITHOUT_LENGTH = 542 / 5000, 249 / 5000
+
+
+def films(size: int) -> Iterator[str]:
+    """Films that know as little about themselves as the real ones do: genres, a year and a length.
+
+    No themes, tags or quality prior. Every genre is about as frequent as in reality, and some films
+    have none. Which genres come together and all years are made up, and so is every single film.
+    """
+    rng = random.Random(size)
+    for number in range(1, size + 1):
+        genres: list[str] = []
+        known = rng.random() > WITHOUT_GENRE
+        while known and not genres:
+            # A film without any draws again, so each single chance is a little lower.
+            genres = [genre for genre, count in FILM_GENRES.items() if rng.random() < 0.94 * count / 5000]
+        yield json.dumps({
+            "schema_version": 1, "item_key": f"movie:synthetic:{number}", "title": f"合成电影 {number}",
+            "genres": genres, "themes": [], "tags": [], "release_year": rng.randint(1930, 2025),
+            "minutes": rng.randint(70, 180) if rng.random() > WITHOUT_LENGTH else None,
+            "provenance": {"snapshot": f"films-{size}", "license": "CC0-1.0"}}, ensure_ascii=False)
+
+
 class Vectors:
     """Stands in for a model: a direction for each label, their sum for a work, and some noise."""
 
