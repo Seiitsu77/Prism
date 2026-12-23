@@ -13,7 +13,19 @@ from app.wikidata import pipeline
 from app.wikidata.client import Answer, Stopped
 from app.wikidata.pipeline import Checkpoint, verify
 from app.wikidata.selection import Selection
-from tests.integration.wikidata.conftest import NOW, FakeWikidata, claim, entry, film, item, rows, text
+from tests.integration.wikidata.conftest import (
+    NOW,
+    PORNOGRAPHY,
+    SUBGENRE,
+    FakeWikidata,
+    claim,
+    entry,
+    film,
+    item,
+    rows,
+    shares,
+    text,
+)
 
 DOCUMENT = (Path(__file__).parents[3] / "docs/agent/wikidata-adapter-handoff.md").read_text("utf-8")
 DOCUMENTED = json.loads(re.search(r"^```json\n(.*?)^```", DOCUMENT, re.MULTILINE | re.DOTALL)[1])
@@ -46,9 +58,10 @@ def test_the_documented_line_is_what_the_command_writes(output):
     """The adapter is written from that example, so this is the agreement between the two modules."""
     entity = DOCUMENTED["entity"]
     received = {**copy.deepcopy(entity), "pageid": 1, "ns": 0, "title": entity["id"], "descriptions": {}}
-    received["labels"]["fr"] = {"language": "fr", "value": "not one of the languages that are kept"}
     others = [entry(qid, claims=[claim("P1", text("not needed"))]) | copy.deepcopy(found)
               for qid, found in DOCUMENTED["referenced"].items()]
+    for one in others:
+        one["labels"]["fr"] = {"language": "fr", "value": "not one of the languages that names are kept in"}
     FakeWikidata(received, *others).run(only("Q900001"), output)
     assert rows(output) == [DOCUMENTED]
 
@@ -73,19 +86,43 @@ def test_statements_and_sitelinks_stay_exactly_as_they_were_received(output):
     FakeWikidata(one, *names).run(only("Q50"), output)
     [row] = rows(output)
     assert (row["entity"]["claims"], row["entity"]["sitelinks"]) == (one["claims"], links)
-    assert row["entity"]["labels"] == {code: one["labels"][code] for code in ("zh", "mul", "en")}
-    assert row["entity"]["aliases"] == {"zh": one["aliases"]["zh"]}
+    assert (row["entity"]["labels"], row["entity"]["aliases"]) == (one["labels"], one["aliases"])
     assert set(row["entity"]) == {"id", "type", "lastrevid", "modified", "labels", "aliases", "claims", "sitelinks"}
     # Names for genre, subject, series, people, awards, and for who rated it and how. Not for roles or unknown properties.
     assert set(row["referenced"]) == {f"Q{n}" for n in (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13)}
     assert row["referenced"]["Q3"] == {"labels": {"en": {"language": "en", "value": "Name 3"}}}
 
 
-def test_other_languages_can_be_kept_as_well(output):
+@pytest.mark.parametrize("languages, kept", [((), set()), (("zh", "en", "ja"), {"ja"})])
+def test_names_can_be_kept_in_other_languages_as_well(output, languages, kept):
+    """Titles are, whatever is asked for."""
     one = film(50, "1995-05-05", claim("P57", item("Q5")), labels={"ja": "映画", "en": "F", "ko": "x"})
-    FakeWikidata(one, entry("Q5", {"ja": "監督"})).run(only("Q50", languages=("zh", "en", "ja")), output)
+    options = {"languages": languages} if languages else {}
+    FakeWikidata(one, entry("Q5", {"ja": "監督", "ko": "y"})).run(only("Q50", **options), output)
     [row] = rows(output)
-    assert set(row["entity"]["labels"]) == {"ja", "en"} and set(row["referenced"]["Q5"]["labels"]) == {"ja"}
+    assert set(row["entity"]["labels"]) == {"ja", "en", "ko"} and set(row["referenced"]["Q5"]["labels"]) == kept
+
+
+def test_a_title_in_any_language_is_kept_and_none_is_no_reason_to_leave_a_film_out(output):
+    def title(language, value, **more):
+        return claim("P1476", ("monolingualtext", {"type": "monolingualtext", "value": {"language": language, "text": value}}), **more)
+    said = {
+        1: ({"kn": "ಚಿತ್ರ"}, []),  # Only a label, and in the language of the film.
+        2: ({}, [title("te", "చిత్రం"), title("hi", "चित्र", rank="preferred"), title("fr", "Le film", rank="deprecated")]),
+        3: ({"zh-hant": "影片", "en": "Film", "pt-br": "Filme"}, [title("pt-br", "Filme")]),
+        4: ({}, []),
+    }
+    language = entry("Q80002", {"en": "Kannada"}, [claim("P218", text("kn")), claim("P424", text("kn")), claim("P1", text("x"))])
+    world = FakeWikidata(language, *(film(n, "1995-05-05", *titles, claim("P364", item("Q80002")), labels=labels)
+                                     for n, (labels, titles) in said.items()))
+    report = world.run(selection(4, years=((1990, 1999),)), output)["report"]
+    found = {row["item_id"]: row for row in rows(output)}
+    assert {qid: {code: one["value"] for code, one in row["entity"]["labels"].items()} for qid, row in found.items()} == {
+        f"Q{n}": labels for n, (labels, _) in said.items()}
+    assert {qid: row["entity"]["claims"].get("P1476", []) for qid, row in found.items()} == {
+        f"Q{n}": titles for n, (_, titles) in said.items()}
+    assert set(found["Q1"]["referenced"]["Q80002"]["claims"]) == {"P218", "P424"}  # To find the label in that language.
+    assert report["titles"] == {"any_label": 2, "chinese": 1, "english": 1, "none": 1}
 
 
 def test_empty_parts_are_empty_objects_and_unknown_names_are_left_out(output):
@@ -103,9 +140,91 @@ def test_the_manifest_describes_the_file(world, output):
     assert files(output) == ["films.jsonl", "films.jsonl.manifest.json"]
     assert verify(output) == manifest == json.loads(output.with_name("films.jsonl.manifest.json").read_bytes())
     assert (manifest["films"], manifest["bytes"], manifest["snapshot"]) == (60, output.stat().st_size, "wikidata-2027-01-15")
-    assert manifest["report"]["per_range"] == {"1980-1989": 20, "1990-1999": 20, "2000-2009": 20}
+    assert shares(manifest) == {"1980-1989": 20, "1990-1999": 20, "2000-2009": 20}
+    assert manifest["report"]["decades"] == {"1980s": 20, "1990s": 20, "2000s": 20}
     assert {row["provenance"]["snapshot"] for row in rows(output)} == {"wikidata-2027-01-15"}
     assert "prism.test" not in json.dumps(manifest)  # The contact address is for Wikimedia, not for the file.
+
+
+def test_the_manifest_says_what_is_known_about_how_many_films(output):
+    """Only values count. Nothing here says how good they are."""
+    other = ("quantity", {"type": "quantity", "value": {"amount": "+9", "unit": "1"}})
+    films = [film(50, "1995-05-05", claim("P57", item("Q5")), claim("P444", text("7/10", "string"), P7887=other)),
+             film(51, "1995-05-05", claim("P57", None), claim("P444", text("7/10", "string"), rank="deprecated", P7887=other),
+                  claim("P2047", None)), entry("Q52"), film(53, "1995-05-05", claim("P7887", other))]
+    films[2]["claims"]["P577"] = [claim("P577", text("not a date"))]
+    report = FakeWikidata(*films).run(only("Q50", "Q51", "Q52", "Q53"), output)["report"]
+    assert report["fields"] == {"P2047": 2, "P57": 1, "P444": 1, "P7887": 2}
+    assert report["decades"] == {"1990s": 3, "unknown": 1} and report["wikipedias"] == {"0": 4}
+
+
+def test_the_manifest_says_what_every_request_took(world, output):
+    world.faults = {3: Answer(503, {}, b"busy"), 5: ConnectionResetError, 7: KeyboardInterrupt}
+    with pytest.raises(KeyboardInterrupt):
+        world.run(selection(), output)
+    requests = world.run(selection(), output)["requests"]
+    log = requests.pop("log")
+    assert len(log) == len(world.asked) == requests["total"] and requests["retries"] == 3  # Also those before the interruption.
+    assert requests["failed"] == {"HTTP 503": 1, "no complete answer (ConnectionResetError)": 1, "KeyboardInterrupt": 1}
+    assert [entry["what"] for entry in log[:9]] == [
+        "classes", "subclasses", *["candidates 1980-1989"] * 2, *["candidates 1990-1999"] * 2, *["candidates 2000-2009"] * 2, "films"]
+    assert {entry["what"] for entry in log[9:]} == {"films", "names", "languages"}
+    assert all(entry.keys() == {"at", "what", "host", "seconds", "bytes", "problem"} and entry["seconds"] == 0.25 for entry in log)
+    hosts = requests["hosts"]
+    assert set(hosts) == {"query.wikidata.org", "www.wikidata.org"}
+    assert hosts["query.wikidata.org"] == {"requests": 7, "seconds": 1.8, "slowest": 0.25}
+    assert requests["bytes"] == sum(entry["bytes"] for entry in log) > 1000
+
+
+# What a person should look at first.
+
+
+def test_sensitive_subjects_are_marked_and_kept(output):
+    films = [film(1, "1995-05-05", claim("P921", item("Q61")), claim("P921", item("Q62"), rank="deprecated"), claim("P136", item("Q63"))),
+             film(2, "1995-05-05", claim("P921", item("Q64")), claim("P136", item("Q65"))),
+             film(3, "1995-05-05", claim("P921", item("Q66")), claim("P921", item("Q61")), claim("P921", item("Q404")))]
+    names = [entry("Q61", {"en": "Suicide prevention", "zh": "预防自杀"}), entry("Q62", {"en": "torture"}), entry("Q63", {"mul": "Erotic thriller"}),
+             entry("Q64", {"en": "war"}), entry("Q65", {"en": "drama film"}), entry("Q66", {"zh": "题材"})]
+    report = FakeWikidata(*films, *names).run(selection(3, years=((1990, 1999),)), output)["report"]
+    expected = {"Q1": ["P136 Q63 Erotic thriller", "P921 Q61 Suicide prevention"], "Q3": ["P921 Q61 Suicide prevention"]}
+    assert report["review"] == expected and report["films"] == 3
+    assert {row["item_id"]: row["provenance"].get("review") for row in rows(output)} == {**expected, "Q2": None}
+    assert all(("review" in row["provenance"]) == (row["item_id"] in expected) for row in rows(output))
+    assert report["unchecked_topics"] == ["Q66", "Q404"]  # Nobody can tell without an English name.
+
+
+def test_an_earlier_film_that_is_pornographic_now_is_marked_and_kept(output):
+    """Somebody may have liked it, and it may be a mistake. It cannot be approved together with the others."""
+    world = FakeWikidata(film(10, "1995-05-05", kind=SUBGENRE), film(20, "1995-05-05"))
+    report = world.run(only("Q10", "Q20"), output)["report"]
+    assert report["review"] == {"Q10": [f"P31 {SUBGENRE}"]} and report["films"] == 2 and report["pornographic"] == {}
+    assert rows(output)[0]["provenance"]["review"] == [f"P31 {SUBGENRE}"]
+
+
+@pytest.mark.parametrize("labels", [{}, {"en": "tide"}, {"zh": "色情"}])
+def test_a_filter_with_the_wrong_class_is_not_used(world, output, labels):
+    world.entries[PORNOGRAPHY] = entry(PORNOGRAPHY, labels)
+    with pytest.raises(Stopped, match=f"class {PORNOGRAPHY} should be about pornography"):
+        world.run(selection(), output)
+    assert len(world.asked) == 1
+
+
+# Two files without a film in common.
+
+
+def test_films_of_another_file_are_not_taken_under_any_id(world, output, tmp_path):
+    world.run(selection(120), tmp_path / "first.jsonl")
+    first = [row["item_id"] for row in rows(tmp_path / "first.jsonl")]
+    # One of them was merged since, into an entry that the query service lists. For another it is the other way round.
+    world.entries["Q5000"] = film(5000, "1985-05-05")
+    world.merge(first[0], "Q5000")
+    world.entries["Q5001"] = film(5001, "1985-05-05")
+    world.merge("Q5001", first[1])
+    left = sum(entry["claims"].get("P577") is not None for entry in world.entries.values()) - 120 - 2
+    report = world.run(selection(left, avoid=(*first, "Q5000")), output)["report"]
+    taken = {qid for row in rows(output) for qid in (row["item_id"], row["entity"]["id"])}
+    assert len(rows(output)) == left and not taken & {*first, "Q5000", "Q5001"}
+    assert report["rejected"] == {"in_another_file": 1}
 
 
 # Identity.
@@ -169,7 +288,7 @@ def test_a_new_film_is_not_an_old_one_under_its_new_id(output, key_by):
     world.key_by = key_by
     world.merge("Q10", "Q20")
     report = world.run(selection(2, previous=("Q10",)), output)["report"]
-    assert [row["item_id"] for row in rows(output)] == ["Q10", "Q30"] and report["per_range"]["previous"] == 1
+    assert [row["item_id"] for row in rows(output)] == ["Q10", "Q30"] and report["strata"]["previous"]["films"] == 1
 
 
 def test_films_of_an_earlier_file_stay_whatever_they_are_called_now(output):
@@ -207,7 +326,7 @@ def test_what_the_api_leaves_out_is_asked_for_again(world, output):
 ], ids=lambda body: json.dumps(body)[-60:])
 def test_a_malformed_entry_never_gets_into_the_file(output, body):
     world = FakeWikidata(film(50, "1995-05-05"))
-    world.faults = {n: Answer(200, {}, json.dumps(body).encode()) for n in range(1, 6)}
+    world.faults = {n: Answer(200, {}, json.dumps(body).encode()) for n in range(3, 8)}  # After the two about classes.
     with pytest.raises(Stopped, match="5 attempts failed, the last one with an unusable answer"):
         world.run(only("Q50"), output)
     assert files(output) == ["films.jsonl.checkpoint"]
@@ -225,6 +344,18 @@ def test_a_page_that_makes_no_sense_is_not_used(output, bindings):
     world.faults = {n: Answer(200, {}, json.dumps({"results": {"bindings": bindings}}).encode()) for n in range(3, 8)}
     with pytest.raises(Stopped, match="5 attempts failed, the last one with an unusable answer"):
         world.run(selection(1, page_size=2), output)
+
+
+@pytest.mark.parametrize("number, options, bindings", [
+    (2, {}, [{"item": {"value": "http://www.wikidata.org/entity/Q5"}}]),
+    (3, {"visibility": ((0, 9),)}, [{"item": {"value": "http://www.wikidata.org/entity/Q50"}}]),
+    (3, {"visibility": ((0, 9),)}, [{"item": {"value": "http://www.wikidata.org/entity/Q50"}, "pages": {"value": "many"}}]),
+])
+def test_a_result_without_its_second_value_is_not_used(output, number, options, bindings):
+    world = FakeWikidata(film(50, "1995-05-05"))
+    world.faults = {n: Answer(200, {}, json.dumps({"results": {"bindings": bindings}}).encode()) for n in range(number, number + 5)}
+    with pytest.raises(Stopped, match="5 attempts failed, the last one with an unusable answer"):
+        world.run(selection(1, **options), output)
 
 
 # Interruptions.
@@ -273,12 +404,14 @@ def test_a_checkpoint_that_was_cut_off_anywhere_can_be_resumed(world, output, wh
         world.run(selection(), output)
     checkpoint = output.with_name("films.jsonl.checkpoint")
     full = checkpoint.read_bytes()
+    answers = [n for n, line in enumerate(full.splitlines()) if b'"answer":' in line]
     ends = [n + 1 for n, byte in enumerate(full) if byte == 10]
     cuts = {0, 1, 20, ends[0] - 1, ends[0], ends[0] + 1, ends[1] - 1, ends[-2], ends[-2] + 1, ends[-1] - 1, ends[-1]}
     for cut in sorted(cuts):
         checkpoint.write_bytes(full[:cut])
         world.asked, world.faults = [], {2: KeyboardInterrupt}  # And then it is interrupted once more.
-        rest = requests - max(0, sum(end <= cut for end in ends) - 1)
+        complete = sum(end <= cut for end in ends)
+        rest = requests - sum(n < complete for n in answers)
         if rest > 1:
             with pytest.raises(KeyboardInterrupt):
                 world.run(selection(), output)
@@ -319,7 +452,7 @@ def _die(output, number, world):
     world.run(selection(), output)
 
 
-@pytest.mark.parametrize("number", [1, 20, 0])
+@pytest.mark.parametrize("number", [1, 6, 0])
 def test_a_process_that_is_killed_leaves_nothing_that_looks_finished(world, output, whole, number):
     """At the first request, in the middle, or just before the finished file gets its name."""
     content, requests = whole
@@ -348,6 +481,7 @@ class _Portable:
 @pytest.mark.parametrize("change", [
     {"count": 61}, {"seed": "2"}, {"min_minutes": 41}, {"snapshot": "wikidata-2"}, {"previous": ("Q1007",)},
     {"years": ((1980, 1989),)}, {"exclude": ()}, {"languages": ("en",)}, {"page_size": 4999}, {"as_of": date(2027, 1, 14)},
+    {"visibility": ((0, 5),)}, {"avoid": ("Q5",)}, {"years_per_query": 9}, {"sensitive": ()},
 ])
 def test_a_run_cannot_be_resumed_with_other_settings(world, output, change):
     world.faults = {5: KeyboardInterrupt}
@@ -374,7 +508,7 @@ def test_a_checkpoint_does_not_stay_good_forever(world, output):
 @pytest.mark.parametrize("damage", [
     lambda lines: [*lines[:2], b"{broken}\n", *lines[3:]], lambda lines: [*lines[:2], b"\0" * 40 + b"\n", *lines[3:]],
     lambda lines: [*lines[:2], b"[]\n", *lines[3:]], lambda lines: [b"nonsense\n", *lines[1:]],
-    lambda lines: [lines[0].replace(b'"checkpoint":1', b'"checkpoint":0'), *lines[1:]]])
+    lambda lines: [lines[0].replace(b'"checkpoint":2', b'"checkpoint":1'), *lines[1:]]])
 def test_a_damaged_checkpoint_is_not_guessed_at(world, output, damage):
     world.faults = {5: KeyboardInterrupt}
     with pytest.raises(KeyboardInterrupt):

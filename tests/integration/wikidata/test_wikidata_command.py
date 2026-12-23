@@ -9,7 +9,7 @@ import pytest
 
 from app.wikidata import __main__ as command
 from app.wikidata.client import Answer
-from tests.integration.wikidata.conftest import rows
+from tests.integration.wikidata.conftest import rows, shares
 
 YEARS = ("--years", "1980-1989", "--years", "2000")
 CONTACT = ("--contact", "https://prism.test/contact")
@@ -48,10 +48,13 @@ def test_a_file_from_start_to_finish(run, world, tmp_path):
     output = tmp_path / "new" / "films.jsonl"
     code, report, messages = run("acquire", output, "--count", 9, *YEARS, *CONTACT, "--seed", "x")
     assert (code, report["films"], len(rows(output))) == (0, 9, 9)
-    assert report["requests"] == len(world.asked) and report["report"]["per_range"] == {"1980-1989": 5, "2000-2000": 4}
+    assert report["requests"]["total"] == len(world.asked) and "log" not in report["requests"]
+    assert shares(report) == {"1980-1989": 5, "2000-2000": 4}
     assert world.headers["User-Agent"].startswith("PrismCatalogBot/1.0 (https://prism.test/contact) Python-urllib/")
     assert "classes: Q11424 film" in messages and "prism.test" not in messages
-    assert run("verify", output)[:2] == (0, json.loads((tmp_path / "new" / "films.jsonl.manifest.json").read_bytes()))
+    manifest = json.loads((tmp_path / "new" / "films.jsonl.manifest.json").read_bytes())
+    assert len(manifest["requests"].pop("log")) == len(world.asked)
+    assert run("verify", output)[:2] == (0, manifest)
     code, _, _ = run("acquire", output, "--count", 9, *YEARS, *CONTACT)
     assert "exists already" in code
 
@@ -60,7 +63,8 @@ def test_a_dry_run_asks_nobody_and_writes_nothing(run, world, tmp_path):
     code, plan, _ = run("acquire", tmp_path / "new" / "films.jsonl", "--dry-run", "--count", 120, "--years", "1990-1999")
     assert (code, plan["dry_run"], world.asked, list(tmp_path.iterdir())) == (0, True, [], [])
     assert plan["user_agent"] == "not possible yet: --contact is missing"
-    assert plan["at_least_requests"]["query.wikidata.org"] == 11 and plan["at_least_requests"]["www.wikidata.org"] == 4
+    assert plan["at_least_requests"]["query.wikidata.org"] == 2 and plan["at_least_requests"]["www.wikidata.org"] == 4
+    assert plan["strata"] == ["1990-1999"]
     assert "SELECT DISTINCT ?item ?number" in plan["first_query"] and '"1990-01-01T00:00:00Z"' in plan["first_query"]
     assert plan["selection"]["years"] == [[1990, 1999]]
 
@@ -70,6 +74,8 @@ def test_the_defaults_are_500_films_of_all_decades(run, today, tmp_path):
     chosen = plan["selection"]
     assert (chosen["count"], chosen["snapshot"], chosen["min_minutes"]) == (500, "wikidata-2027-01-15", 40)
     assert chosen["years"] == [*([y, y + 9] for y in range(1950, 2020, 10)), [2020, 2027]]
+    assert plan["at_least_requests"]["query.wikidata.org"] == 9  # One for each decade, and one about the classes.
+    assert (chosen["require_chinese"], chosen["require_properties"], chosen["pornographic"]) == (False, [], ["Q185529", "Q291"])
     assert (chosen["include"], chosen["exclude"]) == (["Q11424", "Q24869", "Q29168811"], ["Q24862", "Q506240", "Q21191270"])
 
 
@@ -81,6 +87,7 @@ def test_the_defaults_are_500_films_of_all_decades(run, today, tmp_path):
     ((*CONTACT, "--interval", "nan"), "--interval of at least"), ((*CONTACT, "--attempts", "0"), "--attempts of at least"),
     ((*CONTACT, "--count", "0"), "count: expected"), ((*CONTACT, "--years", "1999-1990"), "years: expected"),
     ((*CONTACT, "--snapshot", "mal-1"), "snapshot: expected"), ((*CONTACT, "--include-class", "film"), "include: expected"),
+    ((*CONTACT, "--visibility", "5-2"), "visibility: expected"), ((*CONTACT, "--visibility", "0-5", "3-"), "visibility: expected"),
 ])
 def test_mistakes_are_named_before_anybody_is_asked(run, world, tmp_path, args, message):
     code, _, _ = run("acquire", tmp_path / "films.jsonl", *args)
@@ -120,7 +127,7 @@ def test_an_earlier_file_can_be_refreshed_or_extended(run, world, tmp_path):
     ids = [row["item_id"] for row in rows(first)]
     world.asked = []
     assert run("acquire", again, "--previous", first, *CONTACT)[0] == 0
-    assert [row["item_id"] for row in rows(again)] == ids and not any("sparql" in url for url in world.asked)
+    assert [row["item_id"] for row in rows(again)] == ids and world.queries() == []
     assert run("acquire", more, "--previous", first, "--count", 20, *YEARS, *CONTACT)[0] == 0
     assert [row["item_id"] for row in rows(more)][:9] == ids and len(rows(more)) == 20
     # A part of the file would make the other films disappear without a word.
@@ -128,6 +135,35 @@ def test_an_earlier_file_can_be_refreshed_or_extended(run, world, tmp_path):
     assert "first.jsonl is not usable: 8 films, not 9" in run("acquire", tmp_path / "x", "--previous", first, *CONTACT)[0]
     more.with_name("more.jsonl.manifest.json").unlink()
     assert "Failed: " in run("acquire", tmp_path / "x", "--previous", more, *CONTACT)[0]
+
+
+@pytest.mark.parametrize("given, strata", [
+    ((), ["0 pages", "1-2 pages", "3-9 pages", "10-29 pages", "30+ pages"]), (("4-", "0", "1-3"), ["0 pages", "1-3 pages", "4+ pages"])])
+def test_the_visibility_strata(run, tmp_path, given, strata):
+    _, plan, _ = run("acquire", tmp_path / "films.jsonl", "--dry-run", "--count", 250, "--visibility", *given)
+    assert plan["strata"] == strata and "wikibase:sitelinks ?pages" in plan["first_query"]
+    assert run("acquire", tmp_path / "films.jsonl", "--dry-run", "--visibility", "few")[0] == 2
+
+
+def test_a_second_sample_without_the_films_of_the_first(run, world, tmp_path):
+    """The two cohorts of the pilot, on a small scale."""
+    first, second, third = (tmp_path / f"{name}.jsonl" for name in ("first", "second", "third"))
+    assert run("acquire", first, "--count", 30, *YEARS, *CONTACT)[0] == 0
+    world.asked = []
+    args = ("acquire", second, "--count", 30, *YEARS, "--visibility", "0", *CONTACT, "--not-in", first)
+    assert "seed: expected another one than that of" in run(*args)[0] and world.asked == []
+    code, report, _ = run(*args, "--seed", 2)
+    assert (code, report["selection"]["avoid"], shares(report)) == (0, 30, {"0 pages": 30})
+    ids = [{row["item_id"] for row in rows(path)} for path in (first, second)]
+    assert not ids[0] & ids[1] and not ids[0] & set(world.ids_asked_for())
+    code, both, _ = run("verify", first, second)
+    assert (code, both) == (0, {"films": 60, "in_more_than_one_file": 0, "files": {str(first): 30, str(second): 30}})
+    assert run("acquire", third, "--count", 60, *YEARS, *CONTACT, "--seed", 3)[0] == 0
+    code, _, _ = run("verify", second, third)
+    assert code.startswith("Not usable: Q") and code.endswith(f"is in {second} and in {third}")
+    assert "is in" in run("verify", first, first)[0]
+    first.write_bytes(first.read_bytes()[:-1])
+    assert "first.jsonl is not usable" in run("acquire", tmp_path / "x", *YEARS, "--not-in", first, "--seed", 4, *CONTACT)[0]
 
 
 def test_verify_names_the_problem(run, tmp_path):

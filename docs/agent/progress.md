@@ -2,9 +2,9 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令只用自编数据和模拟服务验证过，**没有向 Wikidata 发过请求，也没有取过任何真实数据**。接口和推荐结果没有变化。
+Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此做了修正。**500 部试运行已准备好，还没有批准。** 真实数据没有导入数据库，也没有提交到仓库。接口和推荐结果没有变化。
 
-Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikidata-adapter-handoff.md)已写明，推荐模块可以据此开工。
+Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完成，还没有合并。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
@@ -25,18 +25,37 @@ Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikid
 - **再次导入、审核、导出或导入向量之前，要先用 `allow` 登记来源**，自编数据也一样。各演示文档已加上这条命令，`seed` 会自己登记那三部示例作品。
 - 登记表里没有任何真实来源。**Wikidata 的各项许可要由产品负责人决定后登记**，程序没有预填。
 
+## Phase 2.4B 修正：五部试取之后
+
+试取的汇总结果见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。以下改动只用自编数据和本机的模拟服务验证，**没有再联网**。
+
+- **片名不再丢失**：电影的标签和别名保留全部语言，`P1476` 全部保留，语言条目增加 `P424`。没有中文或英文片名、甚至没有片名的电影都照收，数量写进清单。
+- **[片名规则](wikidata-adapter-handoff.md#片名怎样选)与推荐模块对齐**：以他们已实现的 `wikidata-movie-2` 为准。用自编数据试过，格式兼容。另请他们补三处，其中一处仍会丢掉作品：没有标签，而原名有多个不同的值。
+- **排除明确的色情片**：查 `P31` 和 `P136`，连同全部子类，没有选项可以关闭。
+- **敏感题材只标记，不排除**：标记写进 `provenance.review`。**`approve --source` 和 `import --approve` 会拒绝带标记的作品**，要由人看过再用 `--item` 点名。
+- **按需要取条目**：要 5 部先取 5 部，之后按合格率决定每批的数量。
+- **查询从每年一次改为每十年一次**：默认设置从 78 次降到 9 次。太重时自动减半，并记住较小的跨度。选中的电影不受影响。
+- **逐次记录请求**：耗时、重试、失败原因、每层的候选数和未收原因都在清单里，中断之前的也在。
+- **两组抽样**：`--visibility` 按知名度分层，`--not-in` 避开已有的文件，`verify` 可以同时检查两份文件有没有相同的电影。[命令、方法和偏差](wikidata-acquisition.md#500-部试运行两组抽样)已写明。
+
+**需要注意**：
+
+- 旧版本命令留下的断点不能接着用，已完成的文件仍可检查和使用。
+- 清单的格式有变：`per_range` 改为 `strata`，`requests` 从数字改为汇总和逐次记录。
+- 十年一次的查询在真实数据量下能否在 60 秒内完成，还没有验证。
+
 ## Phase 2.4B：Wikidata 取数命令
 
 用法、选片规则、文件和验证结果见 [wikidata-acquisition.md](wikidata-acquisition.md)。
 
 - **命令**：`python -m app.wikidata acquire` 取数，`--dry-run` 只看计划，`verify` 检查文件。接口服务不导入它，也没有新增运行依赖。
-- **选片**：默认 500 部，1950 年至今每十年一段，数量相等。只要上映过的长片，不要短片、电视电影和电视剧单集。按“种子 + 编号”的哈希抽样，不看热度。
+- **选片**：默认 500 部，1950 年至今每十年一段，数量相等。只要上映过的长片，不要短片、电视电影和电视剧单集。按“种子 + 编号”的哈希抽样。
 - **半份文件不会冒充完整文件**：正式名称在最后一步才出现，此前先重读核对，并写好带 SHA-256 的清单。
 - **断点**：每个有效响应先落盘再使用。中断后重新执行同一条命令就接着做，已有的响应不会重复请求。
 - **编号稳定**：条目被合并后，作品沿用原来的 `item_id`。用 `--previous` 更新同一批电影，编号不变。
 - **更正**：以前的文档写“Wikidata 没有评分”，这不准确。它有可选的评分声明，但覆盖率和适用性还没有核实。
 - **`referenced` 增加了内容**：主题、演员、奖项，以及评分的来源和方法。只增不减，[格式](wikidata-adapter-handoff.md#相关条目)仍兼容。
-- **没有做的事**：没有编写转换程序或类型词表，没有登记许可，没有联网。
+- **没有做的事**：没有编写转换程序或类型词表，没有登记许可。
 
 500 部试运行之前要决定的事见[同一文档的末尾](wikidata-acquisition.md#500-部试运行之前)。
 
@@ -280,7 +299,7 @@ HTTP 路由 main.py
 | `app/service.py`、`app/session.py` | 写入流程、不可变的会话状态与规则 |
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
 | `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选）。Phase 2.3A 新增 `embeddings.py`（向量导入、覆盖统计）和 `semantic.py`（语义检索）。Phase 2.3B 新增 `texts.py`（重建、核对和导出审核过的文本）和 `quality.py`（质量诊断）。Phase 2.4 新增 `permissions.py`（许可登记）和 `presentations.py`（展示资料） |
-| `app/wikidata/` | Phase 2.4B 新增：Wikidata 取数命令。`client.py`（请求、限流、重试）、`selection.py`（选片）、`pipeline.py`（断点、合并、写文件）。只用标准库 |
+| `app/wikidata/` | Phase 2.4B 新增：Wikidata 取数命令。`client.py`（请求、限流、重试）、`selection.py`（选片、过滤和敏感词）、`pipeline.py`（断点、合并、写文件）、`report.py`（清单里的统计）。只用标准库 |
 | `app/files.py` | Phase 2.4B 从 `app/catalog/texts.py` 移出：把写好的文件一步改成正式名称，不覆盖已有文件 |
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
 | `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py` |
@@ -308,10 +327,10 @@ HTTP 路由 main.py
 | API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 451 通过 | 451 通过 |
+| 数据库专项 `tests/integration/postgres` | 458 通过 | 458 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 252 通过 | 252 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
-| Wikidata 取数命令 `tests/integration/wikidata` | 254 通过 | 254 通过 |
+| Wikidata 取数命令 `tests/integration/wikidata` | 352 通过 | 352 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
@@ -328,7 +347,7 @@ HTTP 路由 main.py
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
 - 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
-- Wikidata 取数命令没有联网运行过。查询在真实数据量下的速度、类别编号是否正确、各字段的覆盖率，都要到试运行才知道，见 [wikidata-acquisition.md](wikidata-acquisition.md#离线验证)。
+- Wikidata 取数命令只联网取过 5 部，而且是在这次修正之前。每十年一次的查询、按知名度分层和各字段的覆盖率，都要到试运行才知道，见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。
 - 语义检索只用自编向量测试过，没有真实模型的数据。检索质量要等模型选定后由推荐模块评估。
 - 导出的文本没有用真实编码模型跑通过。用推荐模块的示例编码器（`ml.research.fixture`，不是真实模型）试过一次：读取导出文件、编码、导入都成功，与它自带的示例向量一致。
 - 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的) 和 [serving-readiness.md](serving-readiness.md#没有测的)。没有测试数据库主备切换。
@@ -338,7 +357,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十五轮共故意破坏 514 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十六轮共故意破坏 591 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -375,7 +394,7 @@ HTTP 路由 main.py
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
-- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** 现有接口不变，但 `ml/ingest.py` 需要补充两处：把来源信息并入 `provenance`，以及写出第二个文件（展示资料）。交付时请附完整的类型和主题词表，对话助手和前端都要用。
+- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)请再补三处，并继续原样带上 `provenance.review`。
 - 没有许可登记的来源无法导入。
 - 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**覆盖率和适用性还没有核实**，取数命令会原样保留它们供你们分析。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
@@ -426,7 +445,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。接下来由推荐模块编写转换程序和词表，由产品负责人决定[试运行的条件](wikidata-acquisition.md#500-部试运行之前)。两边可以同时进行。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。接下来由产品负责人决定是否批准[500 部试运行](wikidata-acquisition.md#500-部试运行之前)，由推荐模块补上[片名规则](wikidata-adapter-handoff.md#片名怎样选)并核对词表。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

@@ -14,7 +14,7 @@ from urllib.error import URLError
 
 import pytest
 
-from app.wikidata.client import Answer, Client, Stopped, Unusable, send
+from app.wikidata.client import Answer, Client, Stopped, TooMuch, Unusable, send
 
 GOOD = Answer(200, {}, b'{"fine": 1}')
 
@@ -121,7 +121,7 @@ def test_requests_keep_their_distance_and_say_who_sends_them():
     made = client(GOOD, interval=2.0, timeout=12)
     for _ in range(3):
         get(made)
-    assert made.slept == [2.0, 2.0] and made.requests == 3
+    assert made.slept == [2.0, 2.0] and len(made.asked) == 3
     assert made.asked[0][1:] == ({"User-Agent": "Test/1 (https://prism.test)", "Accept-Encoding": "gzip",
                                   "Accept": "application/json"}, 12)
 
@@ -213,3 +213,52 @@ def test_silence_and_a_closed_port_are_no_answers():
             send(url, {}, 0.2)
     with pytest.raises(OSError):
         send(url, {}, 1)
+
+
+# What is noted about each attempt, and when a smaller request may help.
+
+
+def test_every_attempt_is_noted_and_nothing_private_is():
+    made, notes = client(ConnectionResetError(), Answer(503, {}, b"busy"), Answer(200, {}, b"{"), GOOD), []
+    made.note = notes.append
+    assert made.get("https://query.wikidata.org/sparql?query=secret", lambda data: data, what="candidates 1990-1999") == {"fine": 1}
+    assert [note["problem"] for note in notes] == [
+        "no complete answer (ConnectionResetError)", "HTTP 503", "not valid JSON, JSONDecodeError", None]
+    assert [note["bytes"] for note in notes] == [0, 4, 1, len(GOOD.body)]
+    assert all(note["what"] == "candidates 1990-1999" and note["host"] == "query.wikidata.org" for note in notes)
+    assert not any(word in str(notes) for word in ("secret", "prism.test"))
+
+
+def test_the_time_an_attempt_took_does_not_include_the_wait_before_it():
+    now, notes = [0.0], []
+
+    def send(url, headers, timeout):
+        now[0] += 3
+        return GOOD
+    made = Client("Test/1 (x)", interval=2.0, send=send, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+    made.note = notes.append
+    for _ in range(3):
+        get(made)
+    assert [note["seconds"] for note in notes] == [3, 3, 3] and now[0] == 9 + 2 * 2.0
+
+
+@pytest.mark.parametrize("failure, helps", [
+    (Answer(500, {}, b""), True), (Answer(502, {}, b""), True), (Answer(504, {}, b""), True), (TimeoutError(), True),
+    (URLError(TimeoutError()), True), (Answer(200, {}, b'{"results": {"bindings": [\n java.util.concurrent.TimeoutException'), True),
+    (ConnectionResetError(), False), (URLError(OSError()), False), (Answer(429, {}, b""), False), (Answer(200, {}, b"[]"), False),
+])
+def test_when_a_smaller_request_may_help(failure, helps):
+    made = client(failure, attempts=4)
+    with pytest.raises(TooMuch if helps else Stopped) as caught:
+        made.get("https://query.wikidata.org/sparql", lambda data: data, patience=2)
+    assert (type(caught.value), len(made.asked)) == ((TooMuch, 2) if helps else (Stopped, 4))
+    with pytest.raises(Stopped) as caught:  # Unless the request cannot be made any smaller.
+        get(client(failure, attempts=4))
+    assert type(caught.value) is Stopped
+
+
+def test_other_failures_in_between_do_not_count_as_too_much():
+    made = client(Answer(500, {}, b""), ConnectionResetError(), Answer(500, {}, b""), attempts=9)
+    with pytest.raises(TooMuch):
+        made.get("https://query.wikidata.org/sparql", lambda data: data, patience=2)
+    assert len(made.asked) == 3

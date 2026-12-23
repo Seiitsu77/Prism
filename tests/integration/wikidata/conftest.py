@@ -18,6 +18,8 @@ from app.wikidata.pipeline import API, SPARQL, acquire
 
 NOW = datetime(2027, 1, 15, 3, tzinfo=timezone.utc)
 WD, WDT = "http://www.wikidata.org/entity/", "http://www.wikidata.org/prop/direct/"
+PAGES = "http://wikiba.se/ontology#sitelinks"
+PORNOGRAPHIC, PORNOGRAPHY, SUBGENRE = "Q185529", "Q291", "Q900092"
 SHORT, TV_FILM, EPISODE, ANIMATED_SHORT = "Q24862", "Q506240", "Q21191270", "Q900090"
 MINUTE, SECOND, HOUR = "Q7727", "Q11574", "Q25235"
 _GRAPHS = {}
@@ -79,6 +81,10 @@ def entry(qid, labels=None, claims=None, **changes):
             "sitelinks": {}, **changes}
 
 
+def links(*sites):
+    return {site: {"site": site, "title": "x", "badges": []} for site in sites}
+
+
 def film(number, released, *extra, kind="Q11424", precision=11, labels=None, **changes):
     """A film with one release date, 90 minutes long unless `extra` says something else."""
     known = {c["mainsnak"]["property"] for c in extra}
@@ -96,6 +102,9 @@ CLASSES = [
     # Two levels below short film.
     entry("Q900089", {"en": "short film by technique"}, [claim("P279", item(SHORT))]),
     entry(ANIMATED_SHORT, {"en": "animated short film"}, [claim("P279", item("Q900089"))]),
+    entry(PORNOGRAPHY, {"en": "pornography"}), entry(PORNOGRAPHIC, {"en": "pornographic film"}, [claim("P279", item("Q11424"))]),
+    entry("Q900091", {"en": "made-up kind of it"}, [claim("P279", item(PORNOGRAPHIC))]),
+    entry(SUBGENRE, {"en": "made-up kind of that kind"}, [claim("P279", item("Q900091"))]),
 ]
 
 
@@ -105,6 +114,8 @@ class FakeWikidata:
         self.redirects, self.deleted = {}, set()  # As the API sees it. The query service is always a bit behind.
         self.key_by = "asked"  # How the API reports a redirect: "asked", "target" or "bare".
         self.left_out = lambda ids: ()  # Entries that would make an answer too large.
+        self.widest = 1000  # The most years that the query service manages before its time runs out.
+        self.spent = 0.0  # Every answer takes a quarter of a second.
         self.faults = {}  # What happens instead of an answer, by the number of the request.
         self.asked = []
         self.slept = []
@@ -115,33 +126,46 @@ class FakeWikidata:
     def send(self, url, headers, timeout):
         self.asked.append(url)
         self.headers = headers
+        self.spent += 0.25
         if fault := self.faults.pop(len(self.asked), None):
             fault = fault() if callable(fault) else fault
             if isinstance(fault, BaseException):
                 raise fault
             return fault
         params = {name: values[0] for name, values in parse_qs(urlsplit(url).query).items()}
+        years = re.findall(r'\?date (?:>=|<) "(\d{4})', params.get("query", ""))
+        if years and int(years[1]) - int(years[0]) > self.widest:
+            return Answer(500, {}, b"java.util.concurrent.TimeoutException")
         found = {API: self._api, SPARQL: self._query}[url.partition("?")[0]](params)
         return Answer(200, {}, json.dumps(found).encode())
 
     def client(self, **options):
-        options = {"send": self.send, "sleep": self.slept.append, "clock": lambda: sum(self.slept),
+        options = {"send": self.send, "sleep": self.slept.append, "clock": lambda: sum(self.slept) + self.spent,
                    "jitter": lambda: 0.0, **options}
         return Client("Test/1 (https://prism.test)", **options)
 
     def run(self, selection, output, *, now=lambda: NOW, **options):
         return acquire(selection, output, self.client(**options), now=now)
 
-    def ids_asked_for(self):
-        """Of films only."""
+    def batches(self):
+        """The ids in each request for films."""
         asked = [parse_qs(urlsplit(url).query) for url in self.asked if url.startswith(API)]
-        return [qid for params in asked if "claims" in params["props"][0] and "sitelinks" in params["props"][0]
-                for qid in params["ids"][0].split("|")]
+        return [params["ids"][0].split("|") for params in asked if "sitelinks" in params["props"][0]]
+
+    def ids_asked_for(self):
+        return [qid for batch in self.batches() for qid in batch]
+
+    def queries(self):
+        """The first and the last year of each query for candidates."""
+        asked = [parse_qs(urlsplit(url).query)["query"][0] for url in self.asked if url.startswith(SPARQL)]
+        found = [re.findall(r'\?date (?:>=|<) "(\d{4})', query) for query in asked]
+        return [(int(years[0]), int(years[1]) - 1) for years in found if years]
 
     def _api(self, params):
         assert (params["action"], params["format"], params["maxlag"], params["redirects"]) == (
             "wbgetentities", "json", "5", "yes")
-        ids, props, languages = (params[name].split("|") for name in ("ids", "props", "languages"))
+        ids, props = (params[name].split("|") for name in ("ids", "props"))
+        languages = params["languages"].split("|") if "languages" in params else None
         assert 1 <= len(ids) <= 50 and len(set(ids)) == len(ids)
         found = {}
         for qid in ids:
@@ -157,7 +181,8 @@ class FakeWikidata:
                 answer |= {name: full[name] for name in ("pageid", "ns", "title", "lastrevid", "modified")}
             for name in ("labels", "aliases", "descriptions"):
                 if name in props:
-                    answer[name] = {code: v for code, v in full[name].items() if code in languages} or []
+                    answer[name] = {
+                        code: v for code, v in full[name].items() if languages is None or code in languages} or []
             for name in ("claims", "sitelinks"):
                 if name in props:
                     answer[name] = full[name] or []
@@ -168,14 +193,18 @@ class FakeWikidata:
 
     def _query(self, params):
         # The same entries always give the same results, and rdflib takes a while.
-        about = {qid: {name: e["claims"].get(name) for name in ("P31", "P279", "P577")} for qid, e in self.entries.items()}
+        about = {qid: ({name: e["claims"].get(name) for name in ("P31", "P279", "P577")}, len(e["sitelinks"]))
+                 for qid, e in self.entries.items()}
         graph, results = _GRAPHS.setdefault(json.dumps(about, sort_keys=True), (rdflib.Graph(), {}))
         if not len(graph):
-            for qid, claims in about.items():
+            for qid, (claims, pages) in about.items():
+                graph.add((rdflib.URIRef(WD + qid), rdflib.URIRef(PAGES), rdflib.Literal(pages)))
                 for name, some in claims.items():
                     best = [c for c in some or () if c["rank"] == "preferred"] or [
                         c for c in some or () if c["rank"] == "normal"]
                     for value in (c["mainsnak"]["datavalue"]["value"] for c in best if "datavalue" in c["mainsnak"]):
+                        if not isinstance(value, dict):
+                            continue
                         graph.add((rdflib.URIRef(WD + qid), rdflib.URIRef(WDT + name), rdflib.URIRef(WD + value["id"])
                                    if "id" in value else rdflib.Literal(value["time"][1:].replace("-00", "-01"),
                                                                         datatype=rdflib.XSD.dateTime)))
@@ -203,6 +232,10 @@ def world():
 
 def rows(path):
     return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+
+def shares(manifest):
+    return {name: tally["films"] for name, tally in manifest["report"]["strata"].items()}
 
 
 def decades(path):

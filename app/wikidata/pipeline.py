@@ -10,48 +10,49 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from itertools import islice
+from math import ceil
 from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import urlencode
 
 from app.files import publish
-from app.wikidata.client import Client, Stopped, Unusable
-from app.wikidata.selection import Selection, candidates_query, has_chinese_label, item_id, subclasses_query, why_not
+from app.wikidata.client import Client, Stopped, TooMuch, Unusable
+from app.wikidata.report import Report, Tally
+from app.wikidata.selection import (
+    Selection,
+    Stratum,
+    candidates_query,
+    is_sensitive,
+    item_id,
+    pornographic,
+    stated,
+    subclasses_query,
+    why_not,
+    within,
+)
 
 API = "https://www.wikidata.org/w/api.php"
 SPARQL = "https://query.wikidata.org/sparql"
-FORMAT = 1  # Of the checkpoint. An older one cannot be resumed.
+FORMAT = 2  # Of the checkpoint. An older one cannot be resumed.
 BATCH = 50  # The most that the API answers at once.
+PATIENCE = 2  # How often a query about several years may fail as if it were too much, before it asks about fewer.
 MAX_LAG = 5
 MAX_AGE = timedelta(days=7)  # Of a checkpoint. A snapshot should not mix data that is further apart.
 
 LANGUAGE = "P364"
-CODES = ("P305", "P218")  # The language codes in the entry of a language.
+# The language codes in the entry of a language. The last one is what labels and titles use.
+CODES = ("P305", "P218", "P424")
 # Genre, director, production company, series, language, main subject, cast member, award.
 REFERENCES = ("P136", "P57", "P272", "P179", LANGUAGE, "P921", "P161", "P166")
 # Who gave a review score or counted ratings, and by which method. These are qualifiers of the score.
 RATINGS, RATING_REFERENCES = ("P444", "P7887"), ("P447", "P459")
 _QID = re.compile(r"Q[1-9][0-9]*")
-
-
-@dataclass
-class Report:
-    films: int = 0
-    per_range: dict[str, int] = field(default_factory=dict)
-    candidates: int = 0
-    with_chinese_label: int = 0
-    # Looked at and not taken, by reason.
-    rejected: dict[str, int] = field(default_factory=dict)
-    missing: list[str] = field(default_factory=list)
-    # Merged into another entry since: the id that is kept, and the one that it leads to.
-    redirected: dict[str, str] = field(default_factory=dict)
-    # The same film as another one in the file, so it has no line of its own.
-    duplicates: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -96,8 +97,8 @@ class Checkpoint:
     """The answers so far, one per line. Only one run can have it open."""
 
     def __init__(self, path: Path, selection: Selection, now: Callable[[], datetime]):
-        self._now, self._places, self.reused = now, {}, 0
-        self._path = path
+        self._now, self._places, self._path = now, {}, path
+        self.attempts: list[dict[str, Any]] = []  # Those of earlier runs too.
         self._file: BinaryIO = path.open("r+b" if path.exists() else "x+b")
         try:
             _lock(self._file)
@@ -121,6 +122,8 @@ class Checkpoint:
                 entry = json.loads(line)
                 if header is None:
                     header = entry
+                elif "attempt" in entry:
+                    self.attempts.append(entry["attempt"])
                 else:
                     self._places[_key(entry["request"])] = place
             except (ValueError, KeyError, TypeError):
@@ -144,12 +147,24 @@ class Checkpoint:
     def ask(self, request: dict[str, Any], fetch: Callable[[Callable[[Any], bytes]], bytes]) -> dict[str, Any]:
         """The entry for a request: from the file, or by asking. Only an answer that was understood gets in."""
         key = _key(request)
-        if key in self._places:
-            self.reused += 1
-        else:
+        if key not in self._places:
             self._append(fetch(lambda answer: _encode({"request": request, "retrieved_at": _text(self._now()),
                                                        "answer": answer})), key)
         return self.read(key)
+
+    def note(self, attempt: dict[str, Any]) -> None:
+        self.attempts.append({"at": _text(self._now()), **attempt})
+        self._append(_encode({"attempt": self.attempts[-1]}))
+
+    def requests(self) -> dict[str, Any]:
+        """What the whole acquisition asked for, however often it was interrupted."""
+        hosts = {}
+        for host in sorted({a["host"] for a in self.attempts}):
+            seconds = [a["seconds"] for a in self.attempts if a["host"] == host]
+            hosts[host] = {"requests": len(seconds), "seconds": round(sum(seconds), 1), "slowest": max(seconds)}
+        return {"total": len(self.attempts), "retries": len(self.attempts) - len(self._places),
+                "failed": dict(Counter(a["problem"] for a in self.attempts if a["problem"])),
+                "bytes": sum(a["bytes"] for a in self.attempts), "hosts": hosts}
 
     def read(self, key: str) -> dict[str, Any]:
         self._file.seek(self._places[key])
@@ -172,150 +187,232 @@ class Run:
         self.selection, self.checkpoint, self.client, self.log = selection, checkpoint, client, log
         self.report = Report()
         self.classes: dict[str, str | None] = {}
+        self._pornographic: set[str] = set()  # The classes, with everything below them.
         self._ids: dict[str, str] = {}  # Every id that is taken, also as the target of a redirect, and by which film.
         self._gone: set[str] = set()
+        self._span = selection.years_per_query
+        self._avoid = set(selection.avoid)
         self._films: list[tuple[str, str]] = []  # The id of a film, and the request that it was in the answer to.
+        self._topics: dict[str, list[tuple[str, str]]] = {}  # The genres and subjects of each film.
         self._names: set[str] = set()
         self._languages: set[str] = set()
 
     # What is asked for.
 
-    def _query(self, request: dict[str, Any], query: str) -> list[str]:
-        url = f"{SPARQL}?{urlencode({'query': query})}"
-        return self.checkpoint.ask(request, lambda encode: self.client.get(
-            url, lambda data: encode(_found(data, request, self.selection.page_size)), "application/sparql-results+json"))["answer"]
+    def _query(self, request: dict[str, Any], query: str, what: str, other: str | None = None,
+               patience: int | None = None) -> list[tuple[str, Any]] | None:
+        """Each id with the other value of its line. None if this is too much for the server, now or in an
+        earlier run: the answer is remembered, so that nobody waits for the same failure again."""
+        def fetch(encode: Callable[[Any], bytes]) -> bytes:
+            try:
+                return self.client.get(f"{SPARQL}?{urlencode({'query': query})}",
+                                       lambda data: encode(_found(data, request, other, self.selection.page_size)),
+                                       "application/sparql-results+json", what=what, patience=patience)
+            except TooMuch:
+                return encode(None)
+        return self.checkpoint.ask(request, fetch)["answer"]
 
-    def _entities(self, ids: list[str], props: str, trim: Callable[[dict[str, Any]], Any]
-                  ) -> Iterator[tuple[str, Any, str]]:
-        """Each id with what is known about it, or None if there is no such entry, and the key of the request."""
-        request = {"ids": ids, "props": props, "languages": list(self.selection.languages)}
+    def _entities(self, ids: list[str], props: str, trim: Callable[[dict[str, Any]], Any], what: str,
+                  languages: tuple[str, ...] = ()) -> Iterator[tuple[str, Any, str]]:
+        """Each id with what is known about it, or None if there is no such entry, and the key of the request.
+        Names come in all languages unless some are given."""
+        request = {"ids": ids, "props": props, "languages": list(languages)}
         url = f"{API}?" + urlencode({
             "action": "wbgetentities", "format": "json", "ids": "|".join(ids), "props": props,
-            "languages": "|".join(self.selection.languages), "redirects": "yes", "maxlag": MAX_LAG})
+            **({"languages": "|".join(languages)} if languages else {}), "redirects": "yes", "maxlag": MAX_LAG})
         answer = self.checkpoint.ask(request, lambda encode: self.client.get(
-            url, lambda data: encode(_by_id(data, ids, trim))))["answer"]
+            url, lambda data: encode(_by_id(data, ids, trim)), what=what))["answer"]
         key = _key(request)
         yield from ((qid, answer[qid], key) for qid in ids if qid in answer)
         # The API leaves out what would make an answer too large. Two ids may also lead to the same entry.
         if rest := [qid for qid in ids if qid not in answer]:
             half = len(rest) if len(rest) < len(ids) else (len(rest) + 1) // 2
             for part in filter(None, (rest[:half], rest[half:])):
-                yield from self._entities(part, props, trim)
+                yield from self._entities(part, props, trim, what, languages)
 
     # The steps.
 
     def excluded_classes(self) -> set[str]:
         """With everything below them. Also makes sure that the ids mean what somebody thinks they mean."""
-        wanted = [*self.selection.include, *self.selection.exclude]
-        for qid, found, _ in self._entities(wanted, "labels", lambda entity: {"id": entity["id"], **self._labels(entity)}):
+        chosen = self.selection
+        wanted = [*chosen.include, *chosen.exclude, *chosen.pornographic]
+        for qid, found, _ in self._entities(wanted, "labels", lambda entity: {"id": entity["id"], **self._labels(entity)},
+                                            "classes", chosen.languages):
             if found is None or found["id"] != qid:
                 raise Stopped(f"there is no class {qid}" if found is None else f"class {qid} is now {found['id']}")
             self.classes[qid] = next((found["labels"][code]["value"] for code in ("en", "mul", *found["labels"])
                                       if code in found["labels"]), None)
+        for qid in chosen.pornographic:
+            if "porn" not in (self.classes[qid] or "").lower():  # Then the filter would let everything through.
+                raise Stopped(f"class {qid} should be about pornography, and is called {self.classes[qid]}")
         self.log("classes: " + ", ".join(f"{qid} {name}" for qid, name in self.classes.items()))
-        if not self.selection.exclude:
-            return set()
-        found = {*self.selection.exclude, *self._query({"subclasses": list(self.selection.exclude)},
-                                                       subclasses_query(self.selection.exclude))}
-        if both := found & set(self.selection.include):
+        roots = [*chosen.exclude, *chosen.pornographic]
+        below = self._query({"subclasses": roots}, subclasses_query(roots), "subclasses", "root")
+        self._pornographic = {*chosen.pornographic, *(qid for qid, root in below if root in chosen.pornographic)}
+        excluded = {*chosen.exclude, *(qid for qid, root in below if root in chosen.exclude)}
+        if both := (excluded | self._pornographic) & set(chosen.include):
             raise Stopped(f"{', '.join(sorted(both))} is included, and below an excluded class")
-        return found
+        return excluded
 
-    def candidates(self, first: int, last: int, seen: set[str]) -> list[str]:
-        """All films with a release date in these years, except those that an earlier year had already."""
-        new: set[str] = set()
-        for year in range(first, last + 1):
-            after = 0
-            while True:
-                page = self._query({"year": year, "after": after}, candidates_query(self.selection, year, after))
-                new.update(page)
-                if len(page) < self.selection.page_size:
+    def candidates(self) -> list[tuple[Stratum, list[str]]]:
+        """Of every stratum, in their order. A film with several release dates counts where it is found first."""
+        strata, seen, found = self.selection.strata(), set(), []
+        parts = strata if not self.selection.visibility else [Stratum("all", self.selection.years)]
+        for part in parts:
+            new = {}
+            for first, last in part.years:
+                for qid, pages in self._released_in(first, last):
+                    if qid not in seen:
+                        new[qid] = pages
+            seen |= new.keys()
+            found.append(new)
+        if self.selection.visibility:
+            everything, = found
+            found = [[qid for qid, pages in everything.items() if within(pages, stratum.pages)] for stratum in strata]
+        for stratum, ids in zip(strata, found):
+            self.log(f"{stratum.name}: {len(ids)} candidates")
+        return [(stratum, self.selection.in_order(ids)) for stratum, ids in zip(strata, found)]
+
+    def _released_in(self, first: int, last: int) -> Iterator[tuple[str, int | None]]:
+        """Asks about several years at once. If that is too much for the server, it is half as many from then on."""
+        while first <= last:
+            end = min(first + self._span - 1, last)
+            if (found := self._pages(first, end)) is None:
+                self._span = (end - first + 2) // 2
+                self.log(f"{first}-{end}: too much at once, going on with {self._span} years")
+                continue
+            yield from found
+            first = end + 1
+
+    def _pages(self, first: int, last: int) -> list[tuple[str, int | None]] | None:
+        found, after = [], 0
+        while True:
+            page = self._query({"years": [first, last], "after": after}, candidates_query(self.selection, first, last, after),
+                               f"candidates {first}-{last}", "pages" if self.selection.visibility else None,
+                               PATIENCE if first < last else None)
+            if page is None:
+                return None
+            found += page
+            if len(page) < self.selection.page_size:
+                return found
+            after = int(page[-1][0][1:])
+
+    def _take(self, wanted: int, stream: _Stream) -> int:
+        """Goes on with a stratum until it has supplied so many more films, or has no others."""
+        tally, before = stream.tally, stream.tally.films
+        while (lacking := wanted - (tally.films - before)) > 0:
+            if not stream.fetched:
+                # As many as it will probably take, going by those of this stratum that were looked at so far.
+                size = ceil(lacking * (tally.looked_at + 1) / (tally.films + 1))
+                batch = list(islice(filter(self._is_new, stream.ids), min(BATCH, size)))
+                if not batch:
                     break
-                after = int(page[-1][1:])
-        new -= seen
-        seen |= new
-        self.report.candidates += len(new)
-        self.log(f"{first}-{last}: {len(new)} candidates")
-        return self.selection.in_order(new)
-
-    def _take(self, ids: Iterable[str], check: Callable[[dict[str, Any]], str | None]) -> Iterator[str]:
-        """Fetches films in batches and yields those that are kept, for as long as somebody asks for more."""
-        remaining = filter(self._is_new, ids)
-        while batch := list(islice(remaining, BATCH)):
-            # All of the batch first: the order in which the answers come must not decide which film is kept.
-            answers = {qid: (entity, key) for qid, entity, key in
-                       self._entities(batch, "info|labels|aliases|claims|sitelinks", self._film)}
-            for qid in batch:
-                entity, key = answers[qid]
-                if entity is None:
-                    self.report.missing.append(qid)
-                    self._gone.add(qid)
-                elif problem := check(entity):
-                    self.report.rejected[problem] = self.report.rejected.get(problem, 0) + 1
-                elif other := self._ids.get(entity["id"]) or self._ids.get(qid):
-                    self.report.duplicates[qid] = other
-                else:
-                    self._keep(qid, entity, key)
-                    yield qid
+                self.report.fetched += len(batch)
+                # The order in which the answers come must not decide which film is kept.
+                answers = {qid: (entity, key) for qid, entity, key in
+                           self._entities(batch, "info|labels|aliases|claims|sitelinks", self._film, "films")}
+                stream.fetched.extend((qid, *answers[qid]) for qid in batch)
+            qid, entity, key = stream.fetched.popleft()
+            tally.looked_at += 1
+            if problem := self._problem(qid, entity, stream.check):
+                tally.rejected[problem] = tally.rejected.get(problem, 0) + 1
+            else:
+                tally.films += 1
+                self._keep(qid, entity, key)
+        return tally.films - before
 
     def _is_new(self, qid: str) -> bool:
         if (other := self._ids.get(qid, qid)) != qid:
             self.report.duplicates[qid] = other
-        return qid not in self._ids and qid not in self._gone
+        return qid not in self._ids and qid not in self._gone and qid not in self._avoid
+
+    def _problem(self, qid: str, entity: dict[str, Any] | None, check: Callable[[dict[str, Any]], str | None]) -> str | None:
+        if entity is None:
+            self.report.missing.append(qid)
+            self._gone.add(qid)
+            return "deleted"
+        if problem := check(entity):
+            if problem == "pornographic":
+                self.report.pornographic[qid] = pornographic(entity, self._pornographic)
+            return problem
+        if other := self._ids.get(entity["id"]) or self._ids.get(qid):
+            self.report.duplicates[qid] = other
+            return "duplicate"
+        return "in_another_file" if entity["id"] in self._avoid else None
 
     def _keep(self, qid: str, entity: dict[str, Any], key: str) -> None:
         self._ids[qid] = self._ids[entity["id"]] = qid
         self._films.append((qid, key))
-        self.report.films += 1
-        self.report.with_chinese_label += has_chinese_label(entity)
+        self.report.describe(entity, self.selection.as_of)
         if entity["id"] != qid:
             self.report.redirected[qid] = entity["id"]
+        # Only a film from an earlier file can be one. Somebody may have liked it, so a person decides.
+        if found := pornographic(entity, self._pornographic):
+            self.report.review[qid] = found
+        self._topics[qid] = [(name, topic) for name in ("P136", "P921") for topic in stated(entity, name)]
         names, languages = references(entity)
         self._names |= names
         self._languages |= languages
 
     def select(self) -> None:
-        for _ in self._take(self.selection.previous, lambda entity: None):
-            pass
-        if self.selection.previous:
-            self.report.per_range["previous"] = self.report.films
-            self.log(f"{self.report.films} of {len(self.selection.previous)} previous films are still there")
-        if not self.selection.count:
-            return
-        excluded, seen, streams = self.excluded_classes(), set(), {}
+        chosen, report = self.selection, self.report
+        excluded = self.excluded_classes()
+        if chosen.previous:
+            earlier = _Stream(iter(chosen.previous), lambda entity: None, Tally(len(chosen.previous)))
+            report.strata["previous"] = earlier.tally
+            self._take(len(chosen.previous), earlier)
+            self.log(f"{report.films} of {len(chosen.previous)} previous films are still there")
 
-        def check(entity: dict[str, Any]) -> str | None:
-            try:
-                return why_not(entity, self.selection, excluded)
-            except (KeyError, TypeError, ValueError, AttributeError):
-                return "unexpected_structure"
+        def checking(stratum: Stratum) -> Callable[[dict[str, Any]], str | None]:
+            def check(entity: dict[str, Any]) -> str | None:
+                try:
+                    return why_not(entity, chosen, stratum, excluded, self._pornographic)
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    return "unexpected_structure"
+            return check
 
-        for first, last in self.selection.years:
-            streams[f"{first}-{last}"] = self._take(self.candidates(first, last, seen), check)
-        # Equal shares. What a range cannot supply is shared among the others.
-        while (lacking := self.selection.count - self.report.films) and streams:
+        streams = {}
+        for stratum, ids in self.candidates():
+            streams[stratum.name] = _Stream(iter(ids), checking(stratum), Tally(len(ids)))
+            report.strata[stratum.name] = streams[stratum.name].tally
+            report.candidates += len(ids)
+        # Equal shares. What a stratum cannot supply is shared among the others.
+        while (lacking := max(0, chosen.count - report.films)) and streams:
             share, extra = divmod(lacking, len(streams))
             for number, (name, stream) in enumerate(list(streams.items())):
                 wanted = share + (number < extra)
-                got = sum(1 for _ in islice(stream, wanted))
-                self.report.per_range[name] = self.report.per_range.get(name, 0) + got
-                self.log(f"{name}: {self.report.per_range[name]} films, {self.report.films} in total")
+                got = self._take(wanted, stream)
+                self.log(f"{name}: {stream.tally.films} films, {report.films} in total")
                 if got < wanted:
                     del streams[name]
+        report.finish()
         if lacking:
-            raise Stopped(f"only {self.report.films} films qualify, not {self.selection.count}. "
+            raise Stopped(f"only {report.films} films qualify, not {chosen.count}. "
                           "Delete the checkpoint, and ask for fewer films or for more years")
 
     def names(self) -> dict[str, Any]:
         """The names of everything that the films refer to, and the codes of the languages."""
         found = {}
-        for ids, props, trim in ((self._languages, "labels|claims", self._language),
-                                 (self._names - self._languages, "labels", self._labels)):
+        for ids, props, trim, what in ((self._languages, "labels|claims", self._language, "languages"),
+                                       (self._names - self._languages, "labels", self._labels, "names")):
             queue = iter(sorted(ids, key=lambda qid: int(qid[1:])))
             while batch := list(islice(queue, BATCH)):
-                found |= {qid: entity for qid, entity, _ in self._entities(batch, props, trim) if entity is not None}
+                found |= {qid: entity for qid, entity, _ in self._entities(batch, props, trim, what, self.selection.languages)
+                          if entity is not None}
                 self.log(f"names: {len(found)}")
         return found
+
+    def mark_sensitive(self, names: dict[str, Any]) -> None:
+        unchecked = set()
+        for qid, topics in self._topics.items():
+            for property_, topic in topics:
+                labels = names.get(topic, {}).get("labels", {})
+                name = next((labels[code]["value"] for code in ("en", "mul") if code in labels), None)
+                if name is None:
+                    unchecked.add(topic)
+                elif is_sensitive(name, self.selection.sensitive):
+                    self.report.review.setdefault(qid, []).append(f"{property_} {topic} {name}")
+        self.report.unchecked_topics = sorted(unchecked, key=lambda qid: int(qid[1:]))
 
     def rows(self, names: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """In the order in which the films were taken. Only one answer is in memory at a time."""
@@ -328,14 +425,14 @@ class Run:
                    "referenced": {other: names[other] for other in set().union(*references(entity)) if other in names},
                    "provenance": {"snapshot": self.selection.snapshot, "retrieved_at": entry["retrieved_at"],
                                   "url": f"https://www.wikidata.org/wiki/{entity['id']}", "license": "CC0-1.0",
-                                  "revision": str(entity["lastrevid"])}}
+                                  "revision": str(entity["lastrevid"]),
+                                  # The adapter copies this, and approving a whole source then leaves the film out.
+                                  **({"review": self.report.review[qid]} if qid in self.report.review else {})}}
 
     # Which parts of an entry are kept.
 
     def _labels(self, entity: dict[str, Any]) -> dict[str, Any]:
-        labels = _object(entity, "labels")
-        if not all(isinstance(label, dict) and isinstance(label.get("value"), str) for label in labels.values()):
-            raise Unusable("labels of another form than expected")
+        labels = _named(entity)
         return {"labels": {code: labels[code] for code in self.selection.languages if code in labels}}
 
     def _language(self, entity: dict[str, Any]) -> dict[str, Any]:
@@ -343,17 +440,25 @@ class Run:
         return self._labels(entity) | {"claims": {name: claims[name] for name in CODES if name in claims}}
 
     def _film(self, entity: dict[str, Any]) -> dict[str, Any]:
-        """Claims and sitelinks as received. Of the labels and aliases, only those in the languages asked for."""
-        aliases, claims = _object(entity, "aliases"), _object(entity, "claims")
-        film = {**{name: entity.get(name) for name in ("id", "type", "lastrevid", "modified")}, **self._labels(entity),
-                "aliases": {code: aliases[code] for code in self.selection.languages if code in aliases},
-                "claims": claims, "sitelinks": _object(entity, "sitelinks")}
+        """Everything as received except the descriptions. Titles stay in all languages: many films have none in
+        Chinese or English, and which one to show is for the adapter to decide."""
+        claims = _object(entity, "claims")
+        film = {**{name: entity.get(name) for name in ("id", "type", "lastrevid", "modified")}, "labels": _named(entity),
+                "aliases": _object(entity, "aliases"), "claims": claims, "sitelinks": _object(entity, "sitelinks")}
         if not (isinstance(film["id"], str) and _QID.fullmatch(film["id"]) and film["type"] == "item"
                 and type(film["lastrevid"]) is int and isinstance(film["modified"], str)
                 and all(isinstance(claim, dict) and isinstance(claim.get("mainsnak"), dict)
                         for some in claims.values() for claim in some)):
             raise Unusable("an entry of another form than expected")
         return film
+
+
+class _Stream:
+    """The films of a stratum, in the order in which they are looked at."""
+
+    def __init__(self, ids: Iterator[str], check: Callable[[dict[str, Any]], str | None], tally: Tally):
+        self.ids, self.check, self.tally = ids, check, tally
+        self.fetched: deque[tuple[str, dict[str, Any] | None, str]] = deque()  # And not looked at yet.
 
 
 def acquire(selection: Selection, output: Path, client: Client, *,
@@ -366,9 +471,11 @@ def acquire(selection: Selection, output: Path, client: Client, *,
     checkpoint = Checkpoint(paths.checkpoint, selection, now)
     try:
         paths.check()  # Again: until now another run could have finished it.
+        client.note = checkpoint.note
         run = Run(selection, checkpoint, client, log)
         run.select()
         names = run.names()
+        run.mark_sensitive(names)
         digest, size = hashlib.sha256(), 0
         with paths.unfinished.open("wb") as file:
             for row in run.rows(names):
@@ -380,8 +487,9 @@ def acquire(selection: Selection, output: Path, client: Client, *,
         manifest = {
             "schema_version": 1, "file": output.name, "films": run.report.films, "bytes": size,
             "sha256": digest.hexdigest(), "snapshot": selection.snapshot, "started_at": _text(checkpoint.started_at),
-            "finished_at": _text(now()), "selection": {**chosen, "previous": len(chosen["previous"])},
-            "classes": run.classes, "report": asdict(run.report)}
+            "finished_at": _text(now()), "classes": run.classes,
+            "selection": {**chosen, **{name: len(chosen[name]) for name in ("previous", "avoid")}},
+            "report": asdict(run.report), "requests": {**checkpoint.requests(), "log": checkpoint.attempts}}
         _verify(paths.unfinished, manifest)
         with paths.manifest.open("wb") as file:
             file.write(json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
@@ -451,6 +559,13 @@ def _target(snak: dict[str, Any]) -> str | None:
     return found if isinstance(found, str) and _QID.fullmatch(found) else None
 
 
+def _named(entity: dict[str, Any]) -> dict[str, Any]:
+    labels = _object(entity, "labels")
+    if not all(isinstance(label, dict) and isinstance(label.get("value"), str) for label in labels.values()):
+        raise Unusable("labels of another form than expected")
+    return labels
+
+
 def _object(entity: dict[str, Any], name: str) -> dict[str, Any]:
     """The API writes an empty object as an empty list."""
     found = entity.get(name)
@@ -479,19 +594,24 @@ def _by_id(data: dict[str, Any], ids: list[str], trim: Callable[[dict[str, Any]]
     return {qid: None if "missing" in entity else trim(entity) for qid, entity in found.items()}
 
 
-def _found(data: dict[str, Any], request: dict[str, Any], page_size: int) -> list[str]:
+def _found(data: dict[str, Any], request: dict[str, Any], other: str | None, page_size: int) -> list[tuple[str, Any]]:
+    """The entries of a query result, each with the other value: the class it is below, or its number of pages."""
     try:
-        found = data["results"]["bindings"]
-        ids = [item_id(row["item"]["value"]) for row in found] if isinstance(found, list) else [None]
-    except (KeyError, TypeError):
+        rows = data["results"]["bindings"]
+        if not isinstance(rows, list):
+            raise TypeError
+        read = {None: lambda row: None, "root": lambda row: item_id(row["root"]["value"]),
+                "pages": lambda row: int(row["pages"]["value"])}[other]
+        found = [(item_id(row["item"]["value"]), read(row)) for row in rows]
+    except (KeyError, TypeError, ValueError):
         raise Unusable("no query result") from None
-    if None in ids:
+    if any(qid is None for qid, _ in found):
         raise Unusable("a query result that is not an entry")
     if "after" in request:
-        numbers = [request["after"], *(int(qid[1:]) for qid in ids)]
-        if len(ids) > page_size or any(a >= b for a, b in zip(numbers, numbers[1:])):
+        numbers = [request["after"], *(int(qid[1:]) for qid, _ in found)]
+        if len(found) > page_size or any(a >= b for a, b in zip(numbers, numbers[1:])):
             raise Unusable("a page that is not the one that was asked for")
-    return ids
+    return found
 
 
 def _key(request: dict[str, Any]) -> str:

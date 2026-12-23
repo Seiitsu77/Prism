@@ -5,7 +5,8 @@
 - **输入**：[取数命令](wikidata-acquisition.md)写出的 `entities.jsonl`，每行一部电影。
 - **输出**：`catalog.jsonl`（作品记录）和 `presentations.jsonl`（展示资料），由后端导入。
 - `Media`、`to_database_record()` 和 `normalize(row, *, snapshot)` 都**不需要改动**，已有测试锁定。
-- 取数命令已完成，但还没有联网取过真实数据，也没有登记 Wikidata 的许可。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
+- 取数命令已完成，并经批准[试取过 5 部](wikidata-acquisition.md#五部试取)。500 部试运行还没有批准，Wikidata 的许可也没有登记。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
+- **2026-12-22 更新**：片名保留全部语言，语言条目增加 `P424`，来源信息可能带有 `review`，[片名规则](#片名怎样选)改写。都是只增加内容，外层格式仍是版本 1。
 
 格式依据：[Wikibase JSON 说明](https://doc.wikimedia.org/Wikibase/master/php/docs_topics_json.html)、[`wbgetentities` 说明](https://www.wikidata.org/w/api.php?action=help&modules=wbgetentities)和[电影属性表](https://www.wikidata.org/wiki/Wikidata:WikiProject_Movies/Properties)，查阅于 2026-12-22。
 
@@ -91,9 +92,10 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 |---|---|
 | `schema_version` | 外层格式的版本，整数 1 |
 | `item_id` | **用来组成作品键的编号** |
-| `entity` | `wbgetentities` 返回的条目，只有上例中的八个键，每个都在。`claims` 和 `sitelinks` 不裁剪，限定词、等级、引用和顺序都保留；标签和别名默认只保留中文各变体、`mul` 和 `en`；不含 `descriptions` |
-| `referenced` | 按编号索引的相关条目，见[下表](#相关条目)。有 `labels`，语言条目另有 `claims`，只含 `P305`、`P218`。取不到的编号不出现 |
-| `provenance` | 来源信息，**原样抄进两份输出** |
+| `entity` | `wbgetentities` 返回的条目，只有上例中的八个键，每个都在。`claims` 和 `sitelinks` 不裁剪，限定词、等级、引用和顺序都保留；**标签和别名保留全部语言**；不含 `descriptions` |
+| `referenced` | 按编号索引的相关条目，见[下表](#相关条目)。有 `labels`，默认只保留中文各变体、`mul` 和 `en`。语言条目另有 `claims`，只含 `P305`、`P218`、`P424`，没有的不出现。取不到的编号不出现 |
+| `provenance` | 来源信息，**原样抄进两份输出**，包括下面的 `review` |
+| `provenance.review` | **不一定有。** 需要人工复核的原因，文本列表，例如 `["P921 Q900601 suicide"]`。后端靠它阻止这部作品随批量审核上线，所以不能丢掉 |
 
 取数程序保证：
 
@@ -101,6 +103,8 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 - 新选的每一行都已确认是上映过的电影，转换程序不需要判断子类关系。用 `--previous` 保留的旧作品不再核对，条目可能已经改变。
 - **条目被合并后，`item_id` 仍是我们以前用的编号**，`entity.id` 才是新编号。两者可能不同，所以作品键只能用 `item_id`。
 - 已删除的条目不会出现，列在取数清单的 `missing` 里。
+- 明确的色情片不会出现，除非是 `--previous` 保留的旧作品，那时一定带有 `review`。
+- **不保证有中文或英文片名。** 可能只有其他语言的标签，只有 `P1476`，或两者都没有。
 
 ### 相关条目
 
@@ -123,9 +127,46 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 | `snaktype` 为 `somevalue` 或 `novalue` | 没有 `datavalue`，按未知处理 |
 | 时间 `+2019-00-00T00:00:00Z` | 月和日可以是 `00`，`date.fromisoformat` 会报错，所以现有的 `_year` 不能直接用。只取年份，`precision` 小于 9 时按未知处理 |
 | 数量 `"+6210"` | 是带符号的小数文本，不是数字，要按 `unit` 换算 |
-| 评分 `P444` | 是文本，如 `"87%"` 或 `"7.4/10"`，不同来源不能直接比较。来源、方法和时间在限定词里 |
+| 评分 `P444` | 是文本，如 `"87%"` 或 `"7.4/10"`，不同来源不能直接比较。**小数点可能是逗号**，如 `"2,5/5"`。来源、方法和时间在限定词里，试取的 5 部都没有方法和时间 |
+| 评分声明的引用 | 引用里的 `P813` 是查阅日期，不是评分日期 |
 | 语言代码 | 标签用 `zh-hans`、`mul` 这类小写代码，不是 BCP 47 的大小写 |
 | [`mul`](https://www.wikidata.org/wiki/Help:Default_values_for_labels_and_aliases) | “多语言默认值”。人名常常只有它，没有 `zh` 或 `en` |
+
+### 片名怎样选
+
+**原则：不因为没有中文或英文片名就丢掉作品，不翻译，也不拼接。** 规则由推荐模块实现，后端只保证所需的内容都在输入里。
+
+推荐模块已在 `feature/recommendation`（`4f4c5c2`，`wikidata-movie-2`，尚未合并）实现下面的顺序，**以它为准**，取第一个有的作为 `title`：
+
+1. 中文标签：`zh-hans`、`zh-cn`、`zh-sg`、`zh-my`、`zh`、`zh-hant`、`zh-tw`、`zh-hk`、`zh-mo`，再是其他 `zh-*`。
+2. 英文标签：`en`，再是其他 `en-*`。
+3. `original_title`，即唯一的 `P1476`。
+4. 原始语言（`P364`）的标签，先用完整代码，再用不带地区的代码。
+5. `mul` 标签。
+6. 其余语言的标签，按语言代码排序。
+
+`original_title` 只取自 `P1476`。有多个不同的值时写 `null`，但**不影响 `title`**，也不能因此丢掉作品。
+
+| 输入（都是虚构的） | `title` | `original_title` |
+|---|---|---|
+| 标签 `zh-hant` 燈塔、`en` Lighthouse，`P1476` Le Phare | 燈塔 | Le Phare |
+| 标签 `en` Lighthouse，没有 `P1476` | Lighthouse | `null` |
+| 没有标签，`P1476` 是泰卢固语 దీపం | దీపం | దీపం |
+| 只有卡纳达语标签 ದೀಪ，原始语言是卡纳达语 | ದೀಪ | `null` |
+| 标签 `kn` ದೀಪ、`fr` Phare，两种语言的 `P1476`，原始语言是卡纳达语 | ದೀಪ | `null` |
+| 只有 `mul` 标签 Phare | Phare | `null` |
+
+2026-12-22 用取数命令写出的 12 部自编电影试过这个转换程序：格式兼容，上表各行结果一致，`review` 也带到了输出里，导入程序全部接受。
+
+**请推荐模块再补三处**：
+
+| 情况 | 现在的结果 | 建议 |
+|---|---|---|
+| **没有任何标签，`P1476` 有多个不同的值** | 跳过，作品丢失 | 取语言与 `P364` 相符的那个，没有就取语言代码最靠前的。`original_title` 仍为 `null` |
+| 没有中文标签，但 `P1476` 是中文 | 显示英文标签 | 中文原名排在英文标签之前 |
+| 原始语言没有 `P305` 和 `P218`，或标签用的代码与它们不同 | 找不到原始语言的标签，用后面的规则 | 找标签时也查 `P424`，它就是标签使用的代码。`original_language` 的规则不变 |
+
+片名和 `P1476` 都没有的作品无法显示，继续跳过。取数清单的 `titles.none` 写明有多少部。
 
 ## 输出一：catalog.jsonl
 
@@ -182,14 +223,14 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | 字段 | 来自 | 要求 |
 |---|---|---|
 | `item_key` | `item_id` | `movie:wikidata:` 加编号，`Q` 大写。现有的 `_id` 只接受数字，不能直接用 |
-| `title` | 中文标签，没有则用下一行的 `original_title` | **必填**。中文依次取 `zh-hans`、`zh-cn`、`zh-sg`、`zh-my`、`zh`、`zh-hant`、`zh-tw`、`zh-hk`、`zh-mo`。都没有就不收录 |
-| `original_title` | `P1476` | 多个不同的值时写 `null` |
+| `title` | 标签和 `P1476` | **必填**，见[片名怎样选](#片名怎样选) |
+| `original_title` | `P1476` | 多个不同的值时写 `null`，作品照常收录 |
 | `alternative_titles` | 中文别名 | 可选，每项最多 200 个字符 |
 | `description` | — | 始终 `null`，Wikidata 没有剧情简介 |
 | `genres` | `P136` 的编号，经词表映射 | 只写词表里的词，每项最多 50 个字符，最多 20 项。没有映射的不写，计入报告 |
 | `themes` | 主题映射 | 同上。没有获准的依据时写 `[]` |
 | `tags` `platforms` | — | `[]`。不要把没有映射的类型名放进 `tags`，否则会被当作可筛选的词 |
-| `creators` `studios` | `P57`、`P272` 在 `referenced` 里的名字 | 按上面的中文顺序，再 `mul`、`en`。没有名字的跳过，不写编号。`studios` 每项最多 200 个字符 |
+| `creators` `studios` | `P57`、`P272` 在 `referenced` 里的名字 | 按[片名](#片名怎样选)里的中文顺序，再 `mul`、`en`。没有名字的跳过，不写编号。`studios` 每项最多 200 个字符 |
 | `minutes` | `P2047` | 正整数。秒 `Q11574`、分 `Q7727`、时 `Q25235` 换算后向上取整，其他单位按未知处理。0 按未知处理 |
 | `release_year` | `P577` | 取最早的年份 |
 | `family_id` | `P179` | 系列的编号。多个不同的值时写 `null` |
@@ -264,12 +305,14 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | 结果 | 何时 | `ml.ingest` 的计数 |
 |---|---|---|
 | `Media` | 正常 | `accepted` |
-| `None` | 记录没有错，但不收录，例如没有可用的片名 | `skipped` |
+| `None` | 记录没有错，但不收录，例如没有任何可用的片名 | `skipped` |
 | `ValueError` | 结构不对，例如缺少 `item_id` 或 `entity`，或 `provenance.snapshot` 与参数 `snapshot` 不同 | `malformed`，退出码 1 |
 
 个别字段有问题时，该字段按未知处理，不要丢掉整部作品。
 
 ### `ml/ingest.py` 需要补充两处
+
+推荐模块已在 `feature/recommendation` 完成（`--output-dir` 和 `--vocabulary`），合并后本节即可删去。
 
 现在的命令直接打印 `to_database_record()`，而且只有一个输出：
 
@@ -320,14 +363,15 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 
 | 阻碍 | 影响 | 由谁解决 |
 |---|---|---|
-| 没有 `WikidataMovieAdapter`、词表和 `ml/ingest.py` 的两处补充 | 没有可导入的文件 | 推荐模块 |
-| 取数命令已完成，但没有联网运行过 | 没有真实的 `entities.jsonl`。**不影响转换程序开工**，它可以用自编记录开发 | 产品负责人同意后由后端执行 |
-| 没有项目联系地址 | 不能向 Wikimedia 发第一个请求 | 产品或部署负责人 |
-| 选片条件有了默认值，还没有确认：是否要求中文片名，成人影片如何处理 | 可能取到不想展示的电影，见[试运行之前](wikidata-acquisition.md#500-部试运行之前) | 产品负责人 |
+| `WikidataMovieAdapter` 和 `ml/ingest.py` 的补充已在 `feature/recommendation` 完成，**还没有合并** | 主分支上没有可导入的文件 | 推荐模块提交，负责人合并 |
+| [片名规则还差三处](#片名怎样选) | 少数作品会被丢掉，或显示英文名而不是中文名 | 推荐模块 |
+| 词表里的真实编号还没有人工核对。目前 4 个类型和 3 个主题只是候选，不会生效 | 真实电影的 `genres` 和 `themes` 全部为空 | 推荐模块准备，由人审核 |
+| 500 部试运行没有批准 | 只有 5 部真实数据，看不出覆盖率。**不影响转换程序开发** | 产品负责人，见[试运行之前](wikidata-acquisition.md#500-部试运行之前) |
+| 带 `review` 标记的作品由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
 | Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
 | 没有核实过的质量先验 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
 | `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |
 | 前端的可选主题只有“心理博弈” | 用户在界面上选不到真实电影的类型 | 前端，需要先有词表 |
 
-第一项解决后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。
+第一项合并后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。

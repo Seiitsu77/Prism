@@ -67,8 +67,9 @@ def approve(engine: Engine, *, basis: str, source: str | None = None, snapshot: 
     Every approval decides anew what the texts may be used for. By default neither for semantic
     search nor, with `allow_export`, by a program outside that computes vectors from them.
 
-    Items that cannot be served are refused one by one. So are items that were withdrawn earlier,
-    unless they are named in `items`: approving a whole source must not undo a takedown.
+    Items that cannot be served are refused one by one. So are items that were withdrawn earlier, and
+    those that their source marks for a closer look (`review` in the provenance), unless they are named
+    in `items`: approving a whole source must neither undo a takedown nor pass over such a mark.
 
     Raises NotPermitted, and approves nothing, if a source may not be used in the way that is asked for.
     """
@@ -106,6 +107,10 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
             if (row.served_record, row.served_fields, row.served_hash, row.served_export) == (
                     row.record, fields, entry["semantic_hash"], allow_export):
                 unchanged += 1
+                continue
+            if not restore and (marks := (row.record["provenance"] or {}).get("review")):
+                reasons = "; ".join(map(str, marks)) if isinstance(marks, list) else str(marks)
+                refused.append(Refused(row.item_key, f"to be looked at first ({reasons[:200]}); name it to approve it"))
                 continue
             entries.append(entry)
             if row.served_record is not None:

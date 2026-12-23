@@ -1,7 +1,8 @@
 """Which films to fetch: the queries that find candidates, and the check of each one that was fetched.
 
-Nothing here looks at how popular a film is. The candidates of a range of years are put into an order that
-depends only on the seed and on their ids, and the first ones that pass the check are taken.
+The candidates are divided into strata, by the years of their release or by how many Wikimedia projects have a
+page about them. Those of a stratum are put into an order that depends only on the seed and on their ids, and
+the first ones that pass the check are taken.
 """
 from __future__ import annotations
 
@@ -15,12 +16,35 @@ from typing import Any
 CHINESE = ("zh-hans", "zh-cn", "zh-sg", "zh-my", "zh", "zh-hant", "zh-tw", "zh-hk", "zh-mo")
 FILM = ("Q11424", "Q24869", "Q29168811")  # Film, feature film, animated feature film.
 NOT_A_FEATURE = ("Q24862", "Q506240", "Q21191270")  # Short film, television film, television series episode.
+# Pornographic film, pornography. No setting turns this off.
+PORNOGRAPHIC = ("Q185529", "Q291")
+# A subject or genre whose English name has a word that begins like this is shown to a person before the public
+# sees the film. It is not a reason to leave the film out.
+SENSITIVE = ("child abuse", "child grooming", "child molest", "child pornography", "child sexual", "erotic", "hentai",
+             "human trafficking", "incest", "paedophil", "pedophil", "porn", "rape", "self-harm", "sex trafficking",
+             "sexual abuse", "sexual assault", "sexual exploitation", "sexual harassment", "sexual slavery",
+             "sexual violence", "suicid", "torture")
+# How many Wikimedia projects have a page: from, to. Nearly all of these pages are Wikipedia articles.
+VISIBILITY = ((0, 0), (1, 2), (3, 9), (10, 29), (30, None))
+# These end in "wiki" like the Wikipedias, and are none.
+_NO_WIKIPEDIA = frozenset(("commonswiki", "wikidatawiki", "specieswiki", "metawiki", "mediawikiwiki", "sourceswiki",
+                           "incubatorwiki", "foundationwiki", "outreachwiki", "wikimaniawiki", "wikifunctionswiki"))
 _SECONDS = {"Q11574": 1, "Q7727": 60, "Q25235": 3600}  # Second, minute, hour.
 _ENTITY = "http://www.wikidata.org/entity/"
 _PREFIXES = """PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX wikibase: <http://wikiba.se/ontology#>
 """
+
+Band = tuple[int, "int | None"]  # The last one of a visibility stratum can be open.
+
+
+@dataclass(frozen=True)
+class Stratum:
+    name: str
+    years: tuple[tuple[int, int], ...]
+    pages: Band | None = None
 
 
 @dataclass(frozen=True)
@@ -36,10 +60,19 @@ class Selection:
     min_minutes: int = 40
     require_chinese: bool = False
     require_properties: tuple[str, ...] = ()
+    # Of the names of people, genres and so on. The titles of the films are kept in all languages.
     languages: tuple[str, ...] = (*CHINESE, "mul", "en")
-    page_size: int = 5000
+    pornographic: tuple[str, ...] = PORNOGRAPHIC
+    sensitive: tuple[str, ...] = SENSITIVE
+    # Without these, every range of years is a stratum. With them, each of these is one, over all the years.
+    visibility: tuple[Band, ...] = ()
+    # These two only decide how many requests it takes, not which films are found.
+    years_per_query: int = 10
+    page_size: int = 50_000
     # Ids that an earlier file used. They are fetched first, and keep their ids whatever became of them.
     previous: tuple[str, ...] = ()
+    # Ids that must not get into this file, because they are in another one.
+    avoid: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name, valid, rule in (
@@ -51,14 +84,22 @@ class Selection:
             ("years", all(a[1] < b[0] for a, b in zip(self.years, self.years[1:])), "in order, without overlaps"),
             ("include", self.include, "at least one class"),
             ("include", not set(self.include) & set(self.exclude), "none that is excluded too"),
-            ("exclude", len(self.include) + len(self.exclude) <= 50, "at most 50 classes, those of include counted too"),
+            ("exclude", len(self.include) + len(self.exclude) + len(self.pornographic) <= 50,
+             "fewer classes, at most 50 with all others"),
+            ("visibility", all(0 <= a and (b is None or a <= b) for a, b in self.visibility), "ranges like 1-2 or 30-"),
+            ("visibility", all(a[1] is not None and a[1] < b[0] for a, b in zip(self.visibility, self.visibility[1:])),
+             "in order, without overlaps"),
+            ("years_per_query", self.years_per_query >= 1, "at least 1"),
             ("min_minutes", self.min_minutes >= 0, "0 or more"),
-            ("page_size", 1 <= self.page_size <= 10000, "1 to 10000"),
+            ("page_size", 1 <= self.page_size <= 100_000, "1 to 100000"),
             ("languages", all(re.fullmatch(r"[a-z]{2,}(-[a-z0-9]+)*", code) for code in self.languages), "codes like ja"),
             ("previous", len(set(self.previous)) == len(self.previous), "without repeated ids"),
+            ("previous", not set(self.previous) & set(self.avoid), "no film that is to be avoided"),
+            ("sensitive", all(word.strip() for word in self.sensitive), "words"),
             *((name, all(re.fullmatch(rf"{letter}[1-9][0-9]*", value) for value in getattr(self, name)),
                f"ids like {letter}42")
-              for name, letter in (("include", "Q"), ("exclude", "Q"), ("previous", "Q"), ("require_properties", "P"))),
+              for name, letter in (("include", "Q"), ("exclude", "Q"), ("previous", "Q"), ("avoid", "Q"),
+                                   ("require_properties", "P"))),
         ):
             if not valid:
                 raise ValueError(f"{name}: expected {rule}")
@@ -69,27 +110,44 @@ class Selection:
                 [plain(v) for v in value] if isinstance(value, tuple) else value)
         return {field.name: plain(getattr(self, field.name)) for field in fields(self)}
 
+    def strata(self) -> list[Stratum]:
+        if not self.count:
+            return []
+        if not self.visibility:
+            return [Stratum(f"{first}-{last}", ((first, last),)) for first, last in self.years]
+        return [Stratum(f"{band_name((low, high))} pages", self.years, (low, high)) for low, high in self.visibility]
+
     def in_order(self, ids: Iterable[str]) -> list[str]:
         return sorted(ids, key=lambda qid: (hashlib.sha256(f"{self.seed}:{qid}".encode()).digest(), qid))
 
 
+def band_name(band: Band) -> str:
+    low, high = band
+    return f"{low}+" if high is None else str(low) if low == high else f"{low}-{high}"
+
+
+def within(number: int, band: Band) -> bool:
+    return band[0] <= number and (band[1] is None or number <= band[1])
+
+
 def subclasses_query(classes: Collection[str]) -> str:
-    return f"""{_PREFIXES}SELECT DISTINCT ?item WHERE {{
+    """Everything below each of these classes, and the classes themselves."""
+    return f"""{_PREFIXES}SELECT DISTINCT ?item ?root WHERE {{
   VALUES ?root {{ {' '.join(f'wd:{c}' for c in classes)} }}
   ?item wdt:P279* ?root .
 }}"""
 
 
-def candidates_query(selection: Selection, year: int, after: int) -> str:
-    """One page of the films with a release date in that year, by the number in their ids."""
-    end = min(date(year + 1, 1, 1), selection.as_of + timedelta(days=1))
-    excluded = f"""
-  FILTER NOT EXISTS {{ VALUES ?other {{ {' '.join(f'wd:{c}' for c in selection.exclude)} }} ?item wdt:P31 ?other . }}"""
-    return f"""{_PREFIXES}SELECT DISTINCT ?item ?number WHERE {{
+def candidates_query(selection: Selection, first: int, last: int, after: int) -> str:
+    """One page of the films with a release date in these years, by the number in their ids."""
+    end = min(date(last + 1, 1, 1), selection.as_of + timedelta(days=1))
+    excluded = " ".join(f"wd:{c}" for c in (*selection.exclude, *selection.pornographic))
+    pages = " ; wikibase:sitelinks ?pages" if selection.visibility else ""
+    return f"""{_PREFIXES}SELECT DISTINCT ?item ?number{' ?pages' if pages else ''} WHERE {{
   VALUES ?class {{ {' '.join(f'wd:{c}' for c in selection.include)} }}
-  ?item wdt:P31 ?class ; wdt:P577 ?date .
-  FILTER(?date >= "{year:04}-01-01T00:00:00Z"^^xsd:dateTime && ?date < "{end}T00:00:00Z"^^xsd:dateTime){
-        excluded if selection.exclude else ''}
+  ?item wdt:P31 ?class ; wdt:P577 ?date{pages} .
+  FILTER(?date >= "{first:04}-01-01T00:00:00Z"^^xsd:dateTime && ?date < "{end}T00:00:00Z"^^xsd:dateTime)
+  FILTER NOT EXISTS {{ VALUES ?other {{ {excluded} }} ?item wdt:P31 ?other . }}
   BIND(xsd:integer(STRAFTER(STR(?item), "entity/Q")) AS ?number)
   FILTER(?number > {after})
 }}
@@ -112,18 +170,51 @@ def values(entity: dict[str, Any], property_: str) -> Iterator[Any]:
             yield claim["mainsnak"]["datavalue"]["value"]
 
 
-def why_not(entity: dict[str, Any], selection: Selection, excluded: Collection[str]) -> str | None:
+def known(claims: Iterable[dict[str, Any]]) -> bool:
+    return any(claim.get("rank") != "deprecated" and claim["mainsnak"].get("snaktype") == "value" for claim in claims)
+
+
+def stated(entity: dict[str, Any], property_: str) -> list[str]:
+    """The entries that any statement names, unless it is known to be wrong. For what must not be overlooked."""
+    found = [((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") for c in entity["claims"].get(property_, ())
+             if c.get("rank") != "deprecated"]
+    return list(dict.fromkeys(v["id"] for v in found if isinstance(v, dict) and isinstance(v.get("id"), str)))
+
+
+def pornographic(entity: dict[str, Any], classes: Collection[str]) -> list[str]:
+    """What says that it is: its class, or its genre. A film about the subject (P921) is something else."""
+    return [f"{name} {qid}" for name in ("P31", "P136") for qid in stated(entity, name) if qid in classes]
+
+
+def is_sensitive(name: str, words: Collection[str]) -> bool:
+    return any(re.search(rf"\b{re.escape(word)}", name, re.IGNORECASE) for word in words)
+
+
+def wikipedias(entity: dict[str, Any]) -> int:
+    return sum(site.endswith("wiki") and site not in _NO_WIKIPEDIA for site in entity["sitelinks"])
+
+
+def first_year(entity: dict[str, Any], as_of: date) -> int | None:
+    return min((day for value in values(entity, "P577") if (day := _released(value, as_of))), default=None)
+
+
+def why_not(entity: dict[str, Any], selection: Selection, stratum: Stratum, excluded: Collection[str],
+            explicit: Collection[str]) -> str | None:
     """Queries see an older copy and cannot see everything, so what was fetched decides."""
+    if pornographic(entity, explicit):
+        return "pornographic"
     classes = {value["id"] for value in values(entity, "P31")}
     if classes.isdisjoint(selection.include):
         return "not_a_film"
     if not classes.isdisjoint(excluded):
         return "excluded_class"
-    released = [day for value in values(entity, "P577") if (day := _released(value, selection.as_of))]
-    if not released:
+    released = first_year(entity, selection.as_of)
+    if released is None:
         return "not_known_to_be_released"
-    if not any(first <= min(released) <= last for first, last in selection.years):
+    if not any(first <= released <= last for first, last in stratum.years):
         return "first_released_in_another_year"
+    if stratum.pages and not within(len(entity["sitelinks"]), stratum.pages):
+        return "other_visibility"
     minutes = [m for value in values(entity, "P2047") if (m := _minutes(value)) is not None]
     if minutes and max(minutes) < selection.min_minutes:
         return "too_short"

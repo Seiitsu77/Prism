@@ -18,6 +18,7 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from typing import Any, TypeVar
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 # Asked to wait longer than this, it is better to come back later than to keep a process around.
@@ -34,14 +35,22 @@ class Stopped(Exception):
     """Going on makes no sense at the moment. What was fetched so far is kept."""
 
 
+class TooMuch(Stopped):
+    """The server keeps failing in a way that it might not with a smaller request."""
+
+
 class Unusable(ValueError):
     """An answer that is incomplete or that makes no sense."""
 
 
+class _BrokenOff(Unusable):
+    pass
+
+
 class _Again(Exception):
-    def __init__(self, reason: str, wait: float | None = None, lag: bool = False):
+    def __init__(self, reason: str, wait: float | None = None, lag: bool = False, slow: bool = False):
         super().__init__(reason)
-        self.wait, self.lag = wait, lag
+        self.wait, self.lag, self.slow = wait, lag, slow
 
 
 @dataclass(frozen=True)
@@ -80,22 +89,28 @@ class Client:
                  send: Callable[[str, Mapping[str, str], float], Answer] = send,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
                  jitter: Callable[[], float] = random.random, log: Callable[[str], None] = lambda message: None):
-        self.requests = 0
+        # Gets what is known about each attempt, whether it succeeded or not. Never the address or the answer.
+        self.note: Callable[[dict[str, Any]], None] = lambda attempt: None
         self._headers = {"User-Agent": user_agent, "Accept-Encoding": "gzip"}
         self._interval, self._attempts, self._timeout = interval, attempts, timeout
         self._send, self._sleep, self._clock, self._jitter, self._log = send, sleep, clock, jitter, log
         self._last: float | None = None
 
-    def get(self, url: str, read: Callable[[dict[str, Any]], T], accept: str = "application/json") -> T:
-        """What `read` makes of the answer. It raises Unusable if that is not what was asked for."""
-        failures, lagged = 0, 0.0
+    def get(self, url: str, read: Callable[[dict[str, Any]], T], accept: str = "application/json", *,
+            what: str = "", patience: int | None = None) -> T:
+        """What `read` makes of the answer. It raises Unusable if that is not what was asked for.
+
+        `what` names the request in the notes. With `patience`, so many failures that look like too much
+        work for the server raise TooMuch.
+        """
+        failures, slow, lagged = 0, 0, 0.0
         while True:
             try:
-                return read(_content(self._ask(url, accept)))
+                return self._attempt(url, read, accept, what)
             except _Again as exc:
                 problem = exc
             except Unusable as exc:
-                problem = _Again(f"an unusable answer ({exc})")
+                problem = _Again(f"an unusable answer ({exc})", slow=isinstance(exc, _BrokenOff))
             if (problem.wait or 0) > LONGEST_WAIT:
                 raise Stopped(f"{problem}, and the server asks to wait {problem.wait:.0f} seconds")
             if problem.lag:
@@ -105,23 +120,44 @@ class Client:
                     raise Stopped(f"{problem} for {LAG_PATIENCE:.0f} seconds")
             else:
                 failures += 1
+                slow += problem.slow
+                if patience is not None and slow >= patience:
+                    raise TooMuch(f"{slow} attempts failed, the last one with {problem}")
                 if failures >= self._attempts:
                     raise Stopped(f"{failures} attempts failed, the last one with {problem}")
                 wait = max(problem.wait or 0, 2.0 ** (failures - 1)) + self._jitter()
             self._log(f"{problem}, trying again in {wait:.0f} seconds")
             self._sleep(wait)
 
-    def _ask(self, url: str, accept: str) -> Answer:
+    def _attempt(self, url: str, read: Callable[[dict[str, Any]], T], accept: str, what: str) -> T:
         if self._last is not None and (rest := self._last + self._interval - self._clock()) > 0:
             self._sleep(rest)
-        self.requests += 1
+        note = {"what": what, "host": urlsplit(url).hostname, "seconds": 0.0, "bytes": 0, "problem": None}
+        begin = self._clock()
+        try:
+            try:
+                answer = self._ask(url, accept)
+            finally:
+                note["seconds"] = round(self._clock() - begin, 3)
+            note["bytes"] = len(answer.body)
+            return read(_content(answer))
+        except (_Again, Unusable, Stopped) as exc:
+            note["problem"] = str(exc)
+            raise
+        except BaseException as exc:
+            note["problem"] = type(exc).__name__
+            raise
+        finally:
+            self.note(note)
+
+    def _ask(self, url: str, accept: str) -> Answer:
         try:
             return self._send(url, {**self._headers, "Accept": accept}, self._timeout)
         except (OSError, HTTPException) as exc:
             cause = exc.reason if isinstance(exc, URLError) else exc
             if isinstance(cause, ssl.SSLCertVerificationError):
                 raise Stopped("the server's certificate cannot be verified") from None
-            raise _Again(f"no complete answer ({type(cause).__name__})") from None
+            raise _Again(f"no complete answer ({type(cause).__name__})", slow=isinstance(cause, TimeoutError)) from None
         finally:
             self._last = self._clock()
 
@@ -131,7 +167,7 @@ def _content(answer: Answer) -> dict[str, Any]:
     if status in (401, 403):
         raise Stopped(f"the server refuses access (HTTP {status}). Do not try again before you know why")
     if status == 429 or status >= 500:
-        raise _Again(f"HTTP {status}", wait)
+        raise _Again(f"HTTP {status}", wait, slow=status >= 500)
     if status != 200:
         raise Stopped(f"an unexpected answer (HTTP {status})")
     try:
@@ -141,7 +177,7 @@ def _content(answer: Answer) -> dict[str, Any]:
         data = json.loads(body, parse_constant=_no_constant)
     except (ValueError, RecursionError, EOFError, OSError, zlib.error) as exc:
         # A query that runs out of time breaks off in the middle of its result, with status 200.
-        raise Unusable(f"not valid JSON, {type(exc).__name__}") from None
+        raise _BrokenOff(f"not valid JSON, {type(exc).__name__}") from None
     if not isinstance(data, dict):
         raise Unusable("not a JSON object")
     if error := data.get("error"):

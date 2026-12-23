@@ -13,7 +13,7 @@ from typing import Any
 
 from app.wikidata import pipeline
 from app.wikidata.client import Client, Stopped
-from app.wikidata.selection import CHINESE, FILM, NOT_A_FEATURE, Selection, candidates_query
+from app.wikidata.selection import CHINESE, FILM, NOT_A_FEATURE, VISIBILITY, Selection, candidates_query
 
 COUNT = 500
 FIRST_YEAR = 1950
@@ -33,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
     choosing.add_argument("--count", type=int, help=f"films in the file (default: {COUNT})")
     choosing.add_argument("--years", type=_years, action="append", metavar="FIRST-LAST",
                           help=f"years of first release, repeatable, equal shares (default: decades from {FIRST_YEAR})")
+    choosing.add_argument("--visibility", type=_band, nargs="*", metavar="FROM-TO",
+                          help="equal shares by how many Wikimedia projects have a page about the film, over all the "
+                               "years (default without a value: 0 1-2 3-9 10-29 30-)")
+    choosing.add_argument("--not-in", type=Path, nargs="+", default=(), metavar="FILE",
+                          help="earlier files whose films must not be in this one. Takes another --seed than theirs")
     choosing.add_argument("--seed", default="1", help="another one gives another sample (default: %(default)s)")
     choosing.add_argument("--include-class", nargs="+", default=FILM, metavar="QID", help="default: " + " ".join(FILM))
     choosing.add_argument("--exclude-class", nargs="*", default=NOT_A_FEATURE, metavar="QID",
@@ -44,15 +49,18 @@ def main(argv: list[str] | None = None) -> int:
                           "their ids. Without --count, there are no others")
     fetching.add_argument("--snapshot", help="default: wikidata-<today>")
     fetching.add_argument("--extra-language", nargs="+", default=(), metavar="CODE",
-                          help="labels to keep besides Chinese, mul and en")
-    fetching.add_argument("--page-size", type=int, default=5000, help="ids per query (default: %(default)s)")
+                          help="of the names of people, genres and so on, besides Chinese, mul and en. "
+                               "Titles are kept in all languages")
+    fetching.add_argument("--years-per-query", type=int, default=10, help="(default: %(default)s)")
+    fetching.add_argument("--page-size", type=int, default=50_000, help="ids per query (default: %(default)s)")
     fetching.add_argument("--interval", type=float, default=1.0, help="seconds between requests (default: %(default)s)")
     fetching.add_argument("--attempts", type=int, default=5, help="per request (default: %(default)s)")
     fetching.add_argument("--timeout", type=float, default=90.0, help="seconds per request (default: %(default)s)")
-    commands.add_parser("verify", help="is this file complete and unchanged?").add_argument("output", type=Path)
+    checking = commands.add_parser("verify", help="are these files complete and unchanged, and without a film in common?")
+    checking.add_argument("outputs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     try:
-        report = pipeline.verify(args.output) if args.command == "verify" else _acquire(args)
+        report = _verify(args.outputs) if args.command == "verify" else _acquire(args)
     except Stopped as exc:
         kept = pipeline.Paths(args.output).checkpoint
         print(f"Stopped: {exc}.", file=sys.stderr)
@@ -87,12 +95,37 @@ def _acquire(args: argparse.Namespace) -> dict[str, Any]:
                          "Set --contact to an address of the project, not of a person")
     client = Client(agent, interval=args.interval, attempts=args.attempts, timeout=args.timeout, log=_log)
     manifest = pipeline.acquire(selection, args.output, client, log=_log)
-    return {"written": str(args.output), "manifest": str(paths.manifest), "requests": client.requests,
-            **{name: manifest[name] for name in ("films", "bytes", "sha256", "snapshot", "classes", "report")}}
+    return {"written": str(args.output), "manifest": str(paths.manifest), **_summary(manifest)}
+
+
+def _summary(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The manifest without the list of all requests."""
+    requests = {name: value for name, value in manifest.get("requests", {}).items() if name != "log"}
+    return {**manifest, **({"requests": requests} if requests else {})}
+
+
+def _verify(outputs: list[Path]) -> dict[str, Any]:
+    manifests, seen = [], {}
+    for number, output in enumerate(outputs):
+        manifests.append(pipeline.verify(output))
+        for qid in {qid for ids in _films(output) for qid in ids}:
+            if (other := seen.setdefault(qid, number)) != number:
+                raise ValueError(f"{qid} is in {outputs[other]} and in {output}")
+    if len(outputs) == 1:
+        return _summary(manifests[0])
+    return {"films": sum(manifest["films"] for manifest in manifests), "in_more_than_one_file": 0,
+            "files": {str(output): manifest["films"] for output, manifest in zip(outputs, manifests)}}
 
 
 def _selection(args: argparse.Namespace, as_of: date) -> Selection:
-    previous = _ids(args.previous) if args.previous else ()
+    previous = tuple(qid for qid, _ in _films(args.previous, check=True)) if args.previous else ()
+    avoid = set()
+    for path in args.not_in:
+        avoid |= {qid for ids in _films(path, check=True) for qid in ids}
+        if pipeline.verify(path)["selection"]["seed"] == args.seed:
+            # Both would go through the films in the same order. After the films that the other file took, those
+            # of its small strata would be missing here more often than others.
+            raise ValueError(f"seed: expected another one than that of {path}")
     count = args.count if args.count is not None else 0 if previous else COUNT
     if args.count is not None and args.count < 1:
         raise ValueError("count: expected at least 1")
@@ -103,22 +136,28 @@ def _selection(args: argparse.Namespace, as_of: date) -> Selection:
         include=tuple(args.include_class), exclude=tuple(args.exclude_class), min_minutes=args.min_minutes,
         require_chinese=args.require_chinese_label, require_properties=tuple(args.require_property),
         languages=tuple(dict.fromkeys((*CHINESE, "mul", "en", *args.extra_language))), page_size=args.page_size,
-        previous=previous)
+        previous=previous, avoid=tuple(sorted(avoid)), years_per_query=args.years_per_query,
+        visibility=() if args.visibility is None or not count else tuple(sorted(args.visibility)) or VISIBILITY)
 
 
 def _plan(selection: Selection, paths: pipeline.Paths, agent: str | None, resumed: date | None) -> dict[str, Any]:
     """What a real run would do. The number of requests is the least it can take."""
-    years = sum(last - first + 1 for first, last in selection.years)
-    films = max(selection.count, len(selection.previous))
+    queries = sum(-(-(last - first + 1) // selection.years_per_query) for first, last in selection.years)
+    strata = selection.strata()
+    share, extra = divmod(max(0, selection.count - len(selection.previous)), len(strata) or 1)
+    shares = [len(selection.previous), *(share + (number < extra) for number in range(len(strata)))]
     return {
         "dry_run": True, "output": str(paths.output), "manifest": str(paths.manifest),
         "checkpoint": str(paths.checkpoint), "resumes_run_of": resumed and resumed.isoformat(),
         "user_agent": agent or "not possible yet: --contact is missing",
-        "selection": {**selection.as_json(), "previous": len(selection.previous)},
-        "at_least_requests": {"query.wikidata.org": years + bool(selection.count and selection.exclude),
-                              "www.wikidata.org": bool(selection.count) + -(-films // pipeline.BATCH),
+        "selection": {**selection.as_json(), "previous": len(selection.previous), "avoid": len(selection.avoid)},
+        "strata": [stratum.name for stratum in strata],
+        "at_least_requests": {"query.wikidata.org": 1 + queries,
+                              "www.wikidata.org": 1 + sum(-(-share // pipeline.BATCH) for share in shares),
                               "names": "about one per 50 people, genres and other entries that the films refer to"},
-        "first_query": candidates_query(selection, selection.years[0][0], 0) if selection.years else None}
+        "first_query": candidates_query(
+            selection, first := selection.years[0][0], min(first + selection.years_per_query - 1, selection.years[0][1]), 0)
+        if selection.years else None}
 
 
 def _user_agent(name: str, contact: str | None) -> str | None:
@@ -139,13 +178,22 @@ def _years(value: str) -> tuple[int, int]:
     return int(found[1]), int(found[2] or found[1])
 
 
-def _ids(path: Path) -> tuple[str, ...]:
-    try:
-        pipeline.verify(path)  # With a part of the file missing, films would disappear unnoticed.
-    except ValueError as exc:
-        raise ValueError(f"{path} is not usable: {exc}") from None
+def _band(value: str) -> tuple[int, int | None]:
+    found = re.fullmatch(r"([0-9]{1,4})(-([0-9]{1,4})?)?", value)
+    if not found:
+        raise argparse.ArgumentTypeError("expected a range like 1-2, a number, or 30- for everything from there")
+    return int(found[1]), int(found[3]) if found[3] else None if found[2] else int(found[1])
+
+
+def _films(path: Path, check: bool = False) -> list[tuple[str, str]]:
+    """The id of each film in a file, and the one that Wikidata uses for it now."""
+    if check:
+        try:
+            pipeline.verify(path)  # With a part of the file missing, films would disappear unnoticed.
+        except ValueError as exc:
+            raise ValueError(f"{path} is not usable: {exc}") from None
     with path.open("rb") as lines:
-        return tuple(json.loads(line)["item_id"] for line in lines)
+        return [(row["item_id"], row["entity"]["id"]) for row in map(json.loads, lines)]
 
 
 def _log(message: str) -> None:
