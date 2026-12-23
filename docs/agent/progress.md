@@ -6,7 +6,7 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 对话助手能听懂首批的 13 个电影类型，也能[排除类型](movie-genres.md)，例如“不要恐怖片”。接口和动漫的行为没有变化。**升级要先执行迁移 `0006`。**
 
-Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完成，还没有合并。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
+**以上内容已于 2026-12-23 合并到 `main`（`4270ee5`）**，推荐模块的 Wikidata 转换程序、签核过的词表和前端的 13 个电影类型也都在里面。没有部署。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
@@ -29,7 +29,7 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 
 ## Phase 2.4D 收尾：与正式转换流程对齐
 
-对照推荐模块的 `d597eb1` 和随后的 `10490bb`（只读检查，没有合并）。**没有登记真实来源的许可，没有导入真实电影，没有改动现有数据库，没有联网取数。**
+对照推荐模块的 `d597eb1` 和随后的 `10490bb`（只读检查，当时还没有合并）。**没有登记真实来源的许可，没有导入真实电影，没有改动现有数据库，没有联网取数。**
 
 - **导入方案改用 `ml.catalog_5000 convert` 和第 4 版词表**，不再用 `ml.ingest` 和第 2 版。第 4 版在 `10490bb`，记录为产品负责人批准了全部 13 项。
 - **惊悚已由推荐模块支持**，与对话助手的写法一致。后端没有另外实现转换。
@@ -84,7 +84,6 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 
 **阻碍**，都不在后端：
 
-- 转换程序和签核过的词表没有合并。
 - Wikidata 的 `store` 和 `display` 已批准，但还没有写入任何数据库，见[许可批准](#许可批准)。
 - 约 80 部电影只有恐怖的细分类型，首批不包括这些类型，其中约 50 部排除不掉。
 - 没有评分，新用户的列表会按作品编号排列。
@@ -432,15 +431,15 @@ HTTP 路由 main.py
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 181 通过 | 181 通过 |
 | 数据库专项 `tests/integration/postgres` | 476 通过 | 476 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 253 通过 |
-| 接收转换结果的检查 `tests/integration/test_converted_files.py` | 33 通过，1 跳过 | 33 通过，1 跳过 |
+| 接收转换结果的检查 `tests/integration/test_converted_files.py` | 34 通过 | 34 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
 | Wikidata 取数命令 `tests/integration/wikidata` | 530 通过 | 530 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
-2026-12-23 在 Phase 2.4D 收尾的改动之后全部重新运行过。
+2026-12-23 合并到 `main` 之前，用合并后的代码全部重新运行过。推荐模块不需要额外依赖的测试也一起运行，两个版本各 90 通过、1 跳过。它的 4 组研究用测试需要 PyTorch 等依赖，没有运行。
 
 - **修正了导入方案测试在 Linux 上的失败**：`test_pg_import_plan.py` 执行文档里的 PowerShell 命令时，`$converted\catalog.jsonl` 里的反斜杠在 Linux 上成了文件名的一部分。现在用 `pathlib` 拼接，并按 Linux 和 Windows 的规则各检查一遍。只改了测试工具。开发用的电脑上没有 Linux 环境，**修正后还没有在 Linux 上实际运行过**。
-- **跳过的一项**要用推荐模块的 `ml.catalog_5000`，合并后会自动运行。在临时目录里把两个分支的代码放在一起试过，通过。它确认真实的转换程序写出的内容与后端的测试数据逐条相同。
+- **以前跳过的一项已自动运行并通过**：它用推荐模块真实的 `ml.catalog_5000`，确认转换程序写出的内容与后端的测试数据逐条相同。
 - **出现过一次超时**：10 组测试同时运行时，3.13 的 `test_pg_load_test.py` 有一项等待服务响应超过 60 秒。单独重跑整个文件、单独重跑这一项 2 次、6 份同时跑，全部通过，**没有重现，原因没有查明**。这次没有改动服务的代码。后来在验证真实目录时，双进程服务又[出现过一次](real-catalog-validation.md#没有查明的问题)。
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
@@ -558,7 +557,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。接下来由人审核类型词表，由产品负责人决定 Wikidata 的许可，再按[导入方案](wikidata-import-plan.md)执行。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，并已合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。类型词表已签核，Wikidata 的 `store` 和 `display` 已批准。接下来先定下导入方案里[还没有解决的几项](wikidata-import-plan.md#一开始之前)，再执行导入。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

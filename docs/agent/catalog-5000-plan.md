@@ -352,7 +352,7 @@ app\.venv\Scripts\python -m app.wikidata verify .\data\catalog-5000.jsonl .\data
 python -S -m ml.wikidata_cohorts --years ..\prism-claude\data\pilot-years.jsonl --visibility ..\prism-claude\data\pilot-visibility.jsonl --as-of 2026-12-23
 ```
 
-**推荐模块已在 `ef05128` 完成分析**，结论见该分支的 `docs/ml/phase24c_results.md`（尚未合并）。与取数有关的几点：
+**推荐模块已在 `ef05128` 完成分析**，结论见 [phase24c_results.md](../ml/phase24c_results.md)。与取数有关的几点：
 
 - 3–9 组采用五项的门槛，另外两组不加条件。都已采纳。
 - 只需要演员的编号，不需要姓名。用 `ef05128` 的转换程序对比过：去掉演员姓名后，500 部的输出完全相同。
@@ -364,7 +364,6 @@ python -S -m ml.wikidata_cohorts --years ..\prism-claude\data\pilot-years.jsonl 
 
 | 问题 | 说明 | 由谁解决 |
 |---|---|---|
-| 转换程序还没有合并 | 主分支上还不能转换这批文件 | 推荐模块提交，负责人合并 |
 | 三个没有名称的编号 | [待核实](#三个没有名称的编号)，涉及主文件里的 2 部 | 审核人 |
 | Wikidata 的许可还没有写入数据库 | `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#6-登记许可)。在那之前导入会被拒绝，这是有意的 | 执行导入的人 |
 | 由谁复核 141 部带标记的电影 | 继续隔离，暂不生成审核清单（产品负责人，2026-12-23）。不影响首批 5,000 部 | 产品负责人 |
