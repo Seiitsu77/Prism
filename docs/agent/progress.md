@@ -10,6 +10,19 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 2.5A：可更换的排序策略与比较工具
+
+说明、接口和结果见 [ranking-strategies.md](ranking-strategies.md)。**没有增加推荐算法，没有修改权重和 v2 契约，默认仍是 `off`。** 只用了自编数据和临时数据库。还没有合并，也没有部署。
+
+- **排序策略可以单独更换**：策略只提供分数和可选的重排。隐藏、条件、撤销、快照和稳定排序检查仍由原来的代码负责。`labels` 和 `semantic` 成为其中两个策略，结果与之前逐项相同。
+- **重排多了一道检查**：不能放进候选以外的作品、重复或改动理由。推荐模块在重排之后不再核对条件，所以由后端来查。
+- **换过策略以后，以前的快照仍能重算**：每份快照用当时的策略和版本，`app/personalization/replay.py` 会逐份核对。
+- **比较工具** `python -m app.personalization_validation`：把上一轮真实目录上的检查固定下来，16 项检查加上可以比较的指标，输出一份 JSON。几个策略面对同样的用户和喜欢。
+- **耗时补齐**：新增 `rerank_ms`，各个字段包含什么已写明。日志仍不含任何作品、标签和会话。
+- **顺带修正了压力测试的计数**：服务日志和客户端原来用两种时钟判断从何时开始计数，机器很忙时会差出一次请求，使测试偶尔失败。现在用同一种。不影响以前报告的耗时。
+
+**推荐模块的结构化排序在 `7ca4b59`，还没有合并，这里没有引用它。** 接入前要决定的几点见[列表](ranking-strategies.md#接入前要决定的)。
+
 ## Phase 2.4：许可登记与展示资料
 
 用法、格式和规则见 [source-permissions.md](source-permissions.md)。这是[真实电影目录步骤](movie-catalog-integration.md#六phase-24-的步骤)中不需要联网的前两步。
@@ -331,7 +344,7 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 - 推荐的版本记录和计时日志。
 - 文本向量的校验导入，以及内部的精确和近似语义检索。
 - 审核过的文本导出、元数据质量诊断和向量失效统计。
-- 可开关的个性化推荐，含偏好画像、可选的语义候选和固定的退路。
+- 可开关的个性化推荐，含偏好画像、可选的语义候选和固定的退路。排序策略可以更换，并有比较新旧策略的工具。
 
 ## 运行
 
@@ -374,7 +387,7 @@ HTTP 路由 main.py
                   ├ PostgresCatalog catalog/serving.py   读取审核过的候选，以及喜欢的作品
                   ├ TasteProfile personalization/profile.py    从反馈算出偏好
                   ├ SemanticRetrieval catalog/semantic.py      可选，查找相近的作品
-                  ├ TasteScore personalization/scoring.py      打分策略
+                  ├ Strategy personalization/strategies.py     可更换的排序策略，现有的用 scoring.py 打分
                   └ backend.domains.recommend_from       匹配、打分、排序
 ```
 
@@ -404,10 +417,11 @@ HTTP 路由 main.py
 | `app/wikidata/` | Phase 2.4B 新增：Wikidata 取数命令。`client.py`（请求、限流、重试）、`selection.py`（选片、过滤和敏感词）、`pipeline.py`（断点、合并、写文件）、`report.py`（清单里的统计）。只用标准库 |
 | `app/files.py` | Phase 2.4B 从 `app/catalog/texts.py` 移出：把写好的文件一步改成正式名称，不覆盖已有文件 |
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
-| `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py` |
+| `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py`。Phase 2.5A 新增 `strategies.py`（可更换的排序策略）和 `replay.py`（重算以前的列表） |
+| `app/personalization_validation.py` | Phase 2.5A 新增：检查并比较排序策略，输出 JSON |
 | `app/benchmark.py`、`app/retrieval_benchmark.py`、`app/personalization_benchmark.py` | 可重复的本地性能基准：推荐、语义检索、个性化 |
 | `app/load_test.py`、`app/persona_evaluation.py` | Phase 2.3D 新增：对真实服务进程的压力测试，用合成用户评估个性化行为 |
-| `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品 |
+| `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品，Phase 2.5A 增加形状照真实目录的自编电影 |
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0006` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
@@ -416,27 +430,27 @@ HTTP 路由 main.py
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
 | `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py` |
 | `tests/integration/wikidata/` | Phase 2.4B 新增：取数命令的测试，用自编条目和模拟接口，禁止连接外部地址 |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料）。Phase 2.4D 新增 `test_pg_import_plan.py`（按导入方案的命令走完全程） |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料）。Phase 2.4D 新增 `test_pg_import_plan.py`（按导入方案的命令走完全程）。Phase 2.5A 新增 `test_pg_strategies.py`（更换策略、重算快照）和 `test_pg_validation.py`（比较工具），接口的单元测试在 `tests/agent/test_strategies.py`，测试用的策略在 `tests/integration/ranking.py` |
 | `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 取数命令、Wikidata 转换程序的格式、产品指标提案和契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 537 通过 | 537 通过 |
+| 单元测试 `tests/agent` | 578 通过 | 578 通过 |
 | API，内存存储 `tests/api` | 181 通过 | 181 通过 |
 | API，PostgreSQL 会话（同一套测试） | 181 通过 | 181 通过 |
 | API，PostgreSQL 目录（同一套测试） | 181 通过 | 181 通过 |
 | API，会话和目录都用 PostgreSQL | 181 通过 | 181 通过 |
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 181 通过 | 181 通过 |
-| 数据库专项 `tests/integration/postgres` | 476 通过 | 476 通过 |
+| 数据库专项 `tests/integration/postgres` | 500 通过 | 500 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 253 通过 |
 | 接收转换结果的检查 `tests/integration/test_converted_files.py` | 34 通过 | 34 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
 | Wikidata 取数命令 `tests/integration/wikidata` | 530 通过 | 530 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
-2026-12-23 合并到 `main` 之前，用合并后的代码全部重新运行过。推荐模块不需要额外依赖的测试也一起运行，两个版本各 90 通过、1 跳过。它的 4 组研究用测试需要 PyTorch 等依赖，没有运行。
+上表是 Phase 2.5A 完成后的结果。此前 2026-12-23 合并到 `main` 之前，用合并后的代码全部运行过一遍。推荐模块不需要额外依赖的测试也一起运行，两个版本各 90 通过、1 跳过。它的 4 组研究用测试需要 PyTorch 等依赖，没有运行。
 
 - **修正了导入方案测试在 Linux 上的失败**：`test_pg_import_plan.py` 执行文档里的 PowerShell 命令时，`$converted\catalog.jsonl` 里的反斜杠在 Linux 上成了文件名的一部分。现在用 `pathlib` 拼接，并按 Linux 和 Windows 的规则各检查一遍。只改了测试工具。开发用的电脑上没有 Linux 环境，**修正后还没有在 Linux 上实际运行过**。
 - **以前跳过的一项已自动运行并通过**：它用推荐模块真实的 `ml.catalog_5000`，确认转换程序写出的内容与后端的测试数据逐条相同。
@@ -466,7 +480,7 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。二十轮共故意破坏 741 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线、从别的组补足数量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。二十一轮共故意破坏 761 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线、从别的组补足数量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
@@ -501,7 +515,7 @@ HTTP 路由 main.py
 - `excluded` 只含当前频道的作品键。
 - 集成测试的 `domains` 组要求引擎包含 `contracts/flow.json` 中的三部示例作品。
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
-- 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
+- 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分和重排，按[排序策略的接口](ranking-strategies.md#接口)接入。重排时请保留原来的 `Media` 对象和 `evidence`，并给出降序的分数。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
 - **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)的三处已在 `d2cf097` 补上，请继续原样带上 `provenance.review`。
 - 没有许可登记的来源无法导入。
@@ -558,6 +572,6 @@ HTTP 路由 main.py
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
 4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，并已合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。类型词表已签核，Wikidata 的 `store` 和 `display` 已批准。接下来先定下导入方案里[还没有解决的几项](wikidata-import-plan.md#一开始之前)，再执行导入。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
-5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
+5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。新的排序方法按[排序策略的接口](ranking-strategies.md#接口)接入，用[同一条命令](ranking-strategies.md#比较新旧策略)与 `labels` 比较，之前先定下[这几点](ranking-strategies.md#接入前要决定的)。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

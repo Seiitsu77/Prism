@@ -7,6 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+# `off`, and the names in app/personalization/strategies.py. That module is only imported if one is chosen.
+PERSONALIZATION = ("off", "labels", "semantic")
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -52,7 +55,7 @@ class Settings:
         for name, value, allowed in (("PRISM_ENGINE", self.engine, ("fake", "domains")),
                                      ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
                                      ("PRISM_CATALOG", self.catalog, ("bundled", "postgres")),
-                                     ("PRISM_PERSONALIZATION", self.personalization, ("off", "labels", "semantic"))):
+                                     ("PRISM_PERSONALIZATION", self.personalization, PERSONALIZATION)):
             if value not in allowed:
                 raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
         if self.catalog == "postgres" and self.engine != "domains":

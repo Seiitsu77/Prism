@@ -4,7 +4,7 @@
 
 **所有数字都来自一台开发机、自编的作品和自编的用户，不是生产性能，也不说明推荐质量。**
 
-真实的 5,000 部电影上的结果见 [real-catalog-validation.md](real-catalog-validation.md)（2026-12-23）。同样的用户组合下，延迟与这里相近。**每个用户都有喜欢时会慢得多**，30 人平均隔 2 秒就不达标。
+比较新旧排序策略用 `python -m app.personalization_validation`，见 [ranking-strategies.md](ranking-strategies.md#比较新旧策略)。真实的 5,000 部电影上的结果见 [real-catalog-validation.md](real-catalog-validation.md)（2026-12-23）。同样的用户组合下，延迟与这里相近。**每个用户都有喜欢时会慢得多**，30 人平均隔 2 秒就不达标。
 
 ## 结论
 

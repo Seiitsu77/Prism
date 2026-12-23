@@ -173,14 +173,14 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 |---|---|
 | `event` | `recommendation`，或数据库故障时的 `database_failure` |
 | `route` `outcome` `domain` | 接口、`OK` 或错误码、频道 |
-| `total_ms` | 从进入处理到生成响应，含会话读写 |
+| `total_ms` | 从进入处理到生成响应，含会话读写。不含在队列里等工作线程的时间 |
 | `engine_ms` | 引擎调用总耗时。自带目录时就是排序耗时 |
 | `catalog_ms` `rank_ms` `candidates` | 读取目录、排序的耗时和候选数。只有数据库目录才有 |
 | `returned` `empty` | 返回条数，是否为空 |
 | `engine` `model_version` `catalog_revision` `config_revision` | 版本 |
 | `totals` | 本进程启动以来的推荐次数、空结果数、失败数、数据库故障数，以及空结果率 `empty_rate` |
 
-开启个性化时还有 `strategy`、`fallback` 等字段，见 [personalization.md](personalization.md#观测)。
+开启个性化时还有 `strategy`、`fallback` 等字段，见 [personalization.md](personalization.md#观测)。每个耗时包含什么，见 [ranking-strategies.md](ranking-strategies.md#记录什么)。
 
 日志不含用户说的话、筛选主题、作品键、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
 
@@ -207,7 +207,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 3. 与当前目录的重合率达到约定的下限。
 4. 一组固定的合成请求得到预期结果。
 
-**接入点**：`recommend_from` 的 `score`、`retrieve` 和 `rerank`，都由推荐模块实现。没有因子的新作品怎样打分，是混合模型的一部分，也由推荐模块决定。`SELECT` 和缓存不用改。
+**接入点**：`recommend_from` 的 `score`、`retrieve` 和 `rerank`，都由推荐模块实现。没有因子的新作品怎样打分，是混合模型的一部分，也由推荐模块决定。`SELECT` 和缓存不用改。`score` 和 `rerank` 现在可以作为[排序策略](ranking-strategies.md)接入，不用改引擎。
 
 **用户因子**：从会话当前有效的事件临时算出，不入库。撤销后重算即可更正。[个性化推荐](personalization.md)已经这样做，可以沿用它的 `Signals`。
 

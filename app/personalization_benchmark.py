@@ -42,7 +42,7 @@ from app.session import Signals
 from app.synthetic import SEMANTIC_FIELDS, embeddings, permit, records
 
 LIKES = (0, 1, 5, 50)
-STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "engine_ms")
+STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "rerank_ms", "engine_ms")
 WARM_UP = 10
 PAUSE = 2.0
 
