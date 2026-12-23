@@ -135,6 +135,9 @@ export function ItemDetailDrawer({
               posterKind={metadata?.poster_kind}
               domain={domain}
               title={primaryTitle}
+              tags={uniqueTags(genres, themes, item.evidence)}
+              releaseYear={metadata?.release_year ?? null}
+              runtimeMinutes={!isAnime ? runtimeMinutes : null}
             />
             <div className="detail-artwork-scrim" aria-hidden="true" />
             <div className="detail-artwork-badges">

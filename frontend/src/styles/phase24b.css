@@ -1,0 +1,164 @@
+/* Phase 2.4B · Expanded Movie Genre Filters & Premium Poster-Free Cinema Plates */
+
+.filter-studio--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-row--bottom {
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.filter-row-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px dashed var(--line-bright);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.filter-expand-btn:hover {
+  color: var(--ink-primary);
+  border-color: var(--accent-border);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.filter-match-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* Intentional Poster-Free Typographic Cinema Plate */
+.cinema-plate {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 206px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 20px 18px 18px;
+  overflow: hidden;
+  border-right: 1px solid var(--line-subtle);
+  transition: transform 380ms var(--ease-prism);
+}
+
+.rec-artwork-btn:hover .cinema-plate {
+  transform: scale(1.02);
+}
+
+.cinema-plate-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cinema-plate-year {
+  position: absolute;
+  top: 34px;
+  right: 16px;
+  font-size: clamp(32px, 4.2vw, 52px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: rgba(255, 255, 255, 0.09);
+  pointer-events: none;
+  user-select: none;
+}
+
+.cinema-plate-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cinema-plate-kicker {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--plate-accent, var(--accent-primary));
+  text-transform: uppercase;
+}
+
+.cinema-plate-monogram {
+  font-family: 'Georgia', 'Songti SC', 'Noto Serif SC', 'STSong', var(--font-sans);
+  font-size: clamp(46px, 5vw, 68px);
+  font-weight: 700;
+  line-height: 0.96;
+  letter-spacing: -0.04em;
+  color: rgba(244, 246, 252, 0.92);
+  text-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.cinema-plate-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(244, 246, 252, 0.72);
+}
+
+.cinema-plate--compact {
+  min-height: 120px;
+  padding: 14px;
+  border-right: 0;
+}
+
+.cinema-plate--compact .cinema-plate-monogram {
+  font-size: 40px;
+}
+
+/* Detail Drawer taller cinema plate */
+.detail-artwork-frame .cinema-plate {
+  min-height: 220px;
+  padding: 24px 22px;
+  border-right: 0;
+}
+
+.detail-artwork-frame .cinema-plate-monogram {
+  font-size: clamp(64px, 8vw, 88px);
+}
+
+@media (max-width: 720px) {
+  .cinema-plate {
+    min-height: 168px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+
+  .filter-row--bottom {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

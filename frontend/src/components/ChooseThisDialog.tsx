@@ -96,6 +96,10 @@ export function ChooseThisDialog({
               posterKind={metadata?.poster_kind}
               domain={domain}
               title={primaryTitle}
+              tags={uniqueTags(genres, evidence)}
+              releaseYear={metadata?.release_year ?? null}
+              runtimeMinutes={!isAnime ? runtimeMinutes : null}
+              compact
             />
           </div>
 

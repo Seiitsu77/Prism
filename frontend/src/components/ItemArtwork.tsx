@@ -2,6 +2,10 @@ import { useEffect, useId, useState } from 'react';
 import type { Domain } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
 import { sanitizePosterUrl } from '../presentation/mediaMetadata';
+import {
+  resolveGenrePalette,
+  type GeometricMotif,
+} from '../presentation/genrePalette';
 
 interface ItemArtworkProps {
   posterUrl?: MediaPresentationMetadata['poster_url'];
@@ -9,14 +13,139 @@ interface ItemArtworkProps {
   posterKind?: MediaPresentationMetadata['poster_kind'];
   domain: Domain;
   title: string;
+  /** Optional actual genre/evidence tags for deterministic poster-free palette (never fabricated). */
+  tags?: readonly string[];
+  /** Optional actual release year displayed as editorial watermark ONLY when available. */
+  releaseYear?: number | null;
+  /** Optional actual runtime in minutes displayed ONLY when available. */
+  runtimeMinutes?: number | null;
+  /** Optional compact mode for small thumbnails (e.g. dialogs or onboarding seeds). */
+  compact?: boolean;
+}
+
+function EditorialMotif({
+  motif,
+  accent,
+  secondary,
+  gradId,
+}: {
+  motif: GeometricMotif;
+  accent: string;
+  secondary: string;
+  gradId: string;
+}) {
+  if (motif === 'orbits') {
+    return (
+      <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={accent} stopOpacity="0.48" />
+            <stop offset="100%" stopColor={secondary} stopOpacity="0.16" />
+          </linearGradient>
+        </defs>
+        <ellipse cx="304" cy="112" rx="140" ry="64" transform="rotate(-14 304 112)" fill="none" stroke={`url(#${gradId})`} strokeWidth="1.2" />
+        <ellipse cx="304" cy="112" rx="92" ry="42" transform="rotate(18 304 112)" fill="none" stroke={secondary} strokeOpacity="0.28" strokeWidth="1" />
+        <circle cx="304" cy="112" r="24" fill={accent} fillOpacity="0.12" stroke={accent} strokeOpacity="0.45" strokeWidth="1" />
+        <circle cx="234" cy="70" r="3" fill={secondary} fillOpacity="0.7" />
+      </svg>
+    );
+  }
+
+  if (motif === 'grid') {
+    return (
+      <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={accent} stopOpacity="0.34" />
+            <stop offset="100%" stopColor={secondary} stopOpacity="0.06" />
+          </linearGradient>
+        </defs>
+        {[80, 140, 200, 260, 320, 380].map((x) => (
+          <line key={x} x1={x} y1="0" x2={x - 36} y2="260" stroke={`url(#${gradId})`} strokeWidth="0.9" />
+        ))}
+        {[48, 96, 144, 192, 240].map((y) => (
+          <line key={y} x1="0" y1={y} x2="420" y2={y} stroke={accent} strokeOpacity="0.14" strokeWidth="0.9" />
+        ))}
+        <rect x="268" y="48" width="96" height="96" fill={accent} fillOpacity="0.08" stroke={secondary} strokeOpacity="0.32" strokeWidth="1" />
+      </svg>
+    );
+  }
+
+  if (motif === 'aperture') {
+    return (
+      <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={accent} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={secondary} stopOpacity="0.1" />
+          </linearGradient>
+        </defs>
+        <circle cx="316" cy="118" r="118" fill="none" stroke={`url(#${gradId})`} strokeWidth="1.2" />
+        <circle cx="316" cy="118" r="82" fill="none" stroke={secondary} strokeOpacity="0.22" strokeWidth="1" strokeDasharray="6 6" />
+        <circle cx="316" cy="118" r="46" fill={accent} fillOpacity="0.08" stroke={accent} strokeOpacity="0.4" strokeWidth="1.1" />
+        <line x1="0" y1="118" x2="420" y2="118" stroke={secondary} strokeOpacity="0.18" strokeWidth="1" />
+      </svg>
+    );
+  }
+
+  if (motif === 'horizon') {
+    return (
+      <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={accent} stopOpacity="0" />
+            <stop offset="55%" stopColor={accent} stopOpacity="0.52" />
+            <stop offset="100%" stopColor={secondary} stopOpacity="0.28" />
+          </linearGradient>
+        </defs>
+        <path d="M0 162 Q 160 112 420 154" fill="none" stroke={`url(#${gradId})`} strokeWidth="1.4" />
+        <path d="M0 184 Q 180 144 420 180" fill="none" stroke={secondary} strokeOpacity="0.22" strokeWidth="1" />
+        <circle cx="310" cy="116" r="52" fill={secondary} fillOpacity="0.08" stroke={accent} strokeOpacity="0.28" strokeWidth="1" />
+      </svg>
+    );
+  }
+
+  if (motif === 'diagonal') {
+    return (
+      <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stopColor={accent} stopOpacity="0.05" />
+            <stop offset="60%" stopColor={accent} stopOpacity="0.46" />
+            <stop offset="100%" stopColor={secondary} stopOpacity="0.22" />
+          </linearGradient>
+        </defs>
+        <line x1="120" y1="260" x2="360" y2="0" stroke={`url(#${gradId})`} strokeWidth="1.6" />
+        <line x1="168" y1="260" x2="408" y2="0" stroke={secondary} strokeOpacity="0.22" strokeWidth="1" />
+        <line x1="216" y1="260" x2="440" y2="18" stroke={accent} strokeOpacity="0.16" strokeWidth="0.9" />
+        <polygon points="270,260 420,90 420,260" fill={accent} fillOpacity="0.07" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg className="cinema-plate-svg" viewBox="0 0 420 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={accent} stopOpacity="0.52" />
+          <stop offset="100%" stopColor={secondary} stopOpacity="0.24" />
+        </linearGradient>
+      </defs>
+      <polygon points="292,28 386,210 198,210" fill={accent} fillOpacity="0.06" stroke={`url(#${gradId})`} strokeWidth="1.3" />
+      <line x1="0" y1="148" x2="292" y2="118" stroke={secondary} strokeOpacity="0.26" strokeWidth="1" />
+      <line x1="292" y1="118" x2="420" y2="72" stroke={accent} strokeOpacity="0.34" strokeWidth="1.2" />
+      <line x1="292" y1="118" x2="420" y2="178" stroke={secondary} strokeOpacity="0.24" strokeWidth="1" />
+    </svg>
+  );
 }
 
 /**
  * Reusable media artwork component supporting:
  * 1. Future approved poster URLs (https:// or same-origin relative only) with error fallback
  * 2. Original local synthetic SVG artwork (mock mode only)
- * 3. Graceful missing-poster local placeholder with unique SVG gradient IDs
- * No direct TMDB calls, scraping, or copyrighted assets.
+ * 3. Intentional poster-free typographic cinema plates for Movies (deterministic genre palette)
+ * 4. Minimal prism placeholder for Anime when no artwork is provided
+ * No direct TMDB calls, scraping, fabricated metadata, or copyrighted assets.
  */
 export function ItemArtwork({
   posterUrl,
@@ -24,6 +153,10 @@ export function ItemArtwork({
   posterKind,
   domain,
   title,
+  tags = [],
+  releaseYear = null,
+  runtimeMinutes = null,
+  compact = false,
 }: ItemArtworkProps) {
   const safeUrl = sanitizePosterUrl(posterUrl);
   const [imgFailed, setImgFailed] = useState(false);
@@ -57,25 +190,25 @@ export function ItemArtwork({
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
-          <linearGradient id="art-maze-bg" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={`art-maze-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#091322" />
             <stop offset="55%" stopColor="#121833" />
             <stop offset="100%" stopColor="#201433" />
           </linearGradient>
-          <radialGradient id="art-maze-glow" cx="56%" cy="44%" r="54%">
+          <radialGradient id={`art-maze-glow-${uid}`} cx="56%" cy="44%" r="54%">
             <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.34" />
             <stop offset="55%" stopColor="#a78bfa" stopOpacity="0.18" />
             <stop offset="100%" stopColor="#f472b6" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="art-maze-edge" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={`art-maze-edge-${uid}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#38bdf8" />
             <stop offset="55%" stopColor="#a78bfa" />
             <stop offset="100%" stopColor="#f472b6" />
           </linearGradient>
         </defs>
-        <rect width="400" height="300" fill="url(#art-maze-bg)" />
-        <rect width="400" height="300" fill="url(#art-maze-glow)" />
-        <g stroke="url(#art-maze-edge)" strokeWidth="1.15" fill="none" opacity="0.58">
+        <rect width="400" height="300" fill={`url(#art-maze-bg-${uid})`} />
+        <rect width="400" height="300" fill={`url(#art-maze-glow-${uid})`} />
+        <g stroke={`url(#art-maze-edge-${uid})`} strokeWidth="1.15" fill="none" opacity="0.58">
           <rect x="82" y="42" width="236" height="216" rx="14" transform="rotate(-7 200 150)" />
           <rect x="112" y="68" width="176" height="164" rx="10" transform="rotate(6 200 150)" />
           <rect x="142" y="94" width="116" height="112" rx="8" transform="rotate(-12 200 150)" />
@@ -102,24 +235,24 @@ export function ItemArtwork({
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
-          <linearGradient id="art-step-bg" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={`art-step-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#140e07" />
             <stop offset="56%" stopColor="#161426" />
             <stop offset="100%" stopColor="#0e122b" />
           </linearGradient>
-          <radialGradient id="art-step-beam" cx="76%" cy="28%" r="62%">
+          <radialGradient id={`art-step-beam-${uid}`} cx="76%" cy="28%" r="62%">
             <stop offset="0%" stopColor="#fde68a" stopOpacity="0.38" />
             <stop offset="40%" stopColor="#f59e0b" stopOpacity="0.2" />
             <stop offset="100%" stopColor="#818cf8" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="art-step-line" x1="0" y1="1" x2="1" y2="0">
+          <linearGradient id={`art-step-line-${uid}`} x1="0" y1="1" x2="1" y2="0">
             <stop offset="0%" stopColor="#818cf8" stopOpacity="0.3" />
             <stop offset="55%" stopColor="#f59e0b" stopOpacity="0.82" />
             <stop offset="100%" stopColor="#fde68a" />
           </linearGradient>
         </defs>
-        <rect width="420" height="260" fill="url(#art-step-bg)" />
-        <rect width="420" height="260" fill="url(#art-step-beam)" />
+        <rect width="420" height="260" fill={`url(#art-step-bg-${uid})`} />
+        <rect width="420" height="260" fill={`url(#art-step-beam-${uid})`} />
         <line x1="0" y1="78" x2="420" y2="78" stroke="#fde68a" strokeOpacity="0.28" strokeWidth="1.4" />
         <ellipse cx="305" cy="78" rx="92" ry="8" fill="#f59e0b" fillOpacity="0.16" />
         {[0, 1, 2, 3, 4, 5, 6].map((idx) => {
@@ -135,7 +268,7 @@ export function ItemArtwork({
                 height={260 - y}
                 fill={idx === 6 ? '#f59e0b' : '#fde68a'}
                 fillOpacity={idx === 6 ? 0.24 : alpha * 0.2}
-                stroke="url(#art-step-line)"
+                stroke={`url(#art-step-line-${uid})`}
                 strokeOpacity={0.28 + idx * 0.09}
                 strokeWidth="1"
               />
@@ -178,19 +311,19 @@ export function ItemArtwork({
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
-          <linearGradient id="art-chess-bg" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`art-chess-bg-${uid}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#0e1026" />
             <stop offset="50%" stopColor="#1b1830" />
             <stop offset="100%" stopColor="#171007" />
           </linearGradient>
-          <radialGradient id="art-chess-sun" cx="50%" cy="46%" r="48%">
+          <radialGradient id={`art-chess-sun-${uid}`} cx="50%" cy="46%" r="48%">
             <stop offset="0%" stopColor="#fde68a" stopOpacity="0.42" />
             <stop offset="35%" stopColor="#f59e0b" stopOpacity="0.18" />
             <stop offset="100%" stopColor="#818cf8" stopOpacity="0" />
           </radialGradient>
         </defs>
-        <rect width="420" height="260" fill="url(#art-chess-bg)" />
-        <rect width="420" height="260" fill="url(#art-chess-sun)" />
+        <rect width="420" height="260" fill={`url(#art-chess-bg-${uid})`} />
+        <rect width="420" height="260" fill={`url(#art-chess-sun-${uid})`} />
         <circle cx="210" cy="116" r="46" fill="rgba(253,230,138,0.1)" stroke="#fde68a" strokeOpacity="0.4" strokeWidth="1.1" />
         <line x1="0" y1="120" x2="420" y2="120" stroke="#fde68a" strokeOpacity="0.38" strokeWidth="1.1" />
         <g stroke="#f59e0b" strokeOpacity="0.3" strokeWidth="1">
@@ -208,12 +341,66 @@ export function ItemArtwork({
     );
   }
 
-  // Graceful missing-poster local placeholder (no fabricated scene artwork)
-  const accent = domain === 'anime' ? '#38bdf8' : '#f59e0b';
-  const secondary = domain === 'anime' ? '#a78bfa' : '#818cf8';
-  const bgStart = domain === 'anime' ? '#0d1526' : '#161217';
-  const bgEnd = domain === 'anime' ? '#13162a' : '#111426';
-  const gradId = `poster-placeholder-${domain}-${uid}`;
+  // Intentional poster-free typographic cinema plate for Movies
+  if (domain === 'movie') {
+    const palette = resolveGenrePalette(tags, domain, title);
+    const primaryLabel = tags.find((t) => t.trim().length > 0)?.trim() ?? null;
+    const trimmedTitle = title.trim();
+    const isAsciiStart = /^[A-Za-z0-9]/.test(trimmedTitle);
+    const monogram = isAsciiStart
+      ? trimmedTitle
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() ?? '')
+          .join('')
+      : trimmedTitle.slice(0, 1);
+
+    return (
+      <div
+        className={`cinema-plate ${compact ? 'cinema-plate--compact' : ''}`}
+        role="img"
+        aria-label={`${title} 影片视觉卡片`}
+        data-testid="poster-placeholder"
+        data-variant="editorial-movie"
+        data-palette={palette.key}
+        style={{
+          background: `radial-gradient(120% 95% at 84% 22%, ${palette.glow} 0%, transparent 56%), linear-gradient(${palette.angleDeg}deg, ${palette.bgStart} 0%, ${palette.bgMid} 52%, ${palette.bgEnd} 100%)`,
+          ['--plate-accent' as string]: palette.accent,
+        }}
+      >
+        <EditorialMotif
+          motif={palette.motif}
+          accent={palette.accent}
+          secondary={palette.secondary}
+          gradId={`cinema-motif-${uid}`}
+        />
+
+        {releaseYear != null && !compact && (
+          <span className="cinema-plate-year mono-num" aria-hidden="true">
+            {releaseYear}
+          </span>
+        )}
+
+        <div className="cinema-plate-content" aria-hidden="true">
+          {primaryLabel && !compact && (
+            <span className="cinema-plate-kicker">{primaryLabel}</span>
+          )}
+          {monogram && <div className="cinema-plate-monogram">{monogram}</div>}
+          {!compact && (releaseYear != null || runtimeMinutes != null) && (
+            <div className="cinema-plate-meta mono-num">
+              {releaseYear != null && <span>{releaseYear}</span>}
+              {releaseYear != null && runtimeMinutes != null && <span>·</span>}
+              {runtimeMinutes != null && <span>{runtimeMinutes} 分钟</span>}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Minimal prism placeholder for Anime when no artwork is provided
+  const palette = resolveGenrePalette(tags, 'anime', title);
+  const gradId = `poster-placeholder-anime-${uid}`;
 
   return (
     <div
@@ -222,14 +409,14 @@ export function ItemArtwork({
       aria-label={`${title} 暂无海报`}
       data-testid="poster-placeholder"
       style={{
-        background: `linear-gradient(145deg, ${bgStart} 0%, ${bgEnd} 100%)`,
+        background: `radial-gradient(100% 80% at 50% 25%, ${palette.glow} 0%, transparent 60%), linear-gradient(145deg, ${palette.bgStart} 0%, ${palette.bgEnd} 100%)`,
       }}
     >
       <svg width="42" height="42" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id={gradId} x1="4" y1="6" x2="28" y2="26" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={accent} stopOpacity="0.65" />
-            <stop offset="100%" stopColor={secondary} stopOpacity="0.55" />
+            <stop offset="0%" stopColor={palette.accent} stopOpacity="0.68" />
+            <stop offset="100%" stopColor={palette.secondary} stopOpacity="0.58" />
           </linearGradient>
         </defs>
         <path

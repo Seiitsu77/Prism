@@ -310,9 +310,15 @@ export function OnboardingFlow({
               >
                 <div className="onboarding-seed-art">
                   <ItemArtwork
+                    posterUrl={metadata?.poster_url}
+                    posterAlt={metadata?.poster_alt}
                     posterKind={metadata?.poster_kind}
                     domain={selectedDomain}
                     title={item.title}
+                    tags={tags}
+                    releaseYear={metadata?.release_year ?? null}
+                    runtimeMinutes={!isAnime ? item.minutes ?? null : null}
+                    compact
                   />
                   {isLiked && (
                     <span className="onboarding-liked-badge">

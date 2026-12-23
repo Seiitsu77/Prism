@@ -304,3 +304,30 @@
   - 可选跨刷新个人片库摘要端点（`GET /api/v2/library`）。
   - 如需跨设备持久化「就看这个」决定或引导完成状态，建议评估独立于 `like` / `watched` 的契约字段。
   - 语音输入按规划预留。
+
+## 13. Phase 2.4B 完成：电影发现体验与无海报电影卡片设计
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`2e51352`）。
+- **核心交付**：
+  1. **集中式 18 词中文类型/主题词表与多选筛选**（`constants/catalog.ts`, `components/FilterBar.tsx`, `styles/phase24b.css`）：
+     - 将词表完整扩展为 `docs/agent/wikidata-adapter-handoff.md` 规定的全部 18 个中文词：`心理博弈、悬疑、推理、科幻、奇幻、冒险、热血、治愈、恋爱、喜剧、日常、校园、运动、音乐、历史、战争、犯罪、恐怖`。
+     - 集中管理 `MOVIE_PROMINENT_THEMES` / `ANIME_PROMINENT_THEMES` 与 `getProminentThemes` / `getSecondaryThemes`，便于 Codex 交付最终映射后单点更新。
+     - 电影频道突出显示 13 个电影相关选项，其余 5 项支持 `更多` / `收起` 折叠展开（已选中的次要词始终保持可见）。
+     - 支持多选（`aria-pressed` 清晰选中态）、`清空筛选`、无障碍键盘导航与显式 OR 语义说明（`匹配任意已选主题即可`）；跨频道切换至动漫时继续移除电影专有 `max_minutes` 上限并保留共享主题。
+  2. **高质感无海报电影卡片（Editorial Cinema Plates）**（`presentation/genrePalette.ts`, `components/ItemArtwork.tsx`, `RecommendationCard.tsx`, `ItemDetailDrawer.tsx`, `ChooseThisDialog.tsx`, `OnboardingFlow.tsx`）：
+     - 新增纯函数 `resolveGenrePalette`，严格依据服务端实际返回的 `genres` / `evidence`（无标签时回退电影/动漫中性光栅配色）生成确定性电影色板与几何折射纹样（`prism | orbits | grid | aperture | horizon | diagonal`）。
+     - 无海报电影卡片呈现衬线首字/英文缩写字标（Monogram，`aria-hidden="true"` 避免重复标题语义冲突）、可选超大年份水印（仅在 `release_year` 存在时渲染）、可选类型眉标与片长，呈现刻意设计的影展/胶片质感，而非简陋的「暂无海报」占位框。
+     - 严格兼容 `data-testid="poster-placeholder"` 并附加 `data-variant="editorial-movie"` 与 `data-palette="..."`。
+     - 详情抽屉、推荐卡片与「就看这个」确认弹窗全面兼容无海报电影与超长多语言标题（`overflow-wrap: anywhere`）。
+  3. **数据诚信**：
+     - 绝不伪造海报、评分、上映年份、类型、简介、推荐解释或匹配百分比。
+     - 合成元数据仅限显式 mock 模式；HTTP 模式仅渲染服务端实际可用字段。
+     - 完整保留 `Like / Save / Watched / Skip / Undo / Choose This` 全部交互。
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**12 passed / 89 passed**（`3.87s`；含 `phase24b.test.tsx` 4 项新测试覆盖 18 词集中词表、确定性色板、多选/OR 提示/清空/跨域剥离 `max_minutes`、空结果、HTTP 无元数据无海报卡片与年份水印边界、超长多语言标题与无障碍键盘关闭）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-CT4YIK_5.js` `355.03 kB` / `104.68 kB` gzip，`index-VSA7mM72.css` `64.46 kB` / `11.91 kB` gzip，`RecommendationLab-C7D5NrEV.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **剩余依赖**：
+  - 真实 Wikidata 电影目录导入与最终规范化类型词表映射（待 Codex 完成 `WikidataMovieAdapter` 后单点更新 `frontend/src/constants/catalog.ts`）。
+  - 后端展示资料只读接口（`original_title`、`release_year` 等）评审上线后，可通过既有 `MetadataProvider` 适配器无缝接入。
+  - 若未来需展示经授权海报 URL，后端返回安全 `https://` 或同源相对路径即可由 `ItemArtwork` 直接渲染并在失败时自动回退至电影排版视觉卡。
