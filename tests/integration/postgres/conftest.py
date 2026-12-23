@@ -7,6 +7,22 @@ from sqlalchemy import text
 from tests.api.conftest import Api, error_code, keys
 
 SERVER = os.environ.get("PRISM_TEST_DATABASE_URL")
+# Whatever these tests import is invented, also where it borrows the name of a real source.
+INVENTED = ("demo", "synthetic", "test", "vec", "other", "tmdb", "wikidata", "bangumi", "x", "t", "s", "a", "foo", "malmo")
+
+
+PERMIT = text("""
+    INSERT INTO source_permissions (source, use, allowed, basis, decided_by)
+    SELECT source, use, true, 'invented for these tests', 'project'
+      FROM unnest(CAST(:sources AS text[])) source, unnest(ARRAY['store', 'display', 'embed', 'redistribute']) use""")
+
+
+def permit(url):
+    from app.db import make_engine
+    engine = make_engine(url)
+    with engine.begin() as db:
+        db.execute(PERMIT, {"sources": list(INVENTED)})
+    engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -20,6 +36,7 @@ def server():
 def database(server):
     from app.db.testing import temporary_database
     with temporary_database(server) as url:
+        permit(url)
         yield url
 
 
@@ -94,6 +111,7 @@ def catalogue_url(server):
     """A second database: tests that approve records must not change what others see."""
     from app.db.testing import temporary_database
     with temporary_database(server) as url:
+        permit(url)
         yield url
 
 
@@ -144,6 +162,10 @@ class Shop:
             self.sql(f"DELETE FROM {table}", purge=True)
         self.sql("DELETE FROM catalog_revisions WHERE revision > 0", purge=True)
         self.sql("DELETE FROM media_items")
+        with self.engine.begin() as db:  # A test may have changed what is permitted.
+            db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
+            db.exec_driver_sql("DELETE FROM source_permissions")
+            db.execute(PERMIT, {"sources": list(INVENTED)})
         self.engine.dispose()
 
 

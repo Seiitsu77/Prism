@@ -1,5 +1,6 @@
 """Migrations, and the rules the database enforces no matter who writes to it."""
 import argparse
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,15 @@ CATALOGUE = """
     UNION ALL
     SELECT 'index', indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
 """
+
+
+def step_down(config, revision):
+    """Past 0005, which protects the decisions that every import needs."""
+    from alembic import command
+    config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
+    command.downgrade(config, "0004")
+    config.cmd_opts = None
+    command.downgrade(config, revision)
 
 
 def catalogue(url):
@@ -55,9 +65,11 @@ def test_downgrade_is_complete_and_refuses_to_destroy_data(server):
         assert catalogue(url) == fresh
 
         assert [seed(engine).inserted, seed(engine).inserted] == [3, 0]
-        with pytest.raises(RuntimeError, match="catalog_entries is not empty"):
+        with pytest.raises(RuntimeError, match="source_permissions is not empty"):
             command.downgrade(config, "base")
         check_ready(engine)
+        with pytest.raises(RuntimeError, match="catalog_entries is not empty"):
+            step_down(config, "base")
         with engine.begin() as db:
             db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
             db.exec_driver_sql("DELETE FROM catalog_entries")
@@ -98,7 +110,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0004"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0005"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -120,18 +132,20 @@ def test_export_permissions_start_as_no_and_are_not_dropped_by_accident(library)
 
     from app.catalog.approval import approve
     from app.db import alembic_config
+    from app.synthetic import permit
     config = alembic_config(library.shop.url)
     permissions = "SELECT semantic_export FROM catalog_entries WHERE to_revision IS NULL"
     library.publish(library.record("m1"))
-    command.downgrade(config, "0003")  # Nobody allowed anything yet, so nothing is lost.
+    step_down(config, "0003")  # Nobody allowed anything yet, so nothing is lost.
     command.upgrade(config, "head")
+    permit(library.engine)
     assert library.shop.sql(permissions) == [(False,)]
     # Nothing changes for what was approved before, so it need not be approved again.
     options = {"source": "synthetic", "basis": "b", "semantic_fields": ["title", "tags"]}
     assert approve(library.engine, **options).unchanged == 1
     assert approve(library.engine, **options, allow_export=True).updated == 1
     with pytest.raises(RuntimeError, match="catalog_entries has export permissions"):
-        command.downgrade(config, "0003")
+        step_down(config, "0003")
     assert library.shop.sql(permissions) == [(True,)]
     config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
     command.downgrade(config, "0003")
@@ -264,6 +278,21 @@ def test_catalogue_accepts_future_domains_sources_and_relations(sql):
     assert sql("DELETE FROM media_items WHERE item_key LIKE '%:x:1'") == 2
 
 
+def test_a_rollback_does_not_drop_what_is_shown(library):
+    from alembic import command
+
+    from app.catalog.presentations import import_presentations
+    from app.db import alembic_config
+    library.publish(library.record("m1"))
+    line = {"schema_version": 1, "item_key": "movie:synthetic:m1", "source": "synthetic", "release_year": 1999,
+            "provenance": {"snapshot": "p", "retrieved_at": "2026-12-01T00:00:00Z"}}
+    assert import_presentations(library.engine, [json.dumps(line)]).inserted == 1
+    library.shop.sql("DELETE FROM source_permissions", purge=True)
+    with pytest.raises(RuntimeError, match="media_presentations is not empty"):
+        command.downgrade(alembic_config(library.shop.url), "0004")
+    assert library.shop.sql("SELECT release_year FROM media_presentations") == [(1999,)]
+
+
 def test_texts_cleared_before_vectors_existed_have_to_be_approved_again(library):
     """0003 cannot know the hash of an earlier approval, and says so instead of guessing."""
     from alembic import command
@@ -271,14 +300,16 @@ def test_texts_cleared_before_vectors_existed_have_to_be_approved_again(library)
     from app.catalog.approval import approve
     from app.catalog.embeddings import coverage, import_embeddings
     from app.db import alembic_config
+    from app.synthetic import permit
     films = [library.record("m1"), library.record("m2")]
     library.publish(films[0])
     library.publish(films[1], fields=())
     library.embed((films[0], [1, 0, 0]))
     library.index()
     config = alembic_config(library.shop.url)
-    command.downgrade(config, "0002")  # Works with indexes and vectors in place, and keeps the vectors.
+    step_down(config, "0002")  # Works with indexes and vectors in place, and keeps the vectors.
     command.upgrade(config, "head")
+    permit(library.engine)
     assert library.shop.sql("SELECT semantic_fields, semantic_hash FROM catalog_entries ORDER BY item_key") == [
         (["tags", "title"], None), ([], None)]
     assert [(c.current, c.stale, c.missing, c.without_text) for c in coverage(library.engine)] == [(0, 0, 0, 2)]

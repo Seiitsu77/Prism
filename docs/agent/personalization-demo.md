@@ -18,16 +18,20 @@ docker compose -f app/infra/compose.yaml up -d --wait
 Get-Content app\infra\.env | Where-Object { $_ -match '^\w+=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
 ```
 
-**2. 迁移**。没有新的迁移，已经是最新版本时什么也不做。
+**2. 迁移**。已经是最新版本时什么也不做。
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
 ```
 
-**3. 生成作品和向量，导入并审核。** 演示的结果只在目录里没有其他作品时与下文一致。如果库里已有别的作品，请换一个空库。
+**3. 生成作品和向量，登记许可，导入并审核。** 演示的结果只在目录里没有其他作品时与下文一致。如果库里已有别的作品，请换一个空库。
 
 ```powershell
 app\.venv\Scripts\python -m app.synthetic build\taste --demonstration --dimension 64
+```
+
+```powershell
+app\.venv\Scripts\python -m app.db allow --source taste --use store display embed --basis "自编数据" --decided-by "项目"
 ```
 
 ```powershell

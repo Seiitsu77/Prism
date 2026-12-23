@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from pydantic_core import from_json
 from sqlalchemy import Connection, Engine, text
 
+from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import ItemKey, research_only
 from app.db.connection import reading
 from app.db.embeddings import EmbeddingSpace, check_vector, register
@@ -26,7 +27,7 @@ _SAME = 1e-4
 _MOVING = {"latest", "main", "master", "head", "newest", "current"}
 
 Reason = Literal["invalid_json", "invalid", "research_only", "other_space", "duplicate", "not_approved",
-                 "no_semantic_text", "other_text", "other_vector"]
+                 "not_permitted", "no_semantic_text", "other_text", "other_vector"]
 
 
 class EmbeddingRecord(BaseModel):
@@ -190,7 +191,7 @@ def parse(number: int, line: str | bytes, space: EmbeddingSpace) -> EmbeddingRec
 
 def _store(db: Connection, space: EmbeddingSpace, accepted: Sequence[tuple[int, EmbeddingRecord]],
            report: EmbeddingReport, *, write: bool) -> None:
-    named = {"model": space.model, "version": space.version}
+    named, permissions = {"model": space.model, "version": space.version}, Permissions(db)
     # Vectors are looked up one by one. In a join, PostgreSQL would compare each with all others until
     # it has statistics about them, and that is not yet the case when an import is repeated at once.
     approved = {row.item_key: row for row in db.execute(text("""
@@ -203,7 +204,7 @@ def _store(db: Connection, space: EmbeddingSpace, accepted: Sequence[tuple[int, 
     new, known = [], []
     for number, record in accepted:
         entry = approved.get(record.item_key)
-        if problem := _refuse(entry, record):
+        if problem := _refuse(entry, record, permissions):
             report.rejected.append(Rejected(number, record.item_key, *problem))
         elif entry.stored == record.content_hash:
             known.append((number, record))
@@ -240,9 +241,11 @@ def _store(db: Connection, space: EmbeddingSpace, accepted: Sequence[tuple[int, 
         named | _columns(new) | {"dimension": space.dimension, "hashes": [record.content_hash for record in new]})
 
 
-def _refuse(entry: Any, record: EmbeddingRecord) -> tuple[Reason, str] | None:
+def _refuse(entry: Any, record: EmbeddingRecord, permissions: Permissions) -> tuple[Reason, str] | None:
     if entry is None:
         return "not_approved", "the item is not in the approved catalogue"
+    if problem := permissions.problem(record.item_key.split(":")[1], *NEEDS["vectors"]):
+        return "not_permitted", problem
     if entry.semantic_hash is None:
         return "no_semantic_text", ("the cleared fields are empty" if entry.semantic_fields
                                     else "no field was cleared for semantic use")

@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from math import isfinite
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import (
     AwareDatetime,
@@ -94,10 +94,13 @@ class MediaRecord(BaseModel):
         return self
 
 
+Record = TypeVar("Record", bound=BaseModel)
+
+
 @dataclass(frozen=True)
-class Accepted:
+class Accepted(Generic[Record]):
     number: int
-    media: MediaRecord
+    media: Record
     provenance: dict[str, Any]  # As received, including keys this code does not know.
 
 
@@ -105,18 +108,23 @@ class Accepted:
 class Rejected:
     number: int  # Position in the input, from 1.
     item_key: str | None
-    reason: Literal["invalid_json", "invalid", "research_only", "duplicate"]
+    reason: Literal["invalid_json", "invalid", "research_only", "duplicate", "not_imported"]
     problems: tuple[str, ...]
 
 
-def parse_records(lines: Iterable[str | bytes]) -> tuple[list[Accepted], list[Rejected]]:
+def parse_records(lines: Iterable[str | bytes]) -> tuple[list[Accepted[MediaRecord]], list[Rejected]]:
+    return parse(lines, MediaRecord, lambda record: record.item_key)
+
+
+def parse(lines: Iterable[str | bytes], model: type[Record],
+          key: Callable[[Record], Any]) -> tuple[list[Accepted[Record]], list[Rejected]]:
     """Checks every record on its own. Of several valid records with the same key, the first counts."""
-    accepted: dict[str, Accepted] = {}
+    accepted: dict[Any, Accepted[Record]] = {}
     rejected = []
     for number, line in enumerate(lines, 1):
-        result = _parse(number, line)
+        result = _parse(number, line, model)
         if isinstance(result, Accepted):
-            first = accepted.setdefault(result.media.item_key, result)
+            first = accepted.setdefault(key(result.media), result)
             if first is not result:
                 result = Rejected(number, result.media.item_key, "duplicate", (f"same key as record {first.number}",))
         if isinstance(result, Rejected):
@@ -124,7 +132,7 @@ def parse_records(lines: Iterable[str | bytes]) -> tuple[list[Accepted], list[Re
     return list(accepted.values()), rejected
 
 
-def _parse(number: int, line: str | bytes) -> Accepted | Rejected:
+def _parse(number: int, line: str | bytes, model: type[Record]) -> Accepted[Record] | Rejected:
     try:
         text = line.decode("utf-8-sig") if isinstance(line, bytes) else line
         data = json.loads(text)
@@ -140,7 +148,7 @@ def _parse(number: int, line: str | bytes) -> Accepted | Rejected:
         return Rejected(number, key, "invalid", (problem,))
     try:
         # Strict JSON mode: "12" is not a number and 1700000000 is not a date.
-        media = MediaRecord.model_validate_json(text)
+        media = model.model_validate_json(text)
     except ValidationError as exc:
         # Messages name the field and the rule, never the value.
         errors = exc.errors(include_url=False, include_context=False, include_input=False)

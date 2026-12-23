@@ -14,6 +14,7 @@ from backend.domains.ranking import features
 from sqlalchemy import ARRAY, Connection, Engine, Text, any_, func, insert, literal, select, text, update
 
 from app.catalog.media import content_hash, to_media
+from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import research_only
 from app.db.tables import catalog_entries, catalog_revisions
 
@@ -68,6 +69,8 @@ def approve(engine: Engine, *, basis: str, source: str | None = None, snapshot: 
 
     Items that cannot be served are refused one by one. So are items that were withdrawn earlier,
     unless they are named in `items`: approving a whole source must not undo a takedown.
+
+    Raises NotPermitted, and approves nothing, if a source may not be used in the way that is asked for.
     """
     _require_selection(source, items)
     with engine.begin() as db:
@@ -82,9 +85,11 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
     fields = sorted(set(semantic_fields))
     if allow_export and not fields:
         raise ValueError("name the fields that may be exported")
+    needed = [*NEEDS["served"], *(NEEDS["semantic"] if fields else ()), *(NEEDS["exportable"] if allow_export else ())]
+    permissions = Permissions(db)  # Before the other lock, in the same order as an import that approves.
     current = _lock(db)
     revision, added, updated, unchanged = None, 0, 0, 0
-    refused = [Refused(key, "not imported") for key in _not_imported(db, items)]
+    refused = [Refused(key, "not imported") for key in not_imported(db, items)]
     for rows in _batches(db, source, snapshot, items):
         entries, replaced = [], []
         for row in rows:
@@ -96,6 +101,7 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
             except ValueError as exc:
                 refused.append(Refused(row.item_key, str(exc)))
                 continue
+            permissions.require(row.record["source"], *needed)
             # The hash also differs if the recommendation module now builds the text in another way.
             if (row.served_record, row.served_fields, row.served_hash, row.served_export) == (
                     row.record, fields, entry["semantic_hash"], allow_export):
@@ -193,7 +199,7 @@ def _close(db: Connection, revision: int, *selected: Any) -> int:
                       .values(to_revision=revision)).rowcount
 
 
-def _not_imported(db: Connection, items: Collection[str] | None) -> list[str]:
+def not_imported(db: Connection, items: Collection[str] | None) -> list[str]:
     if items is None:
         return []
     return list(db.scalars(text("SELECT k FROM unnest(CAST(:items AS text[])) k EXCEPT SELECT item_key FROM media_items "

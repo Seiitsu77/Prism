@@ -48,6 +48,7 @@ class Cinema(Shop):
     def __init__(self, url):
         super().__init__(url)
         lines = list(synthetic.demonstration())
+        synthetic.permit(self.engine, "taste")
         self.works = {work["item_key"]: work for work in map(json.loads, lines)}
         self.load(*self.works.values())
         report = approve(self.engine, source="taste", basis="invented", semantic_fields=synthetic.SEMANTIC_FIELDS)

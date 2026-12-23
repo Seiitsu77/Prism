@@ -1,6 +1,8 @@
 """python -m app.db COMMAND, using PRISM_DATABASE_URL.
 
-Commands: check | seed | import | approve | withdraw | catalog | metadata-quality
+Commands: check | seed | allow | deny | permissions
+          import | approve | withdraw | catalog | metadata-quality
+          import-presentations | remove-presentations
           export-texts | import-embeddings | index-embeddings | embeddings
 """
 from __future__ import annotations
@@ -9,6 +11,7 @@ import argparse
 import json
 import os
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from typing import Any, get_args
 
@@ -19,6 +22,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.catalog.approval import approve, overview, withdraw
 from app.catalog.embeddings import coverage, import_embeddings
 from app.catalog.importer import ImportReport, import_records
+from app.catalog.permissions import USES, NotPermitted, Terms, decide
+from app.catalog.permissions import overview as permissions
+from app.catalog.presentations import import_presentations, remove_presentations
 from app.catalog.quality import quality, render
 from app.catalog.texts import export_texts
 from app.db.connection import DatabaseNotReady, check_ready, make_engine
@@ -28,11 +34,13 @@ from app.engine.fake import CATALOG
 
 def seed(engine: Engine) -> ImportReport:
     """Imports and approves the three invented works from contracts/flow.json."""
+    basis = "invented for contracts/flow.json"
+    decide(engine, "demo", ("store", "display"), allowed=True, basis=basis, decided_by="project")
     return import_records(engine, [json.dumps({
         "schema_version": 1, "item_key": work["item_key"], "title": work["title"], "themes": work["themes"],
         "quality_prior": work["score"], "episodes": work.get("episodes"), "minutes": work.get("minutes"),
         "provenance": {"dataset": "synthetic", "snapshot": "contracts/flow.json"},
-    }) for work in CATALOG], strict=True, approve="invented for contracts/flow.json")
+    }) for work in CATALOG], strict=True, approve=basis)
 
 
 def _import_embeddings(engine: Engine, file: Path, space: EmbeddingSpace, **options: bool) -> tuple[dict[str, Any], bool]:
@@ -56,6 +64,19 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="is the database reachable and at the right revision?")
     commands.add_parser("seed", help="import and approve three synthetic works")
+    allowing = commands.add_parser("allow", help="record what a source may be used for, once its terms were reviewed")
+    denying = commands.add_parser("deny", help="record what a source may not be used for (any more)")
+    for command in (allowing, denying):
+        command.add_argument("--source", required=True, help="as in an item key, such as wikidata")
+        command.add_argument("--use", dest="uses", nargs="+", required=True, choices=USES)
+        command.add_argument("--basis", required=True, type=_basis, help="why, for the record")
+        command.add_argument("--decided-by", required=True, type=_basis, metavar="ROLE", help="a role, not a name")
+        command.add_argument("--terms-url")
+        command.add_argument("--terms-dated", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    allowing.add_argument("--valid-until", type=date.fromisoformat, metavar="YYYY-MM-DD", help="the last day")
+    allowing.add_argument("--max-age-days", type=int, help="how long data may be kept; not supported yet")
+    allowing.add_argument("--notice", help="what has to be shown with it; not supported yet")
+    commands.add_parser("permissions", help="what each source may be used for, and what is there without permission")
     importing = commands.add_parser("import", help="import catalogue records, which are not served until approved")
     importing.add_argument("file", type=Path, help="JSON Lines: one record per line, UTF-8")
     importing.add_argument("--strict", action="store_true", help="write nothing if any record is rejected")
@@ -76,6 +97,12 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("catalog", help="what is imported and what is served")
     measuring = commands.add_parser("metadata-quality", help="how fit the metadata is for semantic use, in numbers")
     measuring.add_argument("--json", action="store_true", help="the same report for programs")
+    showing = commands.add_parser("import-presentations",
+                                  help="store what is only shown to people, such as original titles")
+    showing.add_argument("file", type=Path, help="JSON Lines, see docs/agent/source-permissions.md")
+    showing.add_argument("--strict", action="store_true", help="write nothing if any record is rejected")
+    removing = commands.add_parser("remove-presentations", help="delete all of it that came from one source")
+    removing.add_argument("--source", required=True)
     exporting = commands.add_parser("export-texts", help="write the texts that vectors may be computed from")
     exporting.add_argument("file", type=Path, help="a new file: JSON Lines, see docs/agent/semantic-retrieval.md")
     exporting.add_argument("--domain", choices=get_args(Domain))
@@ -112,6 +139,19 @@ def main(argv: list[str] | None = None) -> int:
             result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=args.items,
                              semantic_fields=args.semantic_fields, allow_export=args.allow_export)
             report, refused = asdict(result), bool(result.refused)
+        elif args.command in ("allow", "deny"):
+            terms = Terms(**{name: getattr(args, name, None) for name in Terms.__dataclass_fields__})
+            report = decide(engine, args.source, args.uses, allowed=args.command == "allow", basis=args.basis,
+                            decided_by=args.decided_by, terms=terms)
+        elif args.command == "permissions":
+            report = permissions(engine)
+            refused = any(found["not_permitted"] for found in report)
+        elif args.command == "import-presentations":
+            with args.file.open("rb") as lines:
+                result = import_presentations(engine, lines, strict=args.strict)
+            report, refused = asdict(result), bool(result.rejected)
+        elif args.command == "remove-presentations":
+            report = {"source": args.source, "removed": remove_presentations(engine, args.source)}
         elif args.command == "metadata-quality":
             report = quality(engine)
             if not args.json:
@@ -121,7 +161,8 @@ def main(argv: list[str] | None = None) -> int:
             result = export_texts(engine, args.file, domain=args.domain, source=args.source)
             # Texts that nobody cleared are no fault. An approval that no longer holds is one.
             report = asdict(result)
-            refused = not result.written or bool({"outdated_approval", "research_only"} & result.skipped.keys())
+            refused = not result.written or bool({"outdated_approval", "research_only", "source_not_permitted"}
+                                                 & result.skipped.keys())
         elif args.command == "import-embeddings":
             report, refused = _import_embeddings(engine, args.file, space, strict=args.strict, dry_run=args.dry_run)
         elif args.command == "index-embeddings":
@@ -141,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         raise SystemExit(f"Cannot {'write' if args.command == 'export-texts' else 'read'} {args.file}: {exc.strerror}"
                          ) from None
+    except NotPermitted as exc:
+        raise SystemExit(f"Nothing was written: {exc}. Once somebody has reviewed the terms, record the decision with "
+                         "`python -m app.db allow`.") from None
     except ValueError as exc:
         raise SystemExit(f"Nothing was written: {exc}") from None
     except SQLAlchemyError as exc:

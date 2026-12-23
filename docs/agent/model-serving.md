@@ -35,6 +35,7 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 
 - **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。
 - **审核的是当时的内容。** 之后重新导入了新版本，推荐仍用审核过的旧版本，直到再次审核。
+- **来源要先登记许可。** 审核需要 `store` 和 `display`，放行语义字段还需要 `embed`，允许导出还需要 `redistribute`。缺一项就整批拒绝，见 [source-permissions.md](source-permissions.md)。
 - **每次审核都要写明依据**（`--basis`），与时间一起保存在 `catalog_revisions`。
 - **研究数据永远不能通过。** 导入、审核、`Media` 类和数据库约束各查一次。来源或 `provenance` 指向 MovieLens、MAL 或 Anime Compass，或带有 `research_only` 标记的记录都会被拒绝。去掉标记后改名的数据程序认不出来，仍要靠审核人把关。
 - **合成数据没有特权**，同样要审核，依据写“自编数据”即可。
@@ -64,6 +65,7 @@ BEGIN;
 SET LOCAL prism.allow_purge = 'on';
 DELETE FROM catalog_entries WHERE split_part(item_key, ':', 2) = :source;
 DELETE FROM media_items WHERE source = :source;
+DELETE FROM media_presentations WHERE source = :source;
 COMMIT;
 ```
 
@@ -234,7 +236,11 @@ Get-Content app\infra\.env | Where-Object { $_ -match '^\w+=' } | ForEach-Object
 app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
 ```
 
-**3. 导入并审核合成作品。** 第一条只导入，此时 `served` 是 0。
+**3. 登记许可，导入并审核合成作品。** 导入之后、审核之前，`served` 是 0。
+
+```powershell
+app\.venv\Scripts\python -m app.db allow --source synthetic --use store display --basis "original demo data" --decided-by "项目"
+```
 
 ```powershell
 app\.venv\Scripts\python -m app.db import app\infra\demo-catalog.jsonl

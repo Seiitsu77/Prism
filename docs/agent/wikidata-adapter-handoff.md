@@ -1,0 +1,320 @@
+# Wikidata 转换程序的输入与输出
+
+更新于 2026-12-22，分支 `feature/agent-backend`。写给实现 `WikidataMovieAdapter` 的推荐模块（Codex）。
+
+- **输入**：取数程序写出的 `entities.jsonl`，每行一部电影。
+- **输出**：`catalog.jsonl`（作品记录）和 `presentations.jsonl`（展示资料），由后端导入。
+- `Media`、`to_database_record()` 和 `normalize(row, *, snapshot)` 都**不需要改动**，已有测试锁定。
+- 还没有取过真实数据，也没有登记 Wikidata 的许可。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
+
+格式依据：[Wikibase JSON 说明](https://doc.wikimedia.org/Wikibase/master/php/docs_topics_json.html)、[`wbgetentities` 说明](https://www.wikidata.org/w/api.php?action=help&modules=wbgetentities)和[电影属性表](https://www.wikidata.org/wiki/Wikidata:WikiProject_Movies/Properties)，查阅于 2026-12-22。
+
+## 分工
+
+已由产品负责人决定（2026-12-22）：
+
+| 推荐模块（Codex） | 后端（Claude） |
+|---|---|
+| `WikidataMovieAdapter`，放在 `ml/adapters.py` | 取数程序：选片、限流、重试、断点、`entities.jsonl` |
+| 类型规范化和词表 | 导入时的格式校验 |
+| 主题映射 | 写入数据库 |
+| 推荐特征 | 展示资料的存储 |
+| 评分覆盖分析 | 来源许可的登记与检查 |
+
+后端不写第二个转换程序，也不维护类型词表。
+
+```
+Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）─┬─▶ catalog.jsonl       ─▶ import ─▶ approve
+                                                           └─▶ presentations.jsonl ─▶ import-presentations
+```
+
+## 三个文件的共同要求
+
+- UTF-8 的 JSON Lines，每行一个对象，没有空行。空行会被当作坏记录。
+- 不含 `NaN`、`Infinity` 和 NUL 字符（`\u0000`）。
+- 未知写 `null`，列表写 `[]`。**不填默认值，不猜，也不从别的字段推。**
+- 同样的输入得到逐字节相同的输出。记录按输入的顺序，列表排序去重（`Media` 已经这样做）。
+- 真实数据的文件不进仓库。测试只用自编记录。
+
+## 输入：entities.jsonl
+
+每行是一个外层对象，直接作为 `row` 传给 `normalize`：
+
+```json
+{
+  "schema_version": 1,
+  "item_id": "Q900001",
+  "entity": {
+    "id": "Q900001",
+    "type": "item",
+    "lastrevid": 1234567890,
+    "modified": "2027-01-10T08:00:00Z",
+    "labels": {
+      "zh-hans": {"language": "zh-hans", "value": "灯塔里的钟"},
+      "en": {"language": "en", "value": "The Lighthouse Clock"}
+    },
+    "aliases": {"zh-hans": [{"language": "zh-hans", "value": "灯塔钟声"}]},
+    "claims": {
+      "P1476": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P1476", "datatype": "monolingualtext", "datavalue": {"type": "monolingualtext", "value": {"text": "The Lighthouse Clock", "language": "en"}}}}],
+      "P577": [
+        {"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P577", "datatype": "time", "datavalue": {"type": "time", "value": {"time": "+2020-03-00T00:00:00Z", "timezone": 0, "before": 0, "after": 0, "precision": 10, "calendarmodel": "http://www.wikidata.org/entity/Q1985727"}}}},
+        {"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P577", "datatype": "time", "datavalue": {"type": "time", "value": {"time": "+2019-00-00T00:00:00Z", "timezone": 0, "before": 0, "after": 0, "precision": 9, "calendarmodel": "http://www.wikidata.org/entity/Q1985727"}}}}
+      ],
+      "P2047": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P2047", "datatype": "quantity", "datavalue": {"type": "quantity", "value": {"amount": "+6210", "unit": "http://www.wikidata.org/entity/Q11574"}}}}],
+      "P136": [
+        {"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P136", "datatype": "wikibase-item", "datavalue": {"type": "wikibase-entityid", "value": {"entity-type": "item", "id": "Q900200", "numeric-id": 900200}}}},
+        {"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "somevalue", "property": "P136", "datatype": "wikibase-item"}}
+      ],
+      "P57": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P57", "datatype": "wikibase-item", "datavalue": {"type": "wikibase-entityid", "value": {"entity-type": "item", "id": "Q900300", "numeric-id": 900300}}}}],
+      "P179": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P179", "datatype": "wikibase-item", "datavalue": {"type": "wikibase-entityid", "value": {"entity-type": "item", "id": "Q900400", "numeric-id": 900400}}}}],
+      "P364": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P364", "datatype": "wikibase-item", "datavalue": {"type": "wikibase-entityid", "value": {"entity-type": "item", "id": "Q900500", "numeric-id": 900500}}}}]
+    },
+    "sitelinks": {"zhwiki": {"site": "zhwiki", "title": "灯塔里的钟", "badges": []}}
+  },
+  "referenced": {
+    "Q900200": {"labels": {"zh": {"language": "zh", "value": "悬疑片"}}},
+    "Q900300": {"labels": {"zh-hans": {"language": "zh-hans", "value": "林远"}, "mul": {"language": "mul", "value": "Lin Yuan"}}},
+    "Q900400": {"labels": {"en": {"language": "en", "value": "Lighthouse series"}}},
+    "Q900500": {"labels": {"zh": {"language": "zh", "value": "英语"}}, "claims": {"P305": [{"type": "statement", "rank": "normal", "mainsnak": {"snaktype": "value", "property": "P305", "datatype": "external-id", "datavalue": {"type": "string", "value": "en"}}}]}}
+  },
+  "provenance": {
+    "snapshot": "wikidata-2027-01-15",
+    "retrieved_at": "2027-01-15T03:00:00Z",
+    "url": "https://www.wikidata.org/wiki/Q900001",
+    "license": "CC0-1.0",
+    "revision": "1234567890"
+  }
+}
+```
+
+| 字段 | 内容 |
+|---|---|
+| `schema_version` | 外层格式的版本，整数 1 |
+| `item_id` | **用来组成作品键的编号** |
+| `entity` | `wbgetentities` 返回的条目。`claims` 和 `sitelinks` 不裁剪；标签和别名只保留中文各变体、`mul` 和 `en`；不含 `descriptions` |
+| `referenced` | 条目里 `P136`、`P57`、`P272`、`P179`、`P364` 指向的条目，按编号索引。有 `labels`，语言条目另有 `P305`、`P218`。取不到的编号不出现 |
+| `provenance` | 来源信息，**原样抄进两份输出** |
+
+取数程序保证：
+
+- `item_id` 不重复，所有记录的 `snapshot` 相同。文件要么完整，要么不存在。
+- 每行都已按选片条件确认是电影，转换程序不需要判断子类关系。
+- **条目被合并后，`item_id` 仍是我们以前用的编号**，`entity.id` 才是新编号。两者可能不同，所以作品键只能用 `item_id`。
+- 已删除的条目不会出现，由取数程序另行报告。
+
+### 读取时容易出错的地方
+
+| 情况 | 处理 |
+|---|---|
+| `rank` | 忽略 `deprecated`。有 `preferred` 时只用 `preferred`，否则用全部 `normal` |
+| `snaktype` 为 `somevalue` 或 `novalue` | 没有 `datavalue`，按未知处理 |
+| 时间 `+2019-00-00T00:00:00Z` | 月和日可以是 `00`，`date.fromisoformat` 会报错，所以现有的 `_year` 不能直接用。只取年份，`precision` 小于 9 时按未知处理 |
+| 数量 `"+6210"` | 是带符号的小数文本，不是数字，要按 `unit` 换算 |
+| 语言代码 | 标签用 `zh-hans`、`mul` 这类小写代码，不是 BCP 47 的大小写 |
+| [`mul`](https://www.wikidata.org/wiki/Help:Default_values_for_labels_and_aliases) | “多语言默认值”。人名常常只有它，没有 `zh` 或 `en` |
+
+## 输出一：catalog.jsonl
+
+一行就是 `Media.to_database_record()` 的结果，再并入输入的 `provenance`：
+
+```python
+row = media.to_database_record()
+row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["provenance"]}
+```
+
+顺序不能反：`Media` 写出的键要覆盖输入里的同名键。`Media` 没有存放获取时间的地方，这一步必须由写文件的代码完成。
+
+上例的输出：
+
+```json
+{
+  "schema_version": 1,
+  "item_key": "movie:wikidata:Q900001",
+  "domain": "movie",
+  "source": "wikidata",
+  "external_id": "Q900001",
+  "title": "灯塔里的钟",
+  "original_title": "The Lighthouse Clock",
+  "alternative_titles": ["灯塔钟声"],
+  "description": null,
+  "genres": ["悬疑"],
+  "themes": [],
+  "tags": [],
+  "creators": ["林远"],
+  "studios": [],
+  "platforms": [],
+  "release_year": 2019,
+  "family_id": "Q900400",
+  "quality_prior": null,
+  "popularity": null,
+  "rating_count": null,
+  "episodes": null,
+  "minutes": 104,
+  "metadata_json": {},
+  "provenance": {
+    "snapshot": "wikidata-2027-01-15",
+    "retrieved_at": "2027-01-15T03:00:00Z",
+    "url": "https://www.wikidata.org/wiki/Q900001",
+    "license": "CC0-1.0",
+    "revision": "1234567890",
+    "adapter": "wikidata-movie-1",
+    "dataset": "wikidata",
+    "source_revision": "wikidata-2027-01-15",
+    "semantic_fields": []
+  }
+}
+```
+
+| 字段 | 来自 | 要求 |
+|---|---|---|
+| `item_key` | `item_id` | `movie:wikidata:` 加编号，`Q` 大写。现有的 `_id` 只接受数字，不能直接用 |
+| `title` | 中文标签，没有则用下一行的 `original_title` | **必填**。中文依次取 `zh-hans`、`zh-cn`、`zh-sg`、`zh-my`、`zh`、`zh-hant`、`zh-tw`、`zh-hk`、`zh-mo`。都没有就不收录 |
+| `original_title` | `P1476` | 多个不同的值时写 `null` |
+| `alternative_titles` | 中文别名 | 可选，每项最多 200 个字符 |
+| `description` | — | 始终 `null`，Wikidata 没有剧情简介 |
+| `genres` | `P136` 的编号，经词表映射 | 只写词表里的词，每项最多 50 个字符，最多 20 项。没有映射的不写，计入报告 |
+| `themes` | 主题映射 | 同上。没有获准的依据时写 `[]` |
+| `tags` `platforms` | — | `[]`。不要把没有映射的类型名放进 `tags`，否则会被当作可筛选的词 |
+| `creators` `studios` | `P57`、`P272` 在 `referenced` 里的名字 | 按上面的中文顺序，再 `mul`、`en`。没有名字的跳过，不写编号。`studios` 每项最多 200 个字符 |
+| `minutes` | `P2047` | 正整数。秒 `Q11574`、分 `Q7727`、时 `Q25235` 换算后向上取整，其他单位按未知处理。0 按未知处理 |
+| `release_year` | `P577` | 取最早的年份 |
+| `family_id` | `P179` | 系列的编号。多个不同的值时写 `null` |
+| `quality_prior` `rating_count` | — | `null`，Wikidata 没有评分 |
+| `popularity` | — | `null`，直到推荐模块决定用什么信号。它目前不影响排序 |
+| `episodes` | — | `null`，电影不允许有值 |
+| `metadata_json` | — | `{}`，或一个 JSON 对象。不放原始响应 |
+| `provenance.adapter` | 转换程序的版本 | 规则或词表变化时要换，以便追查 |
+
+- **片长有多个不同的值**（不同版本、不同剪辑）时，取舍由转换程序决定，但要固定并写进 `docs/ml`。建议取最大值：设了片长上限的用户不会拿到超时的版本。
+- **不写 `relations`。** `to_database_record()` 会把 `Media.relations` 放进 `provenance.untyped_relations`，第一批留空即可。
+- `semantic_fields` 留空。哪些字段能生成向量由审核人决定，记录自己写的不算数。
+
+### `Media` 允许但导入会拒绝的值
+
+`Media` 的检查比导入宽。以下值能构造出 `Media`，但那一行会被拒绝：
+
+| 值 | 导入的上限 |
+|---|---|
+| `alternative_titles`、`genres`、`themes`、`tags`、`studios`、`platforms` 的任一项，或 `family_id` | 200 个字符 |
+| `minutes`、`episodes` | 2³¹ − 1 |
+| `rating_count` | 2⁶³ − 1 |
+| 任何文本里的 NUL 字符 | 不允许 |
+| `snapshot` 等来源信息以 `mal`、`movielens` 等研究来源的名字开头 | 不允许 |
+
+反过来没有问题：导入接受 `to_database_record()` 的全部键。导入格式另有 `relations` 和 `research_only`，都可以省略。
+
+## 输出二：presentations.jsonl
+
+给用户看的原名、语言和年份，字段定义见 [source-permissions.md](source-permissions.md#展示资料)。上例的输出：
+
+```json
+{
+  "schema_version": 1,
+  "item_key": "movie:wikidata:Q900001",
+  "source": "wikidata",
+  "original_title": "The Lighthouse Clock",
+  "original_language": "en",
+  "release_year": 2019,
+  "provenance": {
+    "snapshot": "wikidata-2027-01-15",
+    "retrieved_at": "2027-01-15T03:00:00Z",
+    "url": "https://www.wikidata.org/wiki/Q900001",
+    "license": "CC0-1.0",
+    "revision": "1234567890",
+    "adapter": "wikidata-movie-1"
+  }
+}
+```
+
+| 字段 | 要求 |
+|---|---|
+| `item_key` | 与 `catalog.jsonl` 里的相同。没有写进 `catalog.jsonl` 的作品不写 |
+| `source` | 始终是 `wikidata` |
+| `original_title` | 取 `media.original_title`，不取原始文本：`Media` 会合并空白并规范成 NFC。超过 300 个字符时写 `null` |
+| `original_language` | `P364` 指向的语言在 `referenced` 里的 `P305`，没有则用 `P218`。只接受“语言-文字-地区”这几段，如 `en`、`zh-Hant`、`es-419`，不符合时写 `null`。多个不同的值，或默片使用的“不适用”，都写 `null` |
+| `release_year` | 取 `media.release_year`，但只接受 1870 至明年，超出时写 `null` |
+| `provenance` | 输入的 `provenance` 加上 `adapter`。`snapshot` 和带时区的 `retrieved_at` **必填** |
+
+- 三项全是 `null` 时**不写这一行**，否则会被拒绝。
+- 不能有其他字段。写了 `description`、`poster_url` 或 `genres`，整行会被拒绝。
+- 一个字段超出范围会让**整行**被拒绝，所以要先改成 `null` 再写。
+
+**为什么两份文件都有原名和年份**：作品记录供计算使用，推荐特征和语义文本都从那里读；展示资料只给人看。`catalog.jsonl` 只能写 Wikidata 自己的资料。以后若有其他来源补充原名等，只写进它自己的展示资料，这样才能单独删除。
+
+## 与现有代码的衔接
+
+### `normalize` 的返回值
+
+沿用 `Adapter` 协议，`row` 是上面的外层对象：
+
+| 结果 | 何时 | `ml.ingest` 的计数 |
+|---|---|---|
+| `Media` | 正常 | `accepted` |
+| `None` | 记录没有错，但不收录，例如没有可用的片名 | `skipped` |
+| `ValueError` | 结构不对，例如缺少 `item_id` 或 `entity`，或 `provenance.snapshot` 与参数 `snapshot` 不同 | `malformed`，退出码 1 |
+
+个别字段有问题时，该字段按未知处理，不要丢掉整部作品。
+
+### `ml/ingest.py` 需要补充两处
+
+现在的命令直接打印 `to_database_record()`，而且只有一个输出：
+
+1. **并入来源信息**，即上面那两行 Python。否则没有 `retrieved_at`，`media_sources` 不会留下来源记录。
+2. **第二个输出文件**，用于 `presentations.jsonl`。怎样实现由推荐模块决定，例如给转换程序加一个返回展示资料的方法，再给命令加一个输出路径。
+
+其他来源的行为不必改变。
+
+### 类型词表
+
+主题筛选要求文字完全相同，在 `genres`、`themes` 和 `tags` 里查找，不认同义词。所以词表要与用户能说出的词一致。对话助手目前认识这 18 个：
+
+> 心理博弈、悬疑、推理、科幻、奇幻、冒险、热血、治愈、恋爱、喜剧、日常、校园、运动、音乐、历史、战争、犯罪、恐怖
+
+- **意思相同时请用上面的写法**，例如“恋爱”而不是“爱情”，“悬疑”而不是“悬疑片”。否则用户说“恋爱”会一部都找不到。
+- 可以增加新词，例如“动作”“纪录”。**请在交付时给出完整词表**，后端据此扩充对话助手。在那之前，助手听不懂这些新词。
+- 前端目前只提供“心理博弈”一个可选主题，而真实电影很可能没有这个主题。前端也需要这份词表。
+
+## 交付前的检查
+
+不需要数据库。两条命令分别检查两份输出，列出每条被拒绝的记录和原因：
+
+```powershell
+app\.venv\Scripts\python -c "import sys; from app.catalog.records import parse_records as p; ok, bad = p(open(sys.argv[1], 'rb')); print(len(ok), 'accepted'); [print(r) for r in bad]" .\catalog.jsonl
+```
+
+```powershell
+app\.venv\Scripts\python -c "import sys; from app.catalog.records import parse; from app.catalog.presentations import PresentationRecord as P; ok, bad = parse(open(sys.argv[1], 'rb'), P, lambda r: (r.item_key, r.source)); print(len(ok), 'accepted'); [print(r) for r in bad]" .\presentations.jsonl
+```
+
+交付时请附上：
+
+- 两份输出的行数，以及 `accepted`、`skipped`、`malformed` 的数量。
+- 没有映射的类型：编号和出现次数，不需要片名。
+- 完整的类型和主题词表。
+
+之后由后端导入，**先作品，后展示资料**：
+
+```powershell
+app\.venv\Scripts\python -m app.db import .\catalog.jsonl --strict
+```
+
+```powershell
+app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --strict
+```
+
+## 还有哪些阻碍
+
+| 阻碍 | 影响 | 由谁解决 |
+|---|---|---|
+| 本文档和 `0005` 还在 `feature/agent-backend`，不在 `main` | 推荐模块的分支看不到格式和检查命令 | 集成负责人合并 |
+| 没有 `WikidataMovieAdapter`、词表和 `ml/ingest.py` 的两处补充 | 没有可导入的文件 | 推荐模块 |
+| 取数程序还没写 | 没有真实的 `entities.jsonl`。**不影响转换程序开工**，它可以用自编记录开发 | 后端 |
+| 没有项目联系地址 | 不能向 Wikimedia 发第一个请求 | 产品或部署负责人 |
+| 选片条件没有定：约 500 部怎么选，是否包括短片和电视电影 | 取数程序无法决定取哪些 | 产品负责人 |
+| Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
+| 没有质量先验 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
+| 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
+| `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |
+| 前端的可选主题只有“心理博弈” | 用户在界面上选不到真实电影的类型 | 前端，需要先有词表 |
+
+前两项解决后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。

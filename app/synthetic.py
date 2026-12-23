@@ -22,12 +22,20 @@ from pathlib import Path
 from typing import Any
 
 from backend.domains.media import TEXT_FIELDS, Media, Provenance
+from sqlalchemy import Engine
 
+from app.catalog.permissions import decide
 from app.db.embeddings import EmbeddingSpace
 
 LABELS = [f"标签{n:03}" for n in range(200)]
 WEIGHTS = [1 / (n + 1) for n in range(200)]  # A few labels are everywhere and most are rare.
 SEMANTIC_FIELDS = ("title", "themes", "genres", "tags")
+
+
+def permit(engine: Engine, source: str = "synthetic") -> None:
+    """Nobody else has a say in what we made up ourselves. Only for tests and benchmarks."""
+    decide(engine, source, ("store", "display", "embed", "redistribute"), allowed=True,
+           basis="invented by app/synthetic.py", decided_by="project")
 
 
 def records(size: int) -> Iterator[str]:

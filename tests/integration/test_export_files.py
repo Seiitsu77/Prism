@@ -32,6 +32,7 @@ def items(source, exportable=True):
 @pytest.fixture(autouse=True)
 def catalogue(monkeypatch):
     monkeypatch.setattr(texts, "reading", lambda engine: nullcontext(SimpleNamespace(scalar=lambda query: 1)))
+    monkeypatch.setattr(texts, "Permissions", lambda db, hold: SimpleNamespace(problem=lambda source, *uses: None))
     monkeypatch.setattr(texts, "approved_texts", lambda db, *, domain, source: items(source or "a", source != "none"))
 
 
