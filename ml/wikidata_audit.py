@@ -16,6 +16,15 @@ FEATURES = (*STRUCTURED, "year", "runtime", "language", "wikipedia", "awards", "
 TIERS = ("tier1", "tier2", "tier3", "invalid")
 
 
+def tier_features(item, row):
+    entity = row["entity"]
+    return dict(genres=item.genres or None, themes=item.themes or None,
+                creators=item.creators or None, studios=item.studios or None,
+                cast=wd.ids(entity, "P161") or None, family=item.family_id,
+                year=item.release_year, runtime=item.minutes,
+                language=wd.language(entity, row.get("referenced", {})))
+
+
 def signals(item, row):
     """None means no usable observation. Numeric zero is an observation."""
     entity = row["entity"]
@@ -28,11 +37,7 @@ def signals(item, row):
             if count is not None:
                 counts.append(count)
     # Only distinguish absent, all zero and any positive. Never pool rating scales.
-    return dict(genres=item.genres or None, themes=item.themes or None,
-                creators=item.creators or None, studios=item.studios or None,
-                cast=wd.ids(entity, "P161") or None, family=item.family_id,
-                year=item.release_year, runtime=item.minutes,
-                language=wd.language(entity, row.get("referenced", {})),
+    return dict(**tier_features(item, row),
                 wikipedia=editions(entity), awards=award_count(entity),
                 rating=int(any(scores)) if scores else None,
                 votes=int(any(counts)) if counts else None)

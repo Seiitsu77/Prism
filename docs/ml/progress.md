@@ -1,3 +1,31 @@
+# Phase 2.4D · 首批生产电影目录准备
+
+从干净的 `feature/recommendation`、`98e9bc2` 开始。执行 `git status -sb`、`git branch --show-current`，阅读既有类型与题材提案及 `git show feature/agent-backend:docs/agent/catalog-5000-plan.md`。后端基线为 `a5bb261`。
+
+- 完成 [13 项签核表](genre_signoff.md)与[目录分析及操作步骤](phase24d_results.md)。只读查阅这 13 个类型条目并记录固定修订。全部待人工签核，P921 暂缓。未补采电影、未打开 141 部隔离批次，未训练、生成向量、改变排序、接入评分或写数据库。
+- 预览结果为 5,000 对有效记录，类型覆盖 4,458 部，中文片名 4,202 部，Tier 1/2/3 分别 4,433、567、0 部。类型与主题不混用。默认映射未改变。预览只返回汇总，真实逐条数据未持久化。正式转换需新版本审核记录，通过双文件解析检查才发布。
+- 改动包括 `ml/catalog_5000.py`、`ml/catalog_5000_vocabulary.json`、`ml/wikidata.py`、`ml/wikidata_audit.py`、`tests/ml/test_catalog_5000.py` 和本目录的 `genre_signoff.md`、`phase24d_results.md`、`schema.md`、`progress.md`。独立扩展待审词集以支持惊悚，保留合成编号。分层只读取原有九项结构特征。
+- 首次预览严格比较两端来源对象时失败。确认推荐侧多三个规范字段后改为单独验证三项并比较其余字段。两次成功预览的共同统计项一致，后一版补充普通与优先声明差异和零计数。自动审批因跟踪引用限制拒绝 `git fetch origin`，改用下列只读检查确认三个远端分支均与本地引用相符。
+- 以下在工作区根目录执行。pytest 覆盖 ML 顶层所有测试及后端交接，121 项与 1,559 个子测试通过。unittest 89 项通过，两项测试集重叠。合成双文件校验通过，范围检查通过。本轮不执行研究实验和模型训练套件。
+
+```powershell
+git ls-remote --heads origin refs/heads/feature/recommendation refs/heads/feature/agent-backend refs/heads/main
+$py = '.\ml\.venv\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$file = '..\prism-claude\data\catalog-5000.jsonl'
+Get-FileHash -Algorithm SHA256 -LiteralPath $file, "$file.manifest.json"
+& $py -m ml.catalog_5000 preview $file
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q @($suite.FullName) tests/integration/test_wikidata_handoff.py
+& $py -m unittest discover -s tests/ml
+& $py -m tests.ml.check_wikidata_import
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
+**后续交接**　先由实际审核人逐行签核，再使用独立获批版本转换。后端需更新原计划中的 v2 路径，并确认来源许可和无类型、恐怖子类的排除边界。建议下一轮核对两个浪漫喜剧编号及喜剧剧情的定义，暂不拆分。无共享契约变更请求。
+
 # Phase 2.4C 后续 · 生产词表审核提案
 
 从干净的 `feature/recommendation`、`ef05128` 开始，执行 `git status -sb`、`git branch --show-current`。只使用既有文档、属性汇总及授权的本地只读试点文件。未联网补采，未调用外部评分，未运行排序或模型实验。

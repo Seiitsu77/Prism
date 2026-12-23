@@ -19,6 +19,7 @@ RESEARCH = re.compile(r"movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compas
 # Vocabulary v1. These IDs belong only to the invented fixtures, never a global QID map.
 GENRES = ("悬疑", "推理", "科幻", "奇幻", "冒险", "恋爱", "喜剧", "运动", "音乐", "历史",
           "战争", "犯罪", "恐怖", "动作", "纪录", "剧情", "动画")
+REVIEWABLE_GENRES = (*GENRES, "惊悚")
 THEMES = ("心理博弈", "悬疑", "推理", "科幻", "奇幻", "冒险", "热血", "治愈", "恋爱",
           "喜剧", "日常", "校园", "运动", "音乐", "历史", "战争", "犯罪", "恐怖")
 FIXTURE_GENRES = {f"Q{900200+i}": word for i, word in enumerate(GENRES)}
@@ -46,6 +47,10 @@ class Vocabulary:
     @classmethod
     def load(cls, path):
         data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=distinct_keys)
+        return cls.from_data(data)
+
+    @classmethod
+    def from_data(cls, data):
         if not isinstance(data, dict):
             raise ValueError("expected vocabulary object")
         legacy = set(data) == {"P136", "P921"}
@@ -54,7 +59,7 @@ class Vocabulary:
             raise ValueError("expected positive vocabulary version and property maps")
         verified = {"P136": {}, "P921": {}}
         proposals = set()
-        for prop, words in (("P136", GENRES), ("P921", THEMES)):
+        for prop, words in (("P136", REVIEWABLE_GENRES), ("P921", THEMES)):
             if not isinstance(data[prop], dict):
                 raise ValueError("expected property map")
             for key, entry in data[prop].items():
