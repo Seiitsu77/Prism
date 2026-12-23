@@ -75,7 +75,7 @@ class PersonalizedEngine:
         with timed("profile_ms"):  # Whatever the strategy prepares for this person is part of it.
             approved = {media.item_key: media for media in found.named}
             plan = self._strategy.plan(Context(
-                domain, profile, taste, tuple(approved[key] for key in signals.liked if key in approved),
+                domain, filters, profile, taste, tuple(approved[key] for key in signals.liked if key in approved),
                 tuple(found.items), near.similarity))
         basis, items = None, []
         with timed("rank_ms"):

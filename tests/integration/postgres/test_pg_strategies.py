@@ -7,6 +7,7 @@ import pytest
 from app.catalog.approval import withdraw
 from app.personalization.replay import replay, summary
 from app.personalization.strategies import STRATEGIES, Labels, Plan
+from app.synthetic import films
 from backend.domains import MODEL_VERSION
 from backend.domains.ranking import Hit, Score
 from tests.integration.postgres.test_pg_personalization import (
@@ -152,6 +153,92 @@ def test_hidden_items_and_filters_do_not_depend_on_the_strategy(cinema, visit):
     assert names(api.recommend({"domain": "movie", "themes": ["科幻"]})) == ["m9"]
     api.recommend(MOVIES)
     assert not {"m6", "m7", "m8", "m10"} & {*names(api.chat("不要战争片", domain="movie"))}
+
+
+# The cold start, by its setting
+
+
+COLD = {"personalization": "labels_cold_start"}
+
+
+@pytest.fixture
+def unrated(shop):
+    """As the real films: nobody knows how good they are."""
+    shop.publish(*map(json.loads, films(120)))
+    return shop
+
+
+def model(shop, api):
+    [row] = shop.sql("SELECT model_version, config_revision FROM recommendation_snapshots WHERE snapshot_id = :s",
+                     s=api.state["snapshot_id"])
+    return tuple(row)
+
+
+def test_new_people_get_a_varied_page_only_if_that_is_chosen(unrated, browser):
+    def first(**settings):
+        api = browser(unrated.boot(settings=settings))
+        api.recommend(MOVIES)
+        return api, [int(key.rsplit(":")[2]) for key in (item["item_key"] for item in api.state["items"])]
+    usual, by_key = first()
+    _, by_labels = first(**LABELS)
+    api, varied = first(**COLD)
+    assert by_key == by_labels == [1, 10, 100, 101, 102, 103, 104, 105, 106, 107]
+    assert set(varied) != set(by_key) and first(**COLD)[1] == varied  # The same for every new person.
+    assert model(unrated, usual) == (MODEL_VERSION, "skip_ttl_seconds=86400")
+    assert model(unrated, api) == (f"{MODEL_VERSION}+cold-start-1", RULES + "personalization=labels_cold_start")
+    assert [item["evidence"] for item in api.state["items"]] == [[]] * 10
+    assert {frozenset(item) for item in api.state["items"]} <= {frozenset(item) for item in usual.state["items"]} | {
+        frozenset({"item_key", "title", "score", "evidence", "minutes"})}
+
+
+def test_the_first_like_ends_the_cold_start_and_its_undo_brings_it_back(unrated, browser, caplog):
+    caplog.set_level("INFO", "prism.metrics")
+    api, labels = (browser(unrated.boot(settings=chosen)) for chosen in (COLD, LABELS))
+    before = api.recommend(MOVIES).json()["items"]
+    genres = {row.item_key: row.genres for row in unrated.sql("SELECT item_key, genres FROM media_items")}
+    liked = next(item["item_key"] for item in before if genres[item["item_key"]])
+    after = api.feedback("like", liked, event_id="one").json()["items"]
+    labels.recommend({"domain": "movie", "themes": genres[liked][:1]}, limit=50)
+    labels.feedback("like", liked)
+    assert after == labels.recommend(MOVIES).json()["items"] != before
+    assert model(unrated, api)[0] == f"{MODEL_VERSION}+taste-2"
+    later = browser(unrated.boot(settings=COLD), api)
+    assert later.undo("one").json()["items"] == before and model(unrated, later)[0] == f"{MODEL_VERSION}+cold-start-1"
+    said = [(line["strategy"], line["fallback"]) for line in map(json.loads, (
+        r.getMessage() for r in caplog.records if r.name == "prism.metrics")) if "labels_cold" in line["config_revision"]]
+    assert said == [("cold_start", "no_likes"), ("labels_cold_start", None), ("cold_start", "no_likes")]
+
+
+def test_hidden_films_and_conditions_hold_during_the_cold_start(unrated, browser):
+    api = browser(unrated.boot(settings=COLD))
+    api.recommend(MOVIES)
+    hidden = set()
+    for action, place in (("watched", 0), ("skip", 4)):
+        # From the list as it is now: without the first film, later places may go to others as well.
+        hidden.add(api.state["items"][place]["item_key"])
+        assert api.feedback(action, api.state["items"][place]["item_key"]).status_code == 200
+    assert not hidden & {item["item_key"] for item in api.recommend(MOVIES, limit=50).json()["items"]}
+    assert model(unrated, api)[0] == f"{MODEL_VERSION}+cold-start-1"  # Neither of the two is a like.
+    genres = {f"movie:synthetic:{n}": record for n, record in enumerate(map(json.loads, films(120)), 1)}
+    for item in api.recommend({"domain": "movie", "themes": ["剧情"], "max_minutes": 110}).json()["items"]:
+        assert "剧情" in genres[item["item_key"]]["genres"] and item["minutes"] <= 110 and item["evidence"] == ["剧情"]
+    api.recommend(MOVIES)
+    for item in api.chat("不要剧情片", domain="movie").json()["items"]:
+        assert "剧情" not in genres[item["item_key"]]["genres"]
+
+
+def test_cold_start_lists_can_be_computed_again_and_older_ones_stay_as_they_were(unrated, browser):
+    api = browser(unrated.boot(settings=LABELS))
+    api.recommend(MOVIES)
+    api = browser(unrated.boot(settings=COLD), api)
+    api.recommend(MOVIES)
+    api.recommend({"domain": "movie", "themes": ["剧情", "喜剧"], "max_minutes": 120}, limit=20)
+    api.feedback("skip", api.state["items"][0]["item_key"])
+    api.chat("不要剧情片", domain="movie")
+    unrated.publish(film("m999", genres=["科幻"], quality_prior=0.9))  # From here on, one film is rated.
+    api.recommend(MOVIES)
+    assert (api.state["items"][0]["title"], model(unrated, api)[0]) == ("m999", MODEL_VERSION)
+    assert summary(replay(unrated.engine)) == {"labels": {"same": 1}, "labels_cold_start": {"same": 5}}
 
 
 class Broken(Labels):

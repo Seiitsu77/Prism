@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 # `off`, and the names in app/personalization/strategies.py. That module is only imported if one is chosen.
-PERSONALIZATION = ("off", "labels", "semantic")
+PERSONALIZATION = ("off", "labels", "labels_cold_start", "semantic")
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,8 @@ class Settings:
     # How long skipping an item hides it.
     skip_ttl: timedelta = timedelta(hours=24)
     # What likes do: nothing (`off`), or similar items come first, by `labels` or by `semantic` similarity
-    # as well, and the liked ones themselves are not recommended again. docs/agent/personalization.md
+    # as well, and the liked ones themselves are not recommended again. `labels_cold_start` also has a varied
+    # page for people without likes. docs/agent/personalization.md
     personalization: str = "off"
     # The vectors to use for `semantic`.
     embedding_model: str | None = None

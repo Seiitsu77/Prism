@@ -122,6 +122,19 @@ def test_another_order_is_not_mistaken_for_other_films(address):
         assert (found["changed_by_ranking"], found["lists_in_another_order_only"], found["lists"]) == (0, 5, 5)
 
 
+def test_the_cold_start_keeps_every_promise_and_changes_only_what_it_should(address):
+    from app.personalization.strategies import LabelsWithColdStart
+    from app.personalization_validation import validate
+    result = validate(address, {"labels": Labels, "labels_cold_start": LabelsWithColdStart}, rounds=1, samples=0)
+    assert result["passed"] is True
+    labels, cold = (one["lists"] for one in result["strategies"].values())
+    assert cold["0"]["strategies"] == {"cold_start": 5} and cold["0"]["fallbacks"] == {"no_likes": 5}
+    assert cold["0"]["ranked"]["alike_in_genres"] < labels["0"]["ranked"]["alike_in_genres"]
+    assert cold["5"]["ranked"] == labels["5"]["ranked"]
+    blank = result["strategies"]["labels_cold_start"]["liked_without_genre"]
+    assert (blank["strategy"], blank["fallback"]) == ("cold_start", "no_match")
+
+
 # What it has to notice
 
 

@@ -275,7 +275,7 @@ app\.venv\Scripts\python -m app.persona_evaluation --rounds 5 --likes 1 3
 | 列表过窄，没有多样性处理 | 喜欢几部后只剩一两种类型 | 推荐模块 |
 | 权重没有评估过 | 不能说开启后更好 | 推荐模块离线评估 |
 | 冷启动时第 1 次请求慢 | 5 万部时超过 1 秒 | 后端，本阶段没有改 |
-| 双进程服务有两次请求没有得到回应 | [原因没有查明，也没有重现](real-catalog-validation.md#没有查明的问题)。部署多个进程之前要在目标环境验证 | 后端 |
+| 双进程服务有三次请求没有得到回应 | [原因没有查明，也没有重现](real-catalog-validation.md#没有查明的问题)。部署多个进程之前要在目标环境验证 | 后端 |
 | 真实目录的标签太少 | 喜欢几部之后，[几十到几百部电影并列第一](real-catalog-validation.md#诊断)，名次由作品编号决定 | 推荐模块 |
 | 过载时没有保护 | 不出错，但等待时间没有上限，测到 5 秒 | 后端和部署 |
 | 真实目录的评分没有核实过：Wikidata 有可选的评分声明，[估计只有一成多的电影有](wikidata-acquisition.md#各项内容的覆盖率)，已决定只用于诊断。来源的许可也没有登记 | 新用户的默认排序失去依据，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度) | 产品负责人和推荐模块 |

@@ -9,12 +9,14 @@ the recommendation module, so all that is needed here is a class that hands it w
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 
+from backend.domains.cold_start import ColdStart
 from backend.domains.media import Media
 from backend.domains.ranking import RerankingStrategy, ScoringStrategy
 
@@ -30,6 +32,7 @@ class Context:
     """
 
     domain: str
+    filters: Mapping[str, Any]  # As in the contract. They were applied already.
     profile: TasteProfile
     taste: DomainTaste  # The part of the profile that counts in this domain.
     liked: tuple[Media, ...]  # What is still approved of it, from all domains, the most recent like first.
@@ -84,9 +87,38 @@ def _effect(score: TasteScore, shown: Sequence[Media]) -> str | None:
     return "labels" if any(match.value for match in matches) else None
 
 
+# Goes with the settings of ColdStart below. A test fails if the lists change without a new one.
+COLD_START = "cold-start-1"
+
+
+@dataclass(frozen=True)
+class LabelsWithColdStart:
+    """Like `labels`, but whoever gives it nothing to go by sees different genres and decades.
+
+    Without likes that is what the product owner decided on 2026-12-23. The same goes for likes that no
+    candidate has anything in common with. Otherwise, liking a film without a genre would replace
+    the whole page by the one in the order of the item keys.
+    """
+
+    name: str = "labels_cold_start"
+    versions: ClassVar[Mapping[str, str]] = {"labels_cold_start": VERSION, "cold_start": COLD_START}
+
+    def plan(self, context: Context) -> Plan | None:
+        if context.taste.support:
+            score = TasteScore(context.taste, context.near)
+            if any(score.match(media).value for media in context.candidates):
+                return Plan(score, lambda shown: self.name if _effect(score, shown) else None)
+        if any(media.quality_prior is not None for media in context.candidates):
+            return None  # ColdStart knows nothing of quality, and would throw away what is known about it.
+        # The salt stands for what was asked and not for who asked, as the recommendation module does it.
+        explore = ColdStart(salt=json.dumps(context.filters, sort_keys=True))
+        return Plan(explore.score, lambda shown: "cold_start", explore.rerank)
+
+
 # By the value of PRISM_PERSONALIZATION.
 STRATEGIES: Mapping[str, Callable[[], Strategy]] = {
     "labels": Labels,
+    "labels_cold_start": LabelsWithColdStart,
     "semantic": partial(Labels, "semantic"),
 }
 

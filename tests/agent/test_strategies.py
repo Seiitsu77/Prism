@@ -14,9 +14,12 @@ from app.errors import EngineUnavailable
 from app.main import create_app
 from app.personalization.engine import PersonalizedEngine
 from app.personalization.replay import strategy_of
-from app.personalization.strategies import STRATEGIES, Labels, Plan, check
+from app.personalization.strategies import COLD_START, STRATEGIES, Labels, LabelsWithColdStart, Plan, check
 from app.schemas import parse_filters
 from app.session import Signals
+from app.synthetic import films
+from backend.domains import recommend_from
+from backend.domains.cold_start import ColdStart
 from backend.domains.media import Media, Provenance
 from backend.domains.ranking import Hit, Score
 from tests.integration.ranking import Shortest, TakingTurns
@@ -141,7 +144,7 @@ def test_a_strategy_learns_what_somebody_likes_and_nothing_about_who_they_are():
     assert [m.title for m in context.liked] == ["m3", "m1"]  # The most recent first, and only what is approved.
     assert {m.title for m in context.candidates} == {"m2", "m4", "m5", "m6"}  # What is liked is hidden already.
     assert (context.domain, context.profile.unavailable, context.taste.support, context.near) == ("movie", 1, 2, {})
-    assert set(vars(context)) == {"domain", "profile", "taste", "liked", "candidates", "near"}
+    assert set(vars(context)) == {"domain", "filters", "profile", "taste", "liked", "candidates", "near"}
     with pytest.raises(FrozenInstanceError):
         context.liked = ()
 
@@ -167,6 +170,93 @@ def test_a_list_that_rests_on_nothing_is_the_one_that_everybody_gets():
     assert nothing == ask(Scripted(plan=False), "m1") and {item.score for item in nothing.items} == {0}
     empty = ask(Scripted(rerank=lambda ordered: []), "m1")
     assert names(empty) == ["m2", "m3", "m4", "m5", "m6"] and empty.identity.model_version == "prior-1"
+
+
+# People without likes, with `labels_cold_start`
+
+
+UNRATED = [Media(**{**{name: tuple(value) if isinstance(value, list) else value for name, value in record.items()},
+                    "provenance": Provenance("films")})
+           for line in films(300) for record in [json.loads(line)] if record.pop("schema_version")]
+BY_KEY = {item.item_key: item for item in UNRATED}
+COLD = "prior-1+cold-start-1"
+
+
+def numbers(ranked):
+    return [int(item.item_key.rsplit(":", 1)[1]) for item in ranked.items]
+
+
+def explore(*liked, strategy=LabelsWithColdStart, catalogue=UNRATED, limit=10, **filters):
+    def candidates(domain, *, themes, maximum, excluded=(), named=(), **_):
+        return Candidates(3, [m for m in catalogue if m.item_key not in excluded and (not themes or {*themes} & {*m.genres})
+                              and (maximum is None or m.minutes and m.minutes <= maximum)],
+                          [m for m in catalogue if m.item_key in named])
+    keys = tuple(f"movie:synthetic:{number}" for number in liked)
+    adapter = EngineAdapter(PersonalizedEngine(SimpleNamespace(candidates=candidates), strategy=strategy()),
+                            ServingIdentity("domains", "prior-1"), personal=True, over_catalog=True)
+    return adapter.recommend(parse_filters({**MOVIES, **filters}), limit, keys, Signals(keys))
+
+
+def spread(ranked):
+    shown = [BY_KEY[item.item_key] for item in ranked.items]
+    return len({genre for item in shown for genre in item.genres}), len({item.release_year // 10 for item in shown})
+
+
+def test_the_first_page_stays_the_same_until_it_gets_a_new_version():
+    """If this fails, the recommendation module or the settings changed. Then COLD_START needs a new name."""
+    assert (COLD_START, numbers(explore())) == ("cold-start-1", [192, 41, 268, 210, 18, 79, 6, 87, 263, 24])
+    assert numbers(explore(max_minutes=100, themes=["喜剧", "科幻"])) == [222, 208, 45, 20, 140, 77, 214, 53, 186, 138]
+
+
+def test_it_is_the_cold_start_of_the_recommendation_module_and_nothing_else():
+    for filters in (MOVIES, {**MOVIES, "themes": ["剧情"]}, {**MOVIES, "max_minutes": 90}):
+        start = ColdStart(salt=json.dumps(filters, sort_keys=True))
+        expected = recommend_from(catalog=lambda: UNRATED, filters=filters, limit=10, excluded=[], score=start.score,
+                                  rerank=start.rerank)
+        found = explore(**filters)
+        assert [(i.item_key, i.score, list(i.evidence)) for i in found.items] == [
+            (i["item_key"], i["score"], list(i["evidence"])) for i in expected]
+        assert found.identity.model_version == COLD
+
+
+def test_people_without_likes_see_more_genres_and_decades():
+    usual, varied = explore(strategy=Labels), explore()
+    assert numbers(usual) == [1, 10, 100, 101, 102, 103, 104, 105, 106, 107]  # The order of the keys, as text.
+    assert (spread(usual), spread(varied)) == ((7, 6), (12, 10))
+    assert all(item.evidence == () for item in varied.items)  # Nothing is claimed about them.
+
+
+def test_whoever_likes_something_gets_the_same_as_with_labels():
+    liked = next(n for n, item in enumerate(UNRATED, 1) if item.genres == ("科幻",))
+    for filters in ({}, {"themes": ["科幻", "喜剧"]}, {"max_minutes": 100}):
+        with_labels = explore(liked, strategy=Labels, **filters)
+        assert explore(liked, **filters) == with_labels and with_labels.identity.model_version == "prior-1+taste-2"
+
+
+def test_likes_that_say_nothing_do_not_bring_back_the_order_of_the_keys(lines):
+    blank = next(n for n, item in enumerate(UNRATED, 1) if not item.genres)
+    for liked in (blank, 99999):  # No genre, and no longer in the catalogue.
+        with telemetry.request("test"):
+            found = explore(liked)
+        [line] = lines()
+        assert (line["strategy"], line["fallback"]) == ("cold_start", "no_match" if liked == blank else "likes_unavailable")
+        # The film was not on the first page, so hiding it changes nothing there.
+        assert found == explore() and found.identity.model_version == COLD and "rerank_ms" in line
+
+
+def test_what_is_known_about_quality_is_not_thrown_away():
+    assert UNRATED[51].minutes == 148
+    rated = [*UNRATED[:51], replace(UNRATED[51], quality_prior=0.9)]
+    assert explore(catalogue=rated) == explore(catalogue=rated, strategy=Labels)
+    assert numbers(explore(catalogue=rated))[0] == 52
+    # Only what qualifies matters.
+    assert explore(catalogue=rated, max_minutes=147).identity.model_version == COLD
+
+
+def test_nothing_to_show_stays_nothing(lines):
+    with telemetry.request("test"):
+        assert explore(themes=["不存在"]).items == ()
+    assert lines()[0]["empty"] is True
 
 
 # What a strategy cannot do
