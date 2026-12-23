@@ -12,7 +12,7 @@ Phase 2.3D 已完成：测量了个性化服务的就绪度，写好了真实电
 
 - **就绪度**：[serving-readiness.md](serving-readiness.md)。目标是推荐接口 P95 ≤ 300 毫秒，以下都是本机合成数据。1,000 部作品时三种模式都达到；10,000 部时个性化在每个进程每秒约 15 次请求以内达到；**50,000 部时个性化只有 1 人使用才达到**。测量中没有出错的请求。
 - **行为评估**：用自编的四类用户和没有历史的用户，经过 v2 接口比较“不个性化、本人的偏好、别人的偏好”。列表确实跟随本人的喜欢，没有历史的用户看到的与关闭时完全相同。同时发现**列表会过窄**，喜欢同一类型的 3 部作品后只剩这一种类型。只说明行为，不说明推荐质量。
-- **真实电影目录**：[movie-catalog-integration.md](movie-catalog-integration.md)。**TMDB 现在不能直接接入**，它的条款禁止用于机器学习应用，需要书面答复。建议先用 CC0 的 Wikidata，但它没有评分、简介和海报。
+- **真实电影目录**：[movie-catalog-integration.md](movie-catalog-integration.md)。**TMDB 现在不能直接接入**，它的条款禁止用于机器学习应用，需要书面答复。**产品负责人已决定第一批用 CC0 的 Wikidata**，它没有评分、简介和海报。还没有取过任何数据。
 - **元数据契约提案**：同一文档的[第五节](movie-catalog-integration.md#五元数据契约提案)。列表用可选的 `include=metadata`，详情用 `GET /api/v2/items/{item_key}`。只是提案，没有实现。
 - **产品指标提案**：[product-metrics-proposal.md](product-metrics-proposal.md)。定义了曝光、详情、最终选择、决策时间和 3 分钟成功率。喜欢和收藏不算做出了选择。没有加任何统计代码。
 - **测量工具**：`app/load_test.py` 启动真实的服务进程，从客户端计时，分开冷启动与热身后的结果。失败的请求算错误，样本不足时不给百分位。`app/persona_evaluation.py` 做行为评估。
@@ -324,7 +324,7 @@ HTTP 路由 main.py
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
-- 真实目录多半没有评分。请决定没有质量先验时怎样排序，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
+- 第一批真实目录用 Wikidata，**没有评分**。上线前请决定没有质量先验时怎样排序，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -373,7 +373,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 评审[真实目录的接入方案和元数据契约](movie-catalog-integration.md#待决定)，决定第一个来源，并就 TMDB 的使用取得书面答复。
+4. 第一批来源已定为 Wikidata。先做不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)：许可登记和展示资料表。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。
