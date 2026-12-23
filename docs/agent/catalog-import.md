@@ -1,12 +1,18 @@
 # 作品目录导入
 
-更新于 2026-12-21，分支 `feature/agent-backend`。格式版本 `schema_version = 1`。
+更新于 2026-12-22，分支 `feature/agent-backend`。格式版本 `schema_version = 1`。
 
 把整理好的 JSON 记录校验后写入 `media_items`、`media_sources` 和 `media_relations`。**导入的作品不会直接出现在推荐里**，需要先审核，见 [model-serving.md](model-serving.md#作品怎样才能被推荐)。
 
 ## 使用
 
 先按 [database.md](database.md#本地启动windows-powershell) 启动数据库并建表。文件是 UTF-8 的 JSON Lines，每行一条记录。
+
+**来源要先登记许可**，否则整批不写。同时审核还需要 `display`，见 [source-permissions.md](source-permissions.md)：
+
+```powershell
+app\.venv\Scripts\python -m app.db allow --source synthetic --use store display --basis "自编数据" --decided-by "项目"
+```
 
 ```powershell
 app\.venv\Scripts\python -m app.db import .\records.jsonl
@@ -88,7 +94,7 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数�
 - 记录或 `provenance` 带有 `research_only`，且值不是 `false`。
 - `item_key`、`source` 或 `provenance` 顶层的任一文本值以 `movielens`、`myanimelist`、`mal` 或 `anime compass` 开头，不分大小写。`mal` 要求是完整的词，所以 `mal-2024` 会被拒绝，`malta` 不会。
 
-这只能拦住有标记的记录。去掉标记后改名的数据无法识别，授权审核仍由数据提供方负责。其他来源的许可也不由导入程序判断。
+这只能拦住有标记的记录。去掉标记后改名的数据无法识别，授权审核仍由数据提供方负责。其他来源能否导入，只看有没有人[登记过许可](source-permissions.md)，不看记录自己的说法。
 
 ## 作品关系
 

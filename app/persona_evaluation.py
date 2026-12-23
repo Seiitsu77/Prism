@@ -33,7 +33,7 @@ from app.db.embeddings import EmbeddingSpace
 from app.db.testing import temporary_database
 from app.load_test import MOVIES, Visitor
 from app.main import create_app
-from app.synthetic import SEMANTIC_FIELDS, demonstration, embeddings
+from app.synthetic import SEMANTIC_FIELDS, demonstration, embeddings, permit
 
 SPACE, NOWHERE = EmbeddingSpace("synthetic", "1", 64), EmbeddingSpace("synthetic", "never imported", 64)
 # No two of them share a genre. Each gets the likes of the next one, and the last one those of the first.
@@ -64,6 +64,7 @@ class Found:
 
 def prepare(engine: Engine) -> dict[str, dict[str, Any]]:
     lines = list(demonstration())
+    permit(engine, "taste")
     import_records(engine, lines, strict=True)
     approve(engine, source="taste", basis="invented", semantic_fields=SEMANTIC_FIELDS)
     import_embeddings(engine, embeddings(SPACE, lines), SPACE)

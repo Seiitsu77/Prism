@@ -12,10 +12,12 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Computed,
+    Date,
     DateTime,
     Double,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -38,6 +40,8 @@ metadata = MetaData(naming_convention={
 
 # domain:source:id. New domains need no migration; the API decides which ones it serves.
 ITEM_KEY = r"'^[a-z][a-z0-9_]*:[^:\s]+:\S+$'"
+# As in app/catalog/records.py: licensed for research only.
+RESEARCH = "'^(movielens|myanimelist|mal([ 0-9_:-]|$)|anime[_-]?compass)'"
 
 
 def _now(name: str) -> Column:
@@ -241,6 +245,54 @@ media_relations = Table(
     Index(None, "to_item_key"),
 )
 
+# What people are shown about an item and nothing is computed from. It has rows of its own for every
+# source, so that all material of one source can be removed at once.
+media_presentations = Table(
+    "media_presentations", metadata,
+    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), nullable=False),
+    Column("source", Text, nullable=False),
+    Column("original_title", Text),
+    Column("original_language", Text),
+    Column("release_year", Integer),
+    Column("provenance", JSONB, nullable=False),
+    # Also part of the provenance. A limit on how long data may be kept counts from here.
+    Column("retrieved_at", DateTime(timezone=True), nullable=False),
+    _now("created_at"),
+    _now("updated_at"),
+    PrimaryKeyConstraint("item_key", "source"),
+    CheckConstraint("source ~ '^[a-z0-9_-]+$'", name="source"),
+    CheckConstraint(r"original_title ~ '\S'", name="original_title"),
+    CheckConstraint("num_nonnulls(original_title, original_language, release_year) > 0", name="content"),
+    CheckConstraint(f"source !~* {RESEARCH}", name="research"),
+    Index(None, "source"),
+)
+
+# What each source may be used for. The latest decision about a use counts, and none means no.
+source_permissions = Table(
+    "source_permissions", metadata,
+    Column("decision", BigInteger, Identity(always=True), primary_key=True),
+    Column("source", Text, nullable=False),
+    Column("use", Text, nullable=False),
+    Column("allowed", Boolean, nullable=False),
+    # Why, and in which role somebody decided it. Not a name.
+    Column("basis", Text, nullable=False),
+    Column("decided_by", Text, nullable=False),
+    Column("terms_url", Text),
+    Column("terms_dated", Date),
+    # Conditions. app/catalog/permissions.py refuses those that the application cannot meet yet.
+    Column("valid_until", Date),
+    Column("max_age_days", Integer),
+    Column("notice", Text),
+    _now("created_at"),
+    CheckConstraint("source ~ '^[a-z0-9_-]+$'", name="source"),
+    CheckConstraint("use IN ('store', 'display', 'embed', 'redistribute', 'train', 'image')", name="use"),
+    CheckConstraint(r"basis ~ '\S' AND decided_by ~ '\S'", name="basis"),
+    CheckConstraint("max_age_days > 0", name="max_age_days"),
+    CheckConstraint("allowed OR num_nonnulls(valid_until, max_age_days, notice) = 0", name="conditions"),
+    CheckConstraint(f"NOT allowed OR source !~* {RESEARCH}", name="research"),
+    Index(None, "source", "use", "decision"),
+)
+
 # The approved catalogue. Recommendations are served from here, never from media_items.
 
 # Every change to what is served, in order. The highest revision is the current one.
@@ -321,8 +373,7 @@ media_embeddings = Table(
         ["embedding_spaces.embedding_model", "embedding_spaces.model_version",
          "embedding_spaces.embedding_dimension"]),
     CheckConstraint("vector_dims(embedding) = embedding_dimension", name="embedding_dimension"),
-    CheckConstraint("split_part(item_key, ':', 2) !~* '^(movielens|myanimelist|mal([ 0-9_:-]|$)|anime[_-]?compass)'",
-                    name="research"),
+    CheckConstraint(f"split_part(item_key, ':', 2) !~* {RESEARCH}", name="research"),
     # Cosine similarity with a zero vector is undefined.
     CheckConstraint("vector_norm(embedding) > 0", name="embedding_norm"),
 )

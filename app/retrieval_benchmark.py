@@ -32,7 +32,7 @@ from app.db.embeddings import EmbeddingSpace, build_index, index_name
 from app.db.tables import catalog_entries
 from app.db.testing import temporary_database
 from app.schemas import parse_filters
-from app.synthetic import SEMANTIC_FIELDS, embeddings, queries, records
+from app.synthetic import SEMANTIC_FIELDS, embeddings, permit, queries, records
 
 # How many to find, and with which settings. The index never considers fewer than it has to return.
 EF_SEARCH = {10: (40, 100, 200), 100: (100, 200, 400)}
@@ -124,6 +124,7 @@ def run(size: int, dimension: int, query_count: int, rounds: int) -> dict[str, A
     with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
         engine = make_engine(url)
         result: dict[str, Any] = {"size": size, "dimension": dimension, "queries": query_count, "rounds": rounds}
+        permit(engine)
         import_records(engine, records(size), strict=True)
         approve(engine, source="synthetic", basis="benchmark", semantic_fields=SEMANTIC_FIELDS)
         for name in ("first_import", "repeated_import"):

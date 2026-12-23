@@ -9,6 +9,7 @@ from sqlalchemy import ARRAY, Connection, Engine, Table, Text, any_, delete, fun
 from sqlalchemy.dialects.postgresql import insert
 
 from app.catalog.approval import ApprovalReport, approve_in
+from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import RELATION_TYPES, Accepted, Rejected, Relation, parse_records
 from app.db.tables import media_items, media_relations, media_sources
 
@@ -46,6 +47,8 @@ def import_records(engine: Engine, lines: Iterable[str | bytes], *, strict: bool
 
     Imported records are not recommended until they are approved. `approve` does both at once: it is
     the reviewer's basis for approving everything that this call stores.
+
+    Raises NotPermitted, and stores nothing, if one of the sources may not be stored.
     """
     accepted, rejected = parse_records(lines)
     total = len(accepted) + len(rejected)
@@ -54,9 +57,12 @@ def import_records(engine: Engine, lines: Iterable[str | bytes], *, strict: bool
     # One order for everybody, so that two imports at once wait for each other instead of deadlocking.
     accepted.sort(key=lambda record: record.media.item_key)
     with engine.begin() as db:
-        changed = _upsert(db, media_items, [_item(r) for r in accepted],
-                          (media_items.c.created_at == media_items.c.updated_at).label("is_new"),
-                          updated_at=func.now())
+        permissions = Permissions(db)
+        for source in sorted({record.media.source for record in accepted}):
+            permissions.require(source, *NEEDS["imported"])
+        changed = upsert(db, media_items, [_item(r) for r in accepted],
+                         (media_items.c.created_at == media_items.c.updated_at).label("is_new"),
+                         updated_at=func.now())
         _store_sources(db, accepted)
         added, removed, skipped = _store_relations(db, accepted)
         approval = None if approve is None else approve_in(
@@ -70,7 +76,7 @@ def _item(record: Accepted) -> dict[str, Any]:
     return {**record.media.model_dump(exclude={"relations", "research_only"}), "provenance": record.provenance}
 
 
-def _upsert(db: Connection, table: Table, rows: list[dict[str, Any]], *returning: Any, **also_set: Any) -> list[Any]:
+def upsert(db: Connection, table: Table, rows: list[dict[str, Any]], *returning: Any, **also_set: Any) -> list[Any]:
     """Returns only the rows that are new or different. The others are not written at all."""
     if not rows:
         return []
@@ -95,7 +101,7 @@ def _store_sources(db: Connection, accepted: list[Accepted]) -> None:
                               content_hash=origin.content_hash, retrieved_at=origin.retrieved_at))
         else:
             undated.append(media.item_key)
-    _upsert(db, media_sources, dated)
+    upsert(db, media_sources, dated)
     # What an earlier snapshot said about its retrieval does not apply to this one.
     own = media_sources.join(media_items)
     stale = select(*media_sources.primary_key.columns).select_from(own).where(

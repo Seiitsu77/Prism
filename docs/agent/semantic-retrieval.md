@@ -19,6 +19,10 @@ app\.venv\Scripts\python -m app.synthetic build\fixture --size 1000 --dimension 
 ```
 
 ```powershell
+app\.venv\Scripts\python -m app.db allow --source synthetic --use store display embed redistribute --basis "自编数据" --decided-by "项目"
+```
+
+```powershell
 app\.venv\Scripts\python -m app.db import build\fixture\catalog.jsonl --strict
 ```
 
@@ -73,7 +77,7 @@ app\.venv\Scripts\python -m app.db export-texts build\texts.jsonl
 
 ### 谁能被导出
 
-两项许可都由审核人给出，缺一不可：
+来源要先[登记](source-permissions.md)允许 `embed` 和 `redistribute`。在此之上，两项许可由审核人逐批给出，缺一不可：
 
 ```powershell
 app\.venv\Scripts\python -m app.db approve --source synthetic --basis "自编数据" --semantic-fields title themes --allow-export
@@ -91,10 +95,11 @@ app\.venv\Scripts\python -m app.db approve --source synthetic --basis "自编数
 | `no_field_cleared` | 没有放行任何字段 |
 | `empty` | 放行的字段都是空的 |
 | `export_not_allowed` | 有文本，但没有允许导出 |
+| `source_not_permitted` | 审核人允许过，但来源的[登记](source-permissions.md)现在不允许 `embed` 或 `redistribute` |
 | `outdated_approval` | 现在的代码拼不出审核时的文本，要重新审核 |
 | `research_only` | 按现在的规则属于研究数据。研究来源名单可能在审核之后变长 |
 
-有后两种情况，或者一部都没导出时，退出码为 1。
+有后三种情况，或者一部都没导出时，退出码为 1。
 
 - **同样的目录总是得到逐字节相同的文件**，按作品键的码位排序。报告给出文件的 SHA-256。
 - 导出期间的审核或撤下不影响这次导出，`revision` 说明它是哪个目录版本。
@@ -132,6 +137,7 @@ UTF-8 的 JSON Lines，每行一个对象，不能有其他字段：
 | `other_space` | 模型、版本或维度与命令行不同 |
 | `duplicate` | 文件中前面已有同一作品的有效记录 |
 | `not_approved` | 未审核，或已撤下 |
+| `not_permitted` | 来源的[登记](source-permissions.md)不允许 `embed` |
 | `no_semantic_text` | 审核时没有放行任何字段，或放行的字段都是空的 |
 | `other_text` | 向量对应的不是审核过的文本 |
 | `other_vector` | 同一版本的模型对同一段文本已有另一个向量 |

@@ -39,7 +39,7 @@ from app.main import create_app
 from app.personalization.engine import PersonalizedEngine
 from app.schemas import parse_filters
 from app.session import Signals
-from app.synthetic import SEMANTIC_FIELDS, embeddings, records
+from app.synthetic import SEMANTIC_FIELDS, embeddings, permit, records
 
 LIKES = (0, 1, 5, 50)
 STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "engine_ms")
@@ -94,6 +94,7 @@ def queries_per_request(database: str, settings: dict[str, str]) -> dict[str, in
 
 def prepare(engine: Engine, size: int, space: EmbeddingSpace) -> dict[str, Any]:
     lines = list(records(size))
+    permit(engine)
     import_records(engine, lines, strict=True)
     approve(engine, source="synthetic", basis="benchmark", semantic_fields=SEMANTIC_FIELDS)
     if space.dimension:

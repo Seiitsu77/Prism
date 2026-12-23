@@ -48,6 +48,8 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 |---|---|
 | 检查连接和表结构版本 | `app\.venv\Scripts\python -m app.db check` |
 | 写入并审核三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
+| 登记来源许可、查看登记，见 [source-permissions.md](source-permissions.md) | `… -m app.db allow`、`deny`、`permissions` |
+| 导入、删除展示资料，格式见 [source-permissions.md](source-permissions.md#展示资料) | `… -m app.db import-presentations`、`remove-presentations` |
 | 导入作品记录，格式见 [catalog-import.md](catalog-import.md) | `app\.venv\Scripts\python -m app.db import <文件>` |
 | 审核、撤下、查看目录，见 [model-serving.md](model-serving.md#作品怎样才能被推荐) | `… -m app.db approve`、`withdraw`、`catalog` |
 | 检查元数据是否适合语义用途，见 [metadata-readiness.md](metadata-readiness.md#质量诊断) | `… -m app.db metadata-quality` |
@@ -72,6 +74,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | `0002` | 审核目录 `catalog_revisions`、`catalog_entries`，以及快照的 `catalog_revision`、`config_revision`、`ranked_at` |
 | `0003` | `catalog_entries.semantic_hash`（放行文本的哈希），`media_embeddings.domain`（由键生成），以及拒绝研究数据向量的约束 |
 | `0004` | `catalog_entries.semantic_export`（是否允许导出放行的文本），默认“否” |
+| `0005` | `source_permissions`（来源许可登记）和 `media_presentations`（展示资料） |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
@@ -79,7 +82,9 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 `0004` 只加一列，不需要重新审核。以前没有问过审核人能否导出，所以已有的作品一律是“否”。单独加这一列，是因为导出与内部使用是两项许可，而审核记录里没有别的地方能保存它；它与审核过的内容一起成为不可修改的历史。
 
-回滚会删除数据，所以有数据时拒绝执行。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0005` 只新增两张表，不改动已有内容，也不替以前的数据补登记。已审核的作品照常推荐，但再次导入、审核或导出前要[先登记许可](source-permissions.md#从旧版本升级)。
+
+回滚会删除数据，所以有数据时拒绝执行。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -98,6 +103,8 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | `idempotency_records` | 已处理请求的指纹和原响应 | 使用中 |
 | `impressions` | 客户端上报的实际曝光 | 已建表，**无写入方** |
 | `media_items` `media_sources` `media_relations` | 导入的作品、来源、作品间关系 | 使用中，**待审核**，推荐不读取 |
+| `media_presentations` | 只给人看的资料：原名、原始语言、年份。每个作品、每个来源一行 | 可导入和删除，**还没有接口读取** |
+| `source_permissions` | 每个来源、每种用途的许可决定，只增不改，以最新的为准 | 使用中，导入、审核、导出和向量导入都先查它 |
 | `catalog_revisions` | 审核目录的每个版本：操作、依据、时间 | 使用中 |
 | `catalog_entries` | 审核过的作品内容，以及它在哪些目录版本中有效 | 使用中，推荐只读这张表 |
 | `embedding_spaces` `media_embeddings` | 向量空间登记、作品向量 | 使用中，只供内部的[语义检索](semantic-retrieval.md) |
@@ -107,7 +114,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 
 - **当前列表不单独存指针。** 每次写入恰好产生一个版本和一份快照，所以当前列表就是版本号等于会话版本的那份。
 - **单独的 `snapshot_items` 表。** 反馈和曝光都用外键指向它，因此数据库能保证：反馈的作品确实在该会话的那份列表里。它也让位置分析不必解析 JSON。
-- **历史只增不改。** 快照、列表项、事件、曝光和目录版本有触发器，禁止修改、删除和清空。审核过的作品也一样，唯一允许的修改是结束一个版本。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
+- **历史只增不改。** 快照、列表项、事件、曝光、目录版本和许可决定有触发器，禁止修改、删除和清空。审核过的作品也一样，唯一允许的修改是结束一个版本。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
 - **普通列与 JSONB 的划分。** 会用来筛选的字段是普通列，`genres` 和 `themes` 是带 GIN 索引的文本数组。结构因来源或频道而异的内容用 JSONB：`creators`、`metadata_json`、`provenance`、快照的 `filters`，以及列表项的集数或片长。
 - **`item_key` 必须等于 `domain:source:id`。** 数据库逐段检查，来源不能含冒号，所以只有一种拆法。`game:`、`tv:` 等新频道不需要改表。
 - **推荐记录不外键到 `media_items`。** 引擎自带的作品不一定入库。使用数据库目录时，快照用外键指向目录版本。

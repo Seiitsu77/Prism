@@ -33,7 +33,7 @@ from app.db.testing import temporary_database
 from app.engine.adapter import EngineAdapter
 from app.engine.catalog import CatalogEngine
 from app.schemas import parse_filters
-from app.synthetic import LABELS, records
+from app.synthetic import LABELS, permit, records
 
 WATCHED = [f"movie:synthetic:{n}" for n in range(0, 100, 2)]
 SCENARIOS: dict[str, tuple[dict[str, Any], list[str]]] = {
@@ -193,6 +193,7 @@ def run(size: int, samples: int, duration: float) -> dict[str, Any]:
         engine = make_engine(url)
         lines = list(records(size))
         result: dict[str, Any] = {"size": size, "samples": samples}
+        permit(engine)
         result["import_seconds"] = round(timed(lambda: import_records(engine, lines, strict=True)), 2)
         result["approve_seconds"] = round(timed(lambda: approve(engine, source="synthetic", basis="benchmark")), 2)
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as db:

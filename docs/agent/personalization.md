@@ -17,7 +17,7 @@
 - `labels` 和 `semantic` 都要求 `PRISM_ENGINE=domains`、`PRISM_CATALOG=postgres` 和 `PRISM_DATABASE_URL`，因为偏好要从审核过的目录算出。会话存储用 `memory` 或 `postgres` 均可，只有后者能在重启后保留偏好。
 - `semantic` 还要指明用哪一套向量：`PRISM_EMBEDDING_MODEL`、`PRISM_EMBEDDING_VERSION` 和 `PRISM_EMBEDDING_DIMENSION`，三项都必填。
 - 取值拼错、组合不对，或维度与库里登记的不同，服务都拒绝启动并说明原因。这套向量还没有导入过时，服务正常启动并记一条警告，见[退路](#退路)。
-- 不需要新的数据库迁移，表结构仍是 `0004`。
+- 不需要新的数据库迁移。
 - 改动后重启生效。改回 `off` 就能回滚，不用处理数据。
 
 ## 从反馈到偏好

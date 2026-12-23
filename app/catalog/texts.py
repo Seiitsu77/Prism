@@ -21,6 +21,7 @@ from backend.domains.media import Media
 from sqlalchemy import Connection, Engine, Row, func, select
 
 from app.catalog.media import REPRESENTATION, check_representation, content_hash, to_media
+from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import research_only
 from app.db.connection import reading
 from app.db.tables import catalog_entries, catalog_revisions
@@ -102,8 +103,13 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
     try:
         with file, reading(engine) as db:
             report = ExportReport(db.scalar(select(func.max(catalog_revisions.c.revision))))
+            permissions = Permissions(db, hold=False)
             for found in approved_texts(db, domain=domain, source=source):
-                reason = "export_not_allowed" if found.status == "usable" and not found.exportable else found.status
+                reason = found.status
+                if reason == "usable" and not found.exportable:
+                    reason = "export_not_allowed"
+                elif reason == "usable" and permissions.problem(found.media.source, *NEEDS["exportable"]):
+                    reason = "source_not_permitted"  # The reviewer allowed it, but the source's terms do not (any more).
                 if reason != "usable":
                     report.skipped[reason] = report.skipped.get(reason, 0) + 1
                     if len(keys := report.examples.setdefault(reason, [])) < _EXAMPLES:
