@@ -155,7 +155,7 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 
 **原则：不因为没有中文或英文片名就丢掉作品，不翻译，也不拼接。** 规则由推荐模块实现，后端只保证所需的内容都在输入里。
 
-推荐模块已在 `feature/recommendation` 实现下面的顺序（`4f4c5c2`，`wikidata-movie-2`），又在 `d2cf097`（`wikidata-movie-3`）补上了[后来提出的三处](#已补上的三处)，都尚未合并。**以他们的实现为准**，取第一个有的作为 `title`：
+推荐模块已实现下面的顺序（`4f4c5c2`，`wikidata-movie-2`），又在 `d2cf097`（`wikidata-movie-3`）补上了[后来提出的三处](#已补上的三处)，都已合并到 `main`。**以他们的实现为准**，取第一个有的作为 `title`：
 
 1. 中文标签：`zh-hans`、`zh-cn`、`zh-sg`、`zh-my`、`zh`、`zh-hant`、`zh-tw`、`zh-hk`、`zh-mo`，再是其他 `zh-*`。
 2. 英文标签：`en`，再是其他 `en-*`。
@@ -333,7 +333,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 ### 正式转换的命令
 
-首批 5,000 部**只用 `ml.catalog_5000 convert`**（`10490bb`，尚未合并），不再用 `ml.ingest wikidata --vocabulary ml/wikidata_vocabulary.json`。前者只接受固定的取数文件和签核过的新版本词表，写完后逐条检查，全部合格才留下结果。准确的命令和顺序见[导入方案](wikidata-import-plan.md#2-转换)。
+首批 5,000 部**只用 `ml.catalog_5000 convert`**（`10490bb`，已合并），不再用 `ml.ingest wikidata --vocabulary ml/wikidata_vocabulary.json`。前者只接受固定的取数文件和签核过的新版本词表，写完后逐条检查，全部合格才留下结果。准确的命令和顺序见[导入方案](wikidata-import-plan.md#2-转换)。
 
 `ml.ingest` 仍用于自编数据和试验。它不要求词表经过签核，**所以它的结果不能导入正式的目录**，[接收检查](#交付前的检查)会拒绝没有按签核词表生成的文件。
 
@@ -410,12 +410,10 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 
 | 阻碍 | 影响 | 由谁解决 |
 |---|---|---|
-| `WikidataMovieAdapter`、`ml.catalog_5000` 和签核过的词表已在 `feature/recommendation` 完成（`10490bb`），**还没有合并** | 主分支上不能重新转换，也没有接收检查要用的词表 | 推荐模块提交，负责人合并 |
 | 带 `review` 标记的作品（首批 5,000 部之外有 141 部）由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
 | Wikidata 的许可还没有写入数据库 | `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#6-登记许可)。在那之前导入会被拒绝，这是有意的。`embed` 没有批准，不能生成向量 | 执行导入的人 |
 | 没有质量先验。评分只用于诊断，知名度也不能代替质量 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
 | `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |
-| 前端的 13 个电影类型在 `feature/frontend`（`60b0046`），还没有合并 | 用户在界面上选不到真实电影的类型 | 前端提交，负责人合并 |
 
-第一项合并后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。
+转换程序、签核过的词表和前端的 13 个电影类型都已合并到 `main`，不再是阻碍。用自编的 `entities.jsonl` 就能在测试数据库里走通全流程，不需要联网。
