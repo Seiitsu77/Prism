@@ -112,7 +112,7 @@ app\.venv\Scripts\python -m app.db remove-presentations --source synthetic
 - 删除一个来源只删它自己的行，同一作品来自其他来源的资料不受影响。备份里的副本要另外处理。
 - 推荐、语义文本和向量都不读这张表，导入前后的推荐结果和文本哈希相同。
 
-作品记录里原有的 `original_title` 和 `release_year` 仍然保留，它们是推荐模块的输入，随作品一起审核。**`remove-presentations` 不会删除那两列**，需要时用[彻底删除](model-serving.md#彻底删除)。所以来自可能要求删除的来源的资料，只应写进展示资料，不要写进作品记录。
+作品记录里原有的 `original_title` 和 `release_year` 仍然保留，它们是推荐模块的输入，随作品一起审核。**`remove-presentations` 不会删除那两列**，需要时用[彻底删除](model-serving.md#彻底删除)。所以来自可能要求删除的来源的资料，只应写进展示资料，不要写进作品记录。Wikidata 是 CC0，两边都可以写，见[转换程序的格式](wikidata-adapter-handoff.md#输出二presentationsjsonl)。
 
 ## 在代码中
 

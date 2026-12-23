@@ -148,6 +148,8 @@ $env:PYTHONUTF8 = '1'; cmd /c "app\.venv\Scripts\python -m ml.ingest <来源> .\
 
 `provenance.semantic_fields` 只作为声明保存，是否可用由审核人决定。
 
+导出里没有 `retrieved_at`、`url` 和 `license`，因为 `Media` 没有存放它们的地方。没有 `retrieved_at` 就不会写入 `media_sources`。Wikidata 的转换程序会补上，见 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md#输出一catalogjsonl)。
+
 **待推荐模块确认**：
 
 1. 关系词表，以及哪些来源能提供类型。

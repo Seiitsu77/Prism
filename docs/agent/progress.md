@@ -4,6 +4,8 @@
 
 Phase 2.4 的第 1、2 步已完成：来源许可登记和展示资料表。**没有登记过的来源不能导入、审核或导出。** 接口和推荐结果没有变化，没有取过任何真实数据。
 
+Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikidata-adapter-handoff.md)已写明，推荐模块可以据此开工。
+
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
 ## Phase 2.4：许可登记与展示资料
@@ -22,6 +24,18 @@ Phase 2.4 的第 1、2 步已完成：来源许可登记和展示资料表。**�
 - 升级后要先执行迁移 `0005`，否则服务和命令都拒绝启动。已审核的作品照常推荐。
 - **再次导入、审核、导出或导入向量之前，要先用 `allow` 登记来源**，自编数据也一样。各演示文档已加上这条命令，`seed` 会自己登记那三部示例作品。
 - 登记表里没有任何真实来源。**Wikidata 的各项许可要由产品负责人决定后登记**，程序没有预填。
+
+## Phase 2.4A：Wikidata 转换程序的交接
+
+只写了格式和测试，**没有改动任何程序代码**。没有编写转换程序或类型词表，没有取数，也没有登记真实来源的许可。
+
+- **分工**（产品负责人决定，2026-12-22）：转换程序、类型词表、主题映射、推荐特征和评分覆盖分析归推荐模块。取数、导入校验、数据库、展示资料和许可归后端。
+- **[格式说明](wikidata-adapter-handoff.md)**：输入 `entities.jsonl`，输出 `catalog.jsonl` 和 `presentations.jsonl`，逐字段写明来源、要求和未知值的写法，附完整示例和不需要数据库的检查命令。
+- **`Media.to_database_record()` 保持兼容，不需要改动。** 它的全部键都能导入，由测试锁定。它没有获取时间等来源信息，要由写文件的程序并入 `provenance`。
+- **`Media` 的检查比导入宽**：例如超过 200 个字符的类型名能构造出 `Media`，导入时却会拒绝整行。这些界限已写进说明，两侧的值都有测试。
+- **示例由测试直接读取**，所以文档和程序不会各说各话：示例必须与 `to_database_record()` 的输出完全相同，并能在数据库里从导入走到按类型推荐。
+
+剩下的阻碍及负责人见[同一文档的末尾](wikidata-adapter-handoff.md#还有哪些阻碍)。
 
 ## Phase 2.3D：个性化服务的就绪度与真实目录的准备
 
@@ -264,7 +278,7 @@ HTTP 路由 main.py
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
 | `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py` |
 | `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、产品指标提案和契约扩展提案 |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 转换程序的格式、产品指标提案和契约扩展提案 |
 
 ## 测试结果
 
@@ -276,8 +290,8 @@ HTTP 路由 main.py
 | API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
 | API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 449 通过 | 449 通过 |
-| 目录、向量与文本的格式，字段映射 | 220 通过 | 220 通过 |
+| 数据库专项 `tests/integration/postgres` | 451 通过 | 451 通过 |
+| 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 252 通过 | 252 通过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
 
@@ -341,7 +355,8 @@ HTTP 路由 main.py
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
-- 转换程序输出的原名、原始语言和年份请另写成[展示资料](source-permissions.md#展示资料)，这样才能按来源删除。没有许可登记的来源无法导入。
+- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** 现有接口不变，但 `ml/ingest.py` 需要补充两处：把来源信息并入 `provenance`，以及写出第二个文件（展示资料）。交付时请附完整的类型和主题词表，对话助手和前端都要用。
+- 没有许可登记的来源无法导入。
 - 第一批真实目录用 Wikidata，**没有评分**。上线前请决定没有质量先验时怎样排序，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
@@ -391,7 +406,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成。接下来是转换程序和类型词表，要先定由谁维护。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)也已写明。接下来由推荐模块编写转换程序和词表，后端编写取数命令，两边可以同时进行。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。
