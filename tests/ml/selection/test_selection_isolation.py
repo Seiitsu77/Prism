@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -74,3 +75,18 @@ class IsolationTest(unittest.TestCase):
                 self.assertTrue(set(lhs[k].top).isdisjoint(b.blocked))
                 if k in previous:
                     self.assertEqual(lhs[k].top, previous[k].ids[:10].tolist())
+
+    def test_confirmation_ratings_cannot_change_training_or_validation(self):
+        events = self.data.events.copy()
+        ids = {c.user for c in confirmation(self.data, self.split, self.users).validation}
+        for event in events:
+            if event["user"] in ids:
+                event["rating"] = 1
+        changed = replace(self.data, events=events)
+        split = validation_only(changed, False)
+        self.assertEqual(split.validation, self.split.validation)
+        self.assertEqual(split.movies, self.split.movies)
+        self.assertEqual((split.train != self.split.train).nnz, 0)
+        before, after = [historical(synthetic_history(d), False) for d in (self.data, changed)]
+        self.assertEqual((before.train != after.train).nnz, 0)
+        self.assertEqual(before.requests, after.requests)

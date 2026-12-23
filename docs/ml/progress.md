@@ -1,3 +1,34 @@
+# Phase 2.3D · 最终选型与个性化评估
+
+起点 `b2331ea`。核对 `git status -sb` 和 `git branch --show-current`，执行 `git fetch origin` 与 `git merge --ff-only origin/main` 快进干净的 `feature/recommendation`。已审计 2.2 至 2.3C 的协议、运行手册、结果与实现。预注册提交 `61bd65a`，开发和全量实验使用干净代码 `c8e3c5fae5b050a2f7e9185fb42beab293261239`。本轮结束既定 MovieLens 算法研究。
+
+## 交付与架构
+
+- [预注册协议](phase23d_protocol.md)、[聚合结果](phase23d_results.md)、[复现与核验](phase23d_runbook.md)、[选型记录](final_model_selection.md) 和本页是全部 ML 文档改动。
+- `ml/selection/__init__.py`、`__main__.py`、`training.py` 复用本地 MLflow、六种固定配置和上游成本统计。只给 `ml/multistage/ranker.py` 增加默认关闭的 primary_only 开关，复用既有主树并跳过消融，2.3C 默认流程保持不变。
+- `ml/selection/knn.py` 唯一新模型是余弦 ItemKNN。implicit 归一化，SciPy 以 128 行稀疏乘积取 100 个正相似邻居。无密集物品方阵。无新依赖。
+- `ml/selection/controls.py`、`scoring.py`、`metrics.py` 生成五次预算内错排、评估边界碰撞否决、重建接收者屏蔽和排序特征。统计长尾相关性、平滑自信息、配对用户距离和用户配对区间。非个性化热度仍需训练人群，BGE Max 是唯一不依赖人群打分的候选。
+- `ml/selection/decision.py` 只在全量验证主档执行预设规则。先写入聚合决策及其摘要，再构造确认请求。确认阶段只读冻结模型。未重新评估旧测试桶。
+- `tests/ml/selection/test_selection_metrics.py`、`test_selection_isolation.py` 和 `test_selection_report.py` 涵盖邻居边界、零反馈、错配碰撞、直接重算、长尾分母、单次封存、确认用户反事实隔离与聚合交付。
+
+## 命令、故障与核验
+
+环境变量见复现手册。运行 `& $py -m pip check`、`& $py -u -m ml.selection --mode synthetic`、`& $py -u -m ml.selection --mode development`、`& $py -u -m ml.selection --mode full`。首次合成运行 `0235771c3fe14c0d9bb9015589e1cc1f` 因 dict.update 收到两个位置参数失败，修复后通过。保留失败记录。开发和全量各一次，未据开发指标更换模型。开发 33.70 秒，峰值 2,512 MiB RAM、354 MB 显存。全量前可用 RAM 和 CUDA 显存各约 14.7 GiB，预计 7–14 分钟。
+
+全量验证结果先封存，一次确认完成后 113 个确认数值已写入 MLflow。旧报告函数再次创建封存目录触发 FileExistsError。原始 `36b10a36cec04911add28ad28350ef6f` 保持 FAILED。其 MLflow 起止差 417.119 秒，含失败开销，无法恢复准确全程 RSS、显存、预处理和确认计时。保留逐模型耗时、体积与构建峰值，最大阶段 RSS 3,251.4 MB，显存 732.9 MB。
+
+修复仅涉及报告。新增 `ml/selection/report.py`，接受已存在的目录并拒绝覆盖报告。新增 `ml/selection/recover.py`，执行 `& $py -m ml.selection.recover --source 36b10a36cec04911add28ad28350ef6f`，生成仅汇总记录 `882e3e7ff53344488930b542afa88eef`。未重训、重选或重评。复核 30 行验证结果、决策和封存 SHA-256 一致，113 个确认数值与原记录一致，汇总 1,764 个数值与 SQLite 逐项吻合，制品副本字节一致。旧三份向量缓存摘要未变。开发和全量各 25 组既有模型的八项指标与 2.3C 完全一致。
+
+- `python -m pytest -q tests/ml` 通过 98 项、1,567 项子测试。
+- `python -S -m unittest discover -s tests/ml` 通过 40 项。`python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v` 和 `python -m unittest discover -s tests/ml/selection -v` 分别通过 8、12、11、13、14 项。
+- `python scripts/check_scope.py`、`git diff --check b2331ea` 通过。Node `--input-type=module` 只读调用已有 `parseBenchmarkReportJson` 可解析三种模式，均为 30 行、schema 1.0 和协议 phase_2_3d_v1。未改生产、共享契约、前端或其他团队目录。
+
+## 结论与交接
+
+主档 LambdaRank 的 NDCG 为 0.31457，较 ALS 提高 6.84%，但多样性、头部曝光和覆盖未达标。ItemKNN 为 0.30393，P95 为 1.11 ms，命中率及覆盖下降。没有合格升级方案。保留调参 ALS 研究参照。在独立的同快照新用户上，ALS 相对热度提高 0.06356，配对区间 [0.05366, 0.07280]。验证和确认时 ALS 尾部 NDCG 均为零。主档错配否决率 40.66%，相对画像增益受样本与分母影响。不能外推到线上、动漫或新时间窗口。
+
+无需阻塞性契约变更。若实验室需要展示，可由前端后续保留可选尾部、错配及 confirmation 字段，明确区分验证与确认。旧 ALS 差值为空，不能用调参 ALS 填充。进入产品集成评审前先核实授权目录、一方反馈与回退条件，另做目标环境延迟和质量验收。无自动晋升，不交付 MovieLens 模型或用户数据，未合并或部署。
+
 # Phase 2.3C · 多阶段推荐与学习排序
 
 分支 `feature/recommendation`。检查状态和分支、阅读开发规则及前序研究后，在干净工作区执行 `git fetch origin`、`git merge --ff-only origin/main`，起点为 `12acdc3`。先以 `1403c68` 冻结[协议](phase23c_protocol.md)。开发及全量均使用干净代码 `8fe11db7a24d3a45f6ab450fef1496cee7aca0d4`。见[实测结果](phase23c_results.md)与[复现手册](phase23c_runbook.md)。

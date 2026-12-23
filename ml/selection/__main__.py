@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from time import perf_counter, time
 
-from ml.diagnostics.__main__ import track  # set offline and deterministic flags first
+import ml.diagnostics.__main__  # set offline and deterministic flags first
 from ml.benchmark.__main__ import environment, peak_mib, read, revision
 from ml.benchmark.download import DEFAULT_DIR, private_path
 from ml.benchmark.split import BUDGETS, SEED
@@ -30,6 +30,7 @@ from .knn import K
 from .metrics import evaluate
 from .scoring import ALS, MODELS, POP
 from .training import assemble, train
+from .report import publish
 
 PROTOCOL = "phase_2_3d_v1"
 EXPERIMENT = "prism-selection-2.3d"
@@ -152,7 +153,7 @@ def run(mode, root=ROOT, encoder_factory=BGE):
                       reference_model=ALS, evaluation_mode="full_catalog", environment=env)
         with threadpool_limits(limits=1, user_api="blas"):
             experiment(root, report, device, encoder_factory(device), client)
-        track(client, report, root / mode / rid)
+        publish(client, report, root / mode / rid)
     except BaseException:
         client.set_terminated(rid, status="FAILED")
         raise
