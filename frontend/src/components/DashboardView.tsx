@@ -42,13 +42,19 @@ interface DashboardViewProps {
   showOnboarding?: boolean;
   onboardingStep?: OnboardingStep;
   onboardingDomain?: Domain;
+  onboardingSelectedGenres?: readonly string[];
+  onboardingActiveSeedGenres?: readonly string[];
   onboardingSubmittingKeys?: ReadonlySet<string>;
   onOnboardingChooseDomain?: (domain: Domain) => void;
+  onOnboardingToggleGenre?: (genre: string) => void;
+  onOnboardingDiscoverWithGenres?: (genres: string[]) => void;
   onOnboardingLikeItem?: (item: Item) => void;
   onOnboardingBackToDomain?: () => void;
+  onOnboardingBackToGenres?: () => void;
   onOnboardingRetryDiscover?: () => void;
   onOnboardingComplete?: () => void;
   onOnboardingSkip?: () => void;
+  onOpenLikedLibrary?: () => void;
   chosenItem?: { item: Item; domain: Domain } | null;
   onChooseItem?: (item: Item) => void;
   onClearChosenItem?: () => void;
@@ -150,13 +156,19 @@ export function DashboardView({
   showOnboarding = false,
   onboardingStep = 'domain',
   onboardingDomain,
+  onboardingSelectedGenres,
+  onboardingActiveSeedGenres,
   onboardingSubmittingKeys,
   onOnboardingChooseDomain,
+  onOnboardingToggleGenre,
+  onOnboardingDiscoverWithGenres,
   onOnboardingLikeItem,
   onOnboardingBackToDomain,
+  onOnboardingBackToGenres,
   onOnboardingRetryDiscover,
   onOnboardingComplete,
   onOnboardingSkip,
+  onOpenLikedLibrary,
   chosenItem = null,
   onChooseItem,
   onClearChosenItem,
@@ -187,7 +199,8 @@ export function DashboardView({
       : hasFilters
         ? '已按当前筛选条件展示'
         : null;
-  const isOnboardingStep2 = showOnboarding && onboardingStep === 'preferences';
+  const isOnboardingStepActive =
+    showOnboarding && (onboardingStep === 'genres' || onboardingStep === 'preferences');
 
   return (
     <div className="prism-main-inner">
@@ -271,8 +284,8 @@ export function DashboardView({
         </section>
       )}
 
-      {/* Error / Conflict Banner (suppressed here during Onboarding Step 2 to avoid duplicates) */}
-      {!isOnboardingStep2 && error && errorMeta && (
+      {/* Error / Conflict Banner (suppressed here during Onboarding Step 2+ to avoid duplicates) */}
+      {!isOnboardingStepActive && error && errorMeta && (
         <div
           className={`alert-banner ${errorMeta.tone === 'warn' ? 'alert-banner--warn' : ''}`}
           role="alert"
@@ -322,10 +335,21 @@ export function DashboardView({
           </span>
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {personalizationText && !isOnboardingStep2 && (
-            <span className="personalization-note" data-testid="personalization-note">
-              {personalizationText}
-            </span>
+          {personalizationText && !isOnboardingStepActive && (
+            likedKeys.length > 0 && onOpenLikedLibrary ? (
+              <button
+                type="button"
+                className="personalization-note"
+                data-testid="personalization-note"
+                onClick={onOpenLikedLibrary}
+              >
+                {personalizationText} · 查看已喜欢
+              </button>
+            ) : (
+              <span className="personalization-note" data-testid="personalization-note">
+                {personalizationText}
+              </span>
+            )
           )}
           <span className="section-meta">
             {loading
@@ -337,8 +361,8 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Main Content Area: Onboarding Step 2 / Loading / Empty (+ Onboarding Step 1) / Cards */}
-      {isOnboardingStep2 &&
+      {/* Main Content Area: Onboarding Genres/Prefs / Loading / Empty (+ Onboarding Domain) / Cards */}
+      {isOnboardingStepActive &&
       onOnboardingChooseDomain &&
       onOnboardingLikeItem &&
       onOnboardingBackToDomain &&
@@ -346,8 +370,10 @@ export function DashboardView({
       onOnboardingComplete &&
       onOnboardingSkip ? (
         <OnboardingFlow
-          step="preferences"
+          step={onboardingStep}
           selectedDomain={onboardingDomain ?? domain}
+          selectedGenres={onboardingSelectedGenres}
+          activeSeedGenres={onboardingActiveSeedGenres}
           items={session.items}
           snapshotId={session.snapshot_id}
           likedKeys={likedKeys}
@@ -358,8 +384,11 @@ export function DashboardView({
           canRetry={canRetry}
           metadataProvider={metadataProvider}
           onChooseDomain={onOnboardingChooseDomain}
+          onToggleGenre={onOnboardingToggleGenre}
+          onDiscoverWithGenres={onOnboardingDiscoverWithGenres}
           onLikeItem={onOnboardingLikeItem}
           onBackToDomain={onOnboardingBackToDomain}
+          onBackToGenres={onOnboardingBackToGenres}
           onRetryDiscover={onOnboardingRetryDiscover}
           onRetry={onRetry}
           onRefreshSession={onRefreshSession}

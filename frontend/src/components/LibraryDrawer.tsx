@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -13,8 +13,11 @@ import type { LibraryEntryView, SupportedDomain } from '../types/presentation';
 import { getDomainLabel, parseDomainFromItemKey } from '../presentation/domainRegistry';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
+export type LibraryTab = 'saved' | 'liked' | 'activity';
+
 interface LibraryDrawerProps {
   isOpen: boolean;
+  initialTab?: LibraryTab;
   entries: LibraryEntryView[];
   activityEvents?: FeedbackRecord[];
   activeEventIds?: string[];
@@ -24,7 +27,6 @@ interface LibraryDrawerProps {
   onUndoEvent: (eventId: string) => void;
 }
 
-type LibraryTab = 'saved' | 'liked' | 'activity';
 type DomainFilter = 'all' | SupportedDomain;
 
 const ACTION_BADGE_MAP: Record<
@@ -41,6 +43,7 @@ const ACTION_BADGE_MAP: Record<
 
 export function LibraryDrawer({
   isOpen,
+  initialTab = 'saved',
   entries,
   activityEvents = [],
   activeEventIds = [],
@@ -49,8 +52,15 @@ export function LibraryDrawer({
   onOpenDetail,
   onUndoEvent,
 }: LibraryDrawerProps) {
-  const [activeTab, setActiveTab] = useState<LibraryTab>('saved');
+  const [activeTab, setActiveTab] = useState<LibraryTab>(initialTab);
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setDomainFilter('all');
+    }
+  }, [initialTab, isOpen]);
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
