@@ -1,0 +1,18 @@
+[
+  {"cohort": "A", "provider": "Q105584", "label": "Rotten Tomatoes", "raw_films": 26, "parsed_films": 26},
+  {"cohort": "A", "provider": "Q150248", "label": "Metacritic", "raw_films": 14, "parsed_films": 13},
+  {"cohort": "A", "provider": "Q1202529", "label": "Deutsche Film- und Medienbewertung (FBW)", "raw_films": 7, "parsed_films": 0},
+  {"cohort": "A", "provider": "Q1822317", "label": "Lexicon of international films", "raw_films": 4, "parsed_films": 4},
+  {"cohort": "A", "provider": "Q37312", "label": "IMDb", "raw_films": 4, "parsed_films": 4},
+  {"cohort": "A", "provider": "Q2972775", "label": "CinemaScore", "raw_films": 2, "parsed_films": 0},
+  {"cohort": "A", "provider": "Q477809", "label": "AllMovie", "raw_films": 2, "parsed_films": 2},
+  {"cohort": "A", "provider": "Q18709181", "label": "Letterboxd", "raw_films": 1, "parsed_films": 1},
+  {"cohort": "B", "provider": "Q105584", "label": "Rotten Tomatoes", "raw_films": 84, "parsed_films": 84},
+  {"cohort": "B", "provider": "Q150248", "label": "Metacritic", "raw_films": 60, "parsed_films": 60},
+  {"cohort": "B", "provider": "Q1822317", "label": "Lexicon of international films", "raw_films": 23, "parsed_films": 23},
+  {"cohort": "B", "provider": "Q37312", "label": "IMDb", "raw_films": 11, "parsed_films": 11},
+  {"cohort": "B", "provider": "Q1202529", "label": "Deutsche Film- und Medienbewertung (FBW)", "raw_films": 10, "parsed_films": 0},
+  {"cohort": "B", "provider": "Q477809", "label": "AllMovie", "raw_films": 4, "parsed_films": 4},
+  {"cohort": "B", "provider": "Q18709181", "label": "Letterboxd", "raw_films": 3, "parsed_films": 3},
+  {"cohort": "B", "provider": "Q2972775", "label": "CinemaScore", "raw_films": 2, "parsed_films": 0}
+]

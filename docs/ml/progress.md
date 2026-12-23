@@ -1,3 +1,24 @@
+# Phase 2.4C · 真实电影元数据质量和生产词表准备
+
+起点 `d2cf097`，执行 `git status -sb`、`git branch --show-current`、`git show ecae080:docs/agent/catalog-5000-plan.md`。在 feature/recommendation 使用用户指定的两份只读文件和各自清单。分析前按计划对四个文件逐一执行 `Get-FileHash -Algorithm SHA256 -LiteralPath $file`，四项匹配，完整摘要见[分析报告](phase24c_results.md)。没有其他取数、修改 Claude 工作区、运行 MovieLens 实验、写库、改变线上行为、合并或部署。
+
+## 完成与建议
+
+- `ml/pilot_quality.py` 在读入前校验四项摘要，独立分析年代组与页面数组。按原始字段、归一化字段和已核验词表复算，另在内存中预览待审提案。两组各 250 部，正式映射均为零。A、B 的原始 T1 为 141、169，核验后 T1 为 0、0，T2 为 219、223，T3 为 31、27，无无效记录。
+- 3–9 页组建议保留有上映日期、有类型或主题编号且九项中至少五项的作品。A 保留 76/84，B 保留 38/50。注意 B 组早期电影留存偏低。高页面数组不建议新设同一门槛。演员只需编号。待复核作品另计。冷启动覆盖较多年代，草案预览下两组全部推荐位集中于有映射的作品。无相关性证据。
+- `ml/wikidata_vocabulary.json` v2 共 15 个类型和 9 个主题候选，均待审核。197 个属性与编号组合的引用标签及分组频次见 [vocabulary.json](pilot_quality/vocabulary.json)。同目录另有 coverage、missing、thresholds、providers、ranking 五份 JSON，均为汇总。新增合成回归 `tests/ml/test_pilot_quality.py`。更新本页、[schema.md](schema.md)、[来源边界](data_sources.md)和[诊断说明](wikidata_missingness.md)。
+- 下一步请产品确认门槛、年代配额和复核责任，后端确定采集方案。优先核对高频类型，权利与方法定义确认前不启用评分或映射。P7887 计数单位、具体题材向上位主题的归类和类型范围仍需确认。没有共享契约改动或请求。
+
+## 验证
+
+沿用下方 v23 离线和单线程设置。以下命令全部通过。
+
+- `python -S -m ml.wikidata_cohorts --years ..\prism-claude\data\pilot-years.jsonl --visibility ..\prism-claude\data\pilot-visibility.jsonl --as-of 2026-12-23` 在 v1、v2 各执行一次，核验层级及评分诊断相同。首次生成的六个临时 CSV 已清理，仅保留审核用 JSON。
+- `python -S -m ml.pilot_quality ..\prism-claude\data docs/ml/pilot_quality` 生成 6 份汇总。在系统临时目录独立重建，六份逐字节相同。与现有诊断逐项比对层级、字段、共缺、提供方及编号频次与标签，均一致。分析结束复核四项 SHA-256、报告链接及影片编号隔离，未发现试点影片编号、原始记录或片单。
+- `python -S -m unittest tests.ml.test_pilot_quality` 通过 5 项。`python -m pytest -q tests/ml` 通过 139 项和 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 81 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 两组原合成验收无孤立行或拒收。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat`、文件清单与凭据模式检查通过。只提交负责范围内的代码、测试、文档、词表及聚合报告，未提交真实电影记录、清单、凭据或权重。
+
 # Phase 2.4B · 片名兼容与双批次诊断准备
 
 起点 `4f4c5c2`，执行 `git status -sb` 和 `git branch --show-current` 确认 feature/recommendation 干净。只读本地已提交的后端采集与交接版本 `3084fb1`，未切换工作区或修改后端文件。只用自编输入和已有离线回归，不联网取数，不运行新的模型实验，不合并或部署。

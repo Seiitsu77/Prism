@@ -2,7 +2,7 @@
 
 ## Wikidata 转换契约
 
-实现遵循[交接规格](../agent/wikidata-adapter-handoff.md)与[许可边界](../agent/source-permissions.md)。本阶段只验证自编记录，不下载真实条目。原 `Media`、`normalize(row, *, snapshot)`、`to_database_record()`、公开排序与 `MODEL_VERSION` 保持原样。入口为 `ml.adapters.WikidataMovieAdapter`，Wikibase 语句读取和词表见 `ml/wikidata.py`。适配器版本 `wikidata-movie-3`。本版按后端采集交接 `3084fb1` 补齐多原名和 Wikimedia 语言代码回退。
+实现遵循[交接规格](../agent/wikidata-adapter-handoff.md)与[许可边界](../agent/source-permissions.md)。2.4B 使用自编记录。2.4C 仅分析采集端给出的两份本地快照，见[真实样本报告](phase24c_results.md)。原 `Media`、`normalize(row, *, snapshot)`、`to_database_record()`、公开排序与 `MODEL_VERSION` 保持原样。入口为 `ml.adapters.WikidataMovieAdapter`，Wikibase 语句读取和词表见 `ml/wikidata.py`。适配器版本 `wikidata-movie-3`。本版按后端采集交接 `3084fb1` 补齐多原名和 Wikimedia 语言代码回退。
 
 在仓库根目录运行。PowerShell 用 ASCII 写入仅含 JSON 转义的合成样例，避免旧版重定向默认 UTF-16。示例目录为一次性本地临时目录。
 
@@ -73,9 +73,9 @@ python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-
 
 [词表草案](../../ml/wikidata_vocabulary.json)含正整数 version、P136 和 P921 两个独立对象。每个 QID 的 term 必须属于对应词表，basis 记录审核依据或待核对事项。proposed 只进入核对清单。verified 另需非空 reviewer，审核人核对本地条目定义、修订号、属性、中文等价范围和反例，写入依据及审核角色，将 version 递增后提交评审。程序只校验格式，不代替人工判断。
 
-- v1 草案有 4 个 P136 和 3 个 P921 候选，全部未核验。即使标签完全同名也不启用。显式加载草案后可用映射为零，不能用它替换合成基准词表来复现合成结果。
+- v2 草案有 15 个 P136 和 9 个 P921 候选，全部未核验。相对 v1 新增 11 个类型候选和 6 个主要题材候选。即使标签完全同名也不启用。显式加载草案后可用映射为零，不能用它替换合成基准词表来复现合成结果。
 - 保留旧版显式可信文件 `{"P136":{"Q900200":"悬疑"},"P921":{"Q900600":"心理博弈"}}` 的已审核字符串语义。编号为虚构。新审核流程不应使用该简写。两种格式不可混写。重复键、非法 QID、未知状态、缺审核字段或越界词会拒绝整个配置。
-- 两份输出均记录 adapter。新表版本形如 `wikidata-movie-3+v1+<规范化 JSON 的 SHA-256>`，包括提案变化。旧表保留仅追加摘要的形式。转换规则或内置表变更需更新适配器版本。未映射多语言清单、分层和缺失统计的命令见[离线审计](wikidata_missingness.md)。
+- 两份输出均记录 adapter。新表版本形如 `wikidata-movie-3+v2+<规范化 JSON 的 SHA-256>`，包括提案变化。旧表保留仅追加摘要的形式。转换规则或内置表变更需更新适配器版本。未映射多语言清单、分层和缺失统计的命令见[离线审计](wikidata_missingness.md)。
 
 ### 无评分可选策略
 
