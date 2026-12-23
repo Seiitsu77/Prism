@@ -1,3 +1,34 @@
+# Phase 2.4D Finalization · v4 获批和正式本地转换
+
+从干净的 `feature/recommendation`、`d597eb1` 开始，已执行 `git status -sb` 和 `git branch --show-current`。使用 `git ls-remote --heads origin refs/heads/feature/recommendation refs/heads/main` 只读核对远端基线。
+
+- [签核记录](genre_signoff.md)按本轮产品负责人决定批准全部 13 项 P136 映射。[v4 词表](../../ml/catalog_5000_approved_v4.json)保留原有 QID、词和固定修订链接，审核角色为 Prism 产品负责人。v3 草案保持原样。P921 继续暂缓，未改动适配器、排序和运行时。
+- [Claude 交接表](phase24d_results.md)含正式文件绝对路径、字节数、SHA-256、版本和复现命令。校验两份输入摘要后已生成本地双文件，仅位于 Git 忽略目录。未打开隔离批次，未联网采集、训练、生成向量、导入数据库或部署。
+- 5,000 对完整记录，零拒绝，零孤立。4,458 部有类型，542 部无类型。复核工具重放 v3 预览，分别校验两个版本的来源标识，按正式格式比较 10,000 行，其余字段及顺序完全一致。全部预览汇总项与上轮一致。
+- 改动为 `ml/catalog_5000_approved_v4.json`、`tests/ml/check_catalog_5000.py`、`tests/ml/test_catalog_5000.py` 及本目录 `genre_signoff.md`、`phase24d_results.md`、`schema.md`、`progress.md`。测试覆盖产品签核范围、复合类型、恐怖与惊悚共存及独立匹配。
+- 以下命令通过。pytest 122 项及 1,564 个子测试，unittest 90 项，两套测试有重叠。合成双文件交接、实际目录逐条复核、范围检查通过，无失败。未运行研究或训练套件。
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$py = '.\ml\.venv\Scripts\python.exe'
+$inputFile = '..\prism-claude\data\catalog-5000.jsonl'
+$signed = '.\ml\catalog_5000_approved_v4.json'
+$out = '.\ml\raw\catalog-5000-v4'
+& $py -m ml.catalog_5000 convert $inputFile --signed $signed --output-dir $out
+if ($LASTEXITCODE -ne 0) { throw 'Conversion failed' }
+Get-FileHash -Algorithm SHA256 -LiteralPath "$out\catalog.jsonl", "$out\presentations.jsonl" | Format-List Path,Hash
+& $py -m tests.ml.check_catalog_5000
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q @($suite.FullName) tests/integration/test_wikidata_handoff.py
+& $py -m unittest discover -s tests/ml
+& $py -m tests.ml.check_wikidata_import
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
+**集成限制**　Claude 可按交接表核对现有双文件，旧版 v2 转换命令已不适用。只有恐怖子类型、缺少 Q200092 的作品可能绕过「恐怖」排除条件。本轮不扩词，建议后续另审子类型及排除规则。无共享契约变更请求。
+
 # Phase 2.4D · 首批生产电影目录准备
 
 从干净的 `feature/recommendation`、`98e9bc2` 开始。执行 `git status -sb`、`git branch --show-current`，阅读既有类型与题材提案及 `git show feature/agent-backend:docs/agent/catalog-5000-plan.md`。后端基线为 `a5bb261`。

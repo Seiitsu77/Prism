@@ -52,6 +52,30 @@ class BatchTests(BatchCase):
             batch.convert(stream(row), self.root / "out", batch.DRAFT)
         self.assertFalse((self.root / "out").exists())
 
+    def test_approved_v4_matches_frozen_proposal(self):
+        signed = batch.DRAFT.with_name("catalog_5000_approved_v4.json")
+        data = json.loads(signed.read_text(encoding="utf-8"), object_pairs_hook=wd.distinct_keys)
+        expected = batch.proposal()
+        expected["version"] = 4
+        for entry in expected["P136"].values():
+            entry.update(status="verified", reviewer="Prism 产品负责人")
+        self.assertEqual(data, expected)
+        vocab = batch.approved(signed)
+        self.assertEqual(len(vocab.genres), 13)
+        self.assertFalse(vocab.themes or vocab.proposals)
+        adapter = WikidataMovieAdapter(vocab)
+        for ids, terms in [
+            (["Q2484376"], {"惊悚"}), (["Q200092"], {"恐怖"}),
+            (["Q2484376", "Q200092"], {"惊悚", "恐怖"}),
+            (["Q859369", "Q860626", "Q19367312"], set()),
+            (["Q1054574", "Q17013749", "Q93204"], {"恋爱", "历史", "纪录"}),
+        ]:
+            with self.subTest(ids=ids):
+                row = film(1, P136=ids, P921=["Q130232"])
+                item = adapter.normalize(row, snapshot=SNAPSHOT)
+                self.assertEqual(set(item.genres), terms)
+                self.assertFalse(item.themes)
+
     def test_wrong_file_rejected_before_open(self):
         with patch.object(sys, "argv", ["batch", "preview", "wrong.jsonl"]), \
                 patch.object(Path, "open") as opened, patch("sys.stderr", io.StringIO()):

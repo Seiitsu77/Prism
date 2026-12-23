@@ -98,7 +98,7 @@ items = recommend_from(
 
 ### 首批 5,000 部电影
 
-[v3 草案](../../ml/catalog_5000_vocabulary.json)独立于 v2，13 个精确 P136 编号全部待签，P921 为空。可审核类型集合比合成词集多一个独立词「惊悚」。合成编号不变，不从恐怖、悬疑、题材或别名补全。普通加载器忽略 proposed。仅 [离线预览](phase24d_results.md)在内存中模拟全部 13 项，正式转换要求单独的新版本与[逐项签核](genre_signoff.md)。审核记录的格式校验不能代替人工核实。
+[v3 草案](../../ml/catalog_5000_vocabulary.json)独立于 v2，13 个精确 P136 编号已在 [v4 正式词表](../../ml/catalog_5000_approved_v4.json) 中获批，v3 保持 proposed，P921 为空。可审核类型集合比合成词集多一个独立词「惊悚」。合成编号不变，不从恐怖、悬疑、题材或别名补全。普通加载器忽略 proposed。仅 [离线预览](phase24d_results.md)在内存中模拟全部 13 项，正式转换显式加载经[逐项签核](genre_signoff.md)的 v4。审核记录的格式校验不能代替人工核实。
 
 ## 既有媒体模型与接入边界
 

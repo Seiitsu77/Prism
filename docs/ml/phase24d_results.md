@@ -1,6 +1,15 @@
-# Phase 2.4D · 5,000 部电影目录预览
+# Phase 2.4D · 正式目录交接与预览复核
 
-**结论**　主目录全部可转换。若[首批 13 个 P136 类型](genre_signoff.md)原样通过，4,458 部有类型，覆盖 89.16%。当前正式加载 v3 草案仍为 0 个有效映射。P921 暂缓，全部主题为空。以下为一次固定快照的结构化元数据统计，不能据此判断推荐效果。
+**给 Claude 的交接**　[产品负责人已签核 13 个 P136 类型](genre_signoff.md)。正式转换采用 [v4 词表](../../ml/catalog_5000_approved_v4.json)，保留未激活的 v3 草案供复现。主目录快照为 `wikidata-2026-12-23`，P921 暂缓。以下文件仅在本机，未提交 Git，未导入数据库。
+
+| 绝对路径 | 字节 | SHA-256 |
+|---|---:|---|
+| `C:\Study\Toy project\Prism\prism-codex\ml\raw\catalog-5000-v4\catalog.jsonl` | 5,722,631 | `4c8361373f026852f0a35a120edef1e36efd2a5bc128740f3fae3c573b8a06a2` |
+| `C:\Study\Toy project\Prism\prism-codex\ml\raw\catalog-5000-v4\presentations.jsonl` | 2,283,099 | `3607324de09cfeb8798c8a802c75b565a770da4a3fe05fa802366fc441ebc9c4` |
+
+两端正式来源标识为 `wikidata-movie-3+v4+a9c077102d509218153c657a9fe090a3039518842e1f5367c4a00ae552d4ceb9`。末段是加载器对规范化词表内容计算的摘要。对照预览时，先分别校验预览和正式标识，再将预览标识替换为正式值，按正式 JSONL 规则序列化。10,000 行按原顺序逐字节比对，差异为 0。预览汇总与正式双文件的 13 项类型计数完全一致。
+
+**已验证**　5,000 对完整记录，4,458 部有类型，542 部无类型，零拒绝，零孤立。元数据覆盖不代表推荐效果。已知限制是仅按「恐怖」标签排除时，缺少 Q200092 的恐怖子类型可能漏过滤，本轮不扩词。
 
 ## 输入和隔离
 
@@ -13,7 +22,7 @@
 
 ## 后端校验与覆盖
 
-预览在内存中向现有适配器传入独立类型表，用 `preview-only-v3` 标识。本次逐条通过后端 `parse_records` 和 `parse(..., PresentationRecord, ...)`。两个解析器文件与后端分支一致。未保存逐条真实输出，未连接数据库。
+预览在内存中向现有适配器传入独立类型表，用 `preview-only-v3` 标识。预览与正式文件均逐条通过后端 `parse_records` 和 `parse(..., PresentationRecord, ...)`。两个解析器文件与后端分支一致。预览未写入逐条记录，未连接数据库。
 
 | 指标 | 作品数 / 5,000 | 比例 |
 |---|---:|---:|
@@ -60,24 +69,31 @@
 
 如这 15 项都能单独成立且获批，覆盖上限为 4,840/5,000（96.80%）。若按单项新增排序，前三个编号 Q860626、Q859369、Q118612349 合计去重新增 236 部，可达 93.88%。建议优先核对两个浪漫喜剧编号的范围和差异，保留复合类型，不自动拆分。动作喜剧 Q2678111 仅出现 44 部，却可新增 18 部。歌舞片不替代音乐题材，涉及敏感题材的分类须单独评审。主清单 `unchecked_topics` 中 Q14509108、Q19857628、Q115940541 缺英文名称，均未纳入候选，需交由采集方复核。覆盖收益不表示批准建议。
 
-## 可复现命令
+## Claude 本地核验命令
 
-在仓库根目录使用安装后端解析依赖的独立 ML 环境，本次 Python 3.13.15、Pydantic 2.14.4，另需 SQLAlchemy、pgvector。以下命令均无需数据库。先运行只输出汇总的预览。
+工作目录为推荐模块根目录，使用具备后端解析依赖的独立 ML 环境。本次使用 Python 3.13.15、Pydantic 2.14.4、SQLAlchemy 和 pgvector。先比对交接表中的 SHA-256。最后一条命令从已固定摘要的主文件重新生成内存预览，调用后端解析器并逐行核对现有输出，全程只读数据。
 
 ```powershell
+Set-Location -LiteralPath 'C:\Study\Toy project\Prism\prism-codex'
 $py = '.\ml\.venv\Scripts\python.exe'
-$inputFile = '..\prism-claude\data\catalog-5000.jsonl'
-& $py -m ml.catalog_5000 preview $inputFile
+$out = '.\ml\raw\catalog-5000-v4'
+Get-FileHash -Algorithm SHA256 -LiteralPath "$out\catalog.jsonl", "$out\presentations.jsonl" | Format-List Path,Hash
+& $py -m tests.ml.check_catalog_5000
 ```
 
-**正式转换须等全数人工签核。** 以 `ml/catalog_5000_vocabulary.json` 为底稿，另存版本号大于 3 的获批文件。保留全部 13 个编号、词与依据，逐项填写实际审核信息，P921 仍为空。下面的文件名为未来签核版本示例，当前没有获批文件。旧 v2 草案、未签完的文件、无版本简写和改动映射范围的文件均会被拒绝。后端导入计划中旧的 v2 转换命令需由集成方更新。
+## 正式转换命令
+
+以下是生成交接文件的完整命令。目标目录已存在时转换会拒绝覆盖。重新生成时将 `$out` 指向 `ml\raw` 下的另一个全新目录，比较新文件的 SHA-256，保留原交接文件。后端旧计划中的 v2 路径不适用于本批。
 
 ```powershell
+Set-Location -LiteralPath 'C:\Study\Toy project\Prism\prism-codex'
+$py = '.\ml\.venv\Scripts\python.exe'
+$inputFile = '..\prism-claude\data\catalog-5000.jsonl'
 $signed = '.\ml\catalog_5000_approved_v4.json'
 $out = '.\ml\raw\catalog-5000-v4'
 & $py -m ml.catalog_5000 convert $inputFile --signed $signed --output-dir $out
 if ($LASTEXITCODE -ne 0) { throw 'Conversion failed' }
-Get-FileHash -Algorithm SHA256 -LiteralPath "$out\catalog.jsonl", "$out\presentations.jsonl"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$out\catalog.jsonl", "$out\presentations.jsonl" | Format-List Path,Hash
 ```
 
-输出父目录须已存在，目标目录必须全新且留在 Git 忽略的本地路径。命令通过 `write_pair` 暂存双文件，逐条重读并调用上述解析器。校验 5,000 对唯一键、来源和版本、无标记、词表范围、主题与评分为空，成功后才发布目录。推荐侧额外要求 dataset 为 wikidata、source_revision 等于快照、semantic_fields 为空，其余来源字段与展示侧一致。核对退出码为 0、双文件各 5,000 条、拒绝和孤立均为 0、无类型 542 部及上表各类型计数，保存两份输出摘要供交接。若有差异须停止交接。没有执行真实正式转换或导入。正式路径只用合成样例验证。许可登记、词表签核、子类型排除边界和集成仍待负责人处理。
+转换工具先核对输入摘要和签核范围，再通过 `write_pair` 暂存双文件。两端来源须一致，推荐侧额外要求 dataset 为 wikidata、source_revision 等于快照、semantic_fields 为空。验证全部通过后才发布目录。后续来源许可、导入和上线另行决定。
