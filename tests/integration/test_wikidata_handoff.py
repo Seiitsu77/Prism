@@ -12,6 +12,7 @@ import pytest
 
 from app.agent.genres import MOVIE_GENRES
 from app.agent.lexicon import MARKS, THEMES
+from app.catalog.converted import LAST_DRAFT
 from app.catalog.media import to_media
 from app.catalog.presentations import PresentationRecord
 from app.catalog.records import MediaRecord, parse, parse_records
@@ -119,6 +120,12 @@ def test_what_the_module_allows_and_the_import_refuses(allowed, refused):
     """Both build a Media. An adapter has to keep to the narrower limits itself, or lose the whole line."""
     assert isinstance(imported(media(**allowed).to_database_record()), MediaRecord)
     assert imported(media(**refused).to_database_record()).reason in ("invalid", "research_only")
+
+
+def test_the_document_asks_for_a_vocabulary_that_the_check_accepts():
+    assert LAST_DRAFT == 3 and f"第 {LAST_DRAFT} 版 `ml/catalog_5000_vocabulary.json` 是 {len(MOVIE_GENRES)} 个类型的提案" in DOCUMENT
+    assert f"逐项签核后另存为第 {LAST_DRAFT + 1} 版" in DOCUMENT and "python -m app.catalog verify-converted" in DOCUMENT
+    assert "只用 `ml.catalog_5000 convert`" in DOCUMENT
 
 
 def test_the_documented_words_are_the_ones_the_assistant_knows():

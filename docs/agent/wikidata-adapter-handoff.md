@@ -259,7 +259,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | `popularity` | — | `null`，直到推荐模块决定用什么信号。它目前不影响排序 |
 | `episodes` | — | `null`，电影不允许有值 |
 | `metadata_json` | — | `{}`，或一个 JSON 对象。不放原始响应 |
-| `provenance.adapter` | 转换程序的版本 | 规则或词表变化时要换，以便追查 |
+| `provenance.adapter` | 转换程序的版本，加上词表的版本和 SHA-256 | 规则或词表变化时要换，以便追查。例如 `wikidata-movie-3+v4+…`，摘要是 `json.dumps(词表, sort_keys=True)` 的 SHA-256。接收检查靠它确认用的是哪一份词表 |
 
 - **片长有多个不同的值**（不同版本、不同剪辑）时，取舍由转换程序决定，但要固定并写进 `docs/ml`。建议取最大值：设了片长上限的用户不会拿到超时的版本。
 - **不写 `relations`。** `to_database_record()` 会把 `Media.relations` 放进 `provenance.untyped_relations`，第一批留空即可。
@@ -331,16 +331,11 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 个别字段有问题时，该字段按未知处理，不要丢掉整部作品。
 
-### `ml/ingest.py` 需要补充两处
+### 正式转换的命令
 
-推荐模块已在 `feature/recommendation` 完成（`--output-dir` 和 `--vocabulary`），合并后本节即可删去。
+首批 5,000 部**只用 `ml.catalog_5000 convert`**（`d597eb1`，尚未合并），不再用 `ml.ingest wikidata --vocabulary ml/wikidata_vocabulary.json`。前者只接受固定的取数文件和签核过的新版本词表，写完后逐条检查，全部合格才留下结果。准确的命令和顺序见[导入方案](wikidata-import-plan.md#2-转换)。
 
-现在的命令直接打印 `to_database_record()`，而且只有一个输出：
-
-1. **并入来源信息**，即上面那两行 Python。否则没有 `retrieved_at`，`media_sources` 不会留下来源记录。
-2. **第二个输出文件**，用于 `presentations.jsonl`。怎样实现由推荐模块决定，例如给转换程序加一个返回展示资料的方法，再给命令加一个输出路径。
-
-其他来源的行为不必改变。
+`ml.ingest` 仍用于自编数据和试验。它不要求词表经过签核，**所以它的结果不能导入正式的目录**，[接收检查](#交付前的检查)会拒绝没有按签核词表生成的文件。
 
 ### 类型词表
 
@@ -354,8 +349,9 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 - 首批的 13 个目标类型是：剧情、喜剧、纪录、恐怖、动作、冒险、奇幻、犯罪、恋爱、科幻、历史、战争、惊悚。对话助手和前端 `60b0046` 都已支持，写法与 `docs/ml/genre_review.md` 的提案相同。
 - **意思相同时请用上面的写法**，例如“恋爱”而不是“爱情”，“悬疑”而不是“悬疑片”。否则用户说“恋爱”会一部都找不到。用户说“爱情”“搞笑”等同义词时，由[对话助手换成上面的词](movie-genres.md)，数据里不需要同义词。
-- **`ml/wikidata.py` 的 `GENRES` 还缺“惊悚”**，词表里写了它，整份就会被拒绝。`Q2484376` 也还没有进词表草案。
-- **请把恐怖的细分类型也对应到恐怖**，例如喜剧恐怖、砍杀片、吸血鬼片。首批里有 80 部只有这些编号，用户排除恐怖时仍会看到它们。
+- **词表的三个版本**：第 2 版 `ml/wikidata_vocabulary.json` 只供试点复现，第 3 版 `ml/catalog_5000_vocabulary.json` 是 13 个类型的提案，都不能用于正式转换。逐项签核后另存为第 4 版，例如 `ml/catalog_5000_approved_v4.json`，现在还不存在。
+- “惊悚”已由推荐模块在 `d597eb1` 支持，对应 `Q2484376`，与恐怖、悬疑互不推出。
+- **恐怖的细分类型不包括在首批里**，例如喜剧恐怖、砍杀片、吸血鬼片。有 80 部只有这些编号，用户排除恐怖时仍可能看到它们，以后单独评审。
 - 以后还要增加新词时，请在交付时给出完整词表，后端据此扩充对话助手。
 
 ### 试运行中的常见类型
@@ -376,7 +372,13 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 ## 交付前的检查
 
-不需要数据库。两条命令分别检查两份输出，列出每条被拒绝的记录和原因：
+**首批 5,000 部的正式结果**用 `python -m app.catalog verify-converted` 检查，不需要数据库。它从推荐模块的输出目录直接读取，核对摘要、词表版本、数量和完整性，见[导入方案的第 3 步](wikidata-import-plan.md#3-接收)。交接时请提供：
+
+- 输出目录的路径，里面有 `catalog.jsonl` 和 `presentations.jsonl`。不要改名，也不要复制进仓库。
+- 两份文件的 SHA-256，**在转换完成时算出**。
+- 签核过的词表文件，与转换时用的完全相同。
+
+**其他情况**，例如自编数据，用下面两条命令分别检查两份输出，列出每条被拒绝的记录和原因：
 
 ```powershell
 app\.venv\Scripts\python -c "import sys; from app.catalog.records import parse_records as p; ok, bad = p(open(sys.argv[1], 'rb')); print(len(ok), 'accepted'); [print(r) for r in bad]" .\catalog.jsonl
@@ -406,14 +408,13 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 
 | 阻碍 | 影响 | 由谁解决 |
 |---|---|---|
-| `WikidataMovieAdapter` 和 `ml/ingest.py` 的补充已在 `feature/recommendation` 完成，**还没有合并** | 主分支上没有可导入的文件 | 推荐模块提交，负责人合并 |
-| 词表里的真实编号还没有人工核对。`ef05128` 有 15 个类型和 9 个主题候选，都不会生效 | 真实电影的 `genres` 和 `themes` 全部为空。草案全部通过的话，[首批 5,000 部](catalog-5000-plan.md#给推荐模块的数据)的 88% 会有类型 | 推荐模块准备，由人审核 |
-| 词表要先覆盖哪些类型 | 试运行的 500 部有 108 种类型，最常见的 20 种覆盖了有类型的 393 部中的 358 部，见[常见类型](#试运行中的常见类型) | 推荐模块 |
+| `WikidataMovieAdapter` 和 `ml.catalog_5000` 已在 `feature/recommendation` 完成（`d597eb1`），**还没有合并** | 主分支上没有可导入的文件 | 推荐模块提交，负责人合并 |
+| 13 个类型的真实编号还没有人工签核，见推荐模块的 `docs/ml/genre_signoff.md` | 不能正式转换。全部通过的话，首批 5,000 部里有 4,458 部（89%）有类型。主题暂缓，全部为空 | 审核人 |
 | 带 `review` 标记的作品（首批 5,000 部之外有 141 部）由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
 | Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
 | 没有质量先验。评分只用于诊断，知名度也不能代替质量 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
 | `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |
-| 前端的可选主题只有“心理博弈” | 用户在界面上选不到真实电影的类型 | 前端，需要先有词表 |
+| 前端的 13 个电影类型在 `feature/frontend`（`60b0046`），还没有合并 | 用户在界面上选不到真实电影的类型 | 前端提交，负责人合并 |
 
 第一项合并后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。

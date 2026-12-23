@@ -2,10 +2,10 @@
 
 更新于 2026-12-23，分支 `feature/agent-backend`。
 
-**状态：方案，尚未执行。** 没有登记真实来源的许可，没有导入真实电影，也没有改动任何现有数据库。[下面的命令](#二导入)已用自编数据在独立的临时 PostgreSQL 上逐条执行过，测试 `tests/integration/postgres/test_pg_import_plan.py` 会从本文读出它们再执行一遍，所以命令和程序不会不一致。
+**状态：方案，尚未执行。** 没有登记真实来源的许可，没有导入真实电影，也没有改动任何现有数据库。[下面的命令](#二导入)已用自编数据在独立的临时 PostgreSQL 上演练过。测试 `tests/integration/postgres/test_pg_import_plan.py` 会从本文读出后端的命令、迁移和 SQL 再执行一遍，所以命令和程序不会不一致。
 
 - 范围只有 [`catalog-5000.jsonl`](catalog-5000-plan.md#给推荐模块的数据) 的 5,000 部，包括负责人确认保留的 3 部。
-- **`catalog-5000.review.jsonl` 的 141 部不转换、不导入。** 即使误导入，按来源审核也会拒绝它们。
+- **`catalog-5000.review.jsonl` 的 141 部不转换、不导入。** 误放进来时，第 3 步会发现。即使导入了，按来源审核也会拒绝它们。
 - 许可只登记 `store` 和 `display`。不生成向量，不导出，不训练，没有图片。
 
 ## 一、开始之前
@@ -14,11 +14,11 @@
 
 | 条件 | 现状 | 由谁解决 |
 |---|---|---|
-| 转换程序 `WikidataMovieAdapter` 合并进 `main` | 在 `feature/recommendation`，未合并 | 推荐模块、集成负责人 |
-| 13 个电影类型的词表审核通过，`status` 改为 `verified` | 全部还是 `proposed`，**现在转换出来没有任何类型** | 审核人 |
+| 转换程序 `ml.catalog_5000` 合并进 `main` | 在 `feature/recommendation`（`d597eb1`），未合并 | 推荐模块、集成负责人 |
+| 13 个电影类型逐项签核，另存为**第 4 版**词表 | 第 3 版提案已备好，签核 0 项，见推荐模块的 `docs/ml/genre_signoff.md`。**没有第 4 版就不能正式转换** | 审核人 |
 | 产品负责人批准 Wikidata 的 `store` 和 `display` | 未登记 | 产品负责人 |
 | 决定新用户的列表按什么排列 | 没有评分时全部并列，按作品编号排列 | 推荐模块提出，产品负责人确认 |
-| 决定上线时怎样处理示例作品 | 见[第 8 步](#8-撤下示例作品)。**撤下后动漫频道是空的** | 产品负责人 |
+| 决定上线时怎样处理示例作品 | 见[第 9 步](#9-撤下示例作品)。**撤下后动漫频道是空的** | 产品负责人 |
 | 数据文件有备份 | **只有取数那台电脑上的一份**，重新取不会得到相同的文件 | 产品负责人 |
 
 前两项没有完成时，可以演练，但不要导入正式使用的数据库：词表一改，5,000 部都要重新转换、导入和审核。
@@ -65,15 +65,59 @@ app\.venv\Scripts\python -m app.wikidata verify .\data\catalog-5000.jsonl .\data
 
 ### 2. 转换
 
-由推荐模块的程序完成，不联网，不连数据库。目标目录必须还不存在。
+由推荐模块的 `ml.catalog_5000 convert` 完成，不联网，不连数据库，说明见他们的 `docs/ml/phase24d_results.md`。**只能用签核完成的第 4 版或更新的词表。** 词表文件要在签核后新建，现在还不存在。两份草案都会被拒绝：第 2 版 `ml/wikidata_vocabulary.json` 和第 3 版 `ml/catalog_5000_vocabulary.json`。
 
 ```powershell
-app\.venv\Scripts\python -m ml.ingest wikidata .\data\catalog-5000.jsonl --snapshot wikidata-2026-12-23 --vocabulary ml\wikidata_vocabulary.json --output-dir .\data\catalog-5000-converted
+$signed = ".\ml\catalog_5000_approved_v4.json"; $converted = ".\ml\raw\catalog-5000-v4"
 ```
 
-最后一行是统计。`accepted` 和 `presentations` 都要是 5000，`skipped`、`malformed` 和 `duplicate` 都是 0。
+上级目录必须存在，目标目录必须还不存在：
 
-### 3. 备份
+```powershell
+New-Item -ItemType Directory -Force .\ml\raw | Out-Null
+```
+
+```powershell
+app\.venv\Scripts\python -m ml.catalog_5000 convert .\data\catalog-5000.jsonl --signed $signed --output-dir $converted
+```
+
+预期退出码 0，`catalog` 和 `presentations` 都是 5000，`rejected` 和 `orphans` 都是 0。失败时不会留下目标目录。然后由转换的一方算出两份文件的校验值，与文件一起交接：
+
+```powershell
+Get-FileHash -Algorithm SHA256 "$converted\catalog.jsonl", "$converted\presentations.jsonl"
+```
+
+`raw` 目录不进入 Git，所以转换结果只在本机。**导入完成后也要保留**，[换回上一份](#e-换回上一份转换结果)时要用。
+
+### 3. 接收
+
+转换结果留在推荐模块的目录里，后端直接从那里读，不复制。在别的工作区里时，改成那里的路径，例如 `$converted = "..\prism-codex\ml\raw\catalog-5000-v4"`，`$signed` 也一样。
+
+填入**交接时收到的**两个校验值，不要自己重新算，否则发现不了文件被换过：
+
+```powershell
+$catalogSha = "CHANGE_ME"; $shownSha = "CHANGE_ME"
+```
+
+```powershell
+app\.venv\Scripts\python -m app.catalog verify-converted $converted --acquired .\data\catalog-5000.jsonl --vocabulary $signed --catalog-sha256 $catalogSha --presentations-sha256 $shownSha
+```
+
+这条命令只读文件，不连数据库，也不重做转换。**`usable` 必须为 `true`**，否则退出码不是 0，`problems` 列出每种问题的条数和第一条的位置。它检查：
+
+| 方面 | 要求 |
+|---|---|
+| 摘要 | 两份文件与交接的校验值相同，取数文件与它的清单相同 |
+| 版本 | 词表是第 4 版或更新，正好是助手认识的 13 个类型，每项都有审核人，没有主题。每条记录的 `provenance.adapter` 都带有**这份词表**的版本和摘要，两份文件由同一版转换程序生成 |
+| 数量 | 两份文件的作品都与取数文件一一对应，不多，不少，不重复 |
+| 完整 | 每条都能通过导入的校验。除了转换程序加上的几项，来源信息与取数文件里的同一部电影完全相同 |
+| 范围 | 没有 `review` 标记，没有词表以外的类型，没有主题、标签和评分 |
+
+**待复核的 141 部混进来会被发现**：它们不在取数文件里。这一步不需要打开那份文件。
+
+输出的 `genres` 和 `without_genre` 要与[签核时的预览](#四演练结果)一致。如果签核时改了词表，以新的预览为准。
+
+### 4. 备份
 
 单独的演练库可以跳过。备份写在容器里再复制出来，因为 PowerShell 5.1 的 `>` 会改坏二进制文件。
 
@@ -91,7 +135,7 @@ docker compose -f app/infra/compose.yaml cp db:/tmp/before-wikidata.dump .\data\
 docker compose -f app/infra/compose.yaml exec db pg_restore --list /tmp/before-wikidata.dump
 ```
 
-### 4. 升级表结构
+### 5. 升级表结构
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
@@ -103,7 +147,7 @@ app\.venv\Scripts\python -m app.db check
 
 预期 `Database is ready.`。新迁移 `0006` 只加一列，不改动已有内容。旧版本的服务与新表结构不兼容，要和新版本一起更换。
 
-### 5. 登记许可
+### 6. 登记许可
 
 把日期换成当天看到的条款页面日期：
 
@@ -117,13 +161,13 @@ app\.venv\Scripts\python -m app.db permissions
 
 预期 `wikidata` 的 `store` 和 `display` 为 `true`，其余四种为 `false`，`not_permitted` 为空。
 
-### 6. 导入，仍不可推荐
+### 7. 导入，仍不可推荐
 
 ```powershell
-app\.venv\Scripts\python -m app.db import .\data\catalog-5000-converted\catalog.jsonl --strict
+app\.venv\Scripts\python -m app.db import $converted\catalog.jsonl --sha256 $catalogSha --strict
 ```
 
-预期 `inserted` 为 5000，`rejected` 和 `skipped_relations` 为空，`approval` 为 `null`。**`--strict` 保证有一条不合格就全部不写。** 不要加 `--approve`。
+预期 `inserted` 为 5000，`rejected` 和 `skipped_relations` 为空，`approval` 为 `null`。**`--sha256` 保证导入的就是第 3 步检查过的文件**，之后改动过就全部不写。`--strict` 保证有一条不合格就全部不写。不要加 `--approve`。
 
 ```powershell
 app\.venv\Scripts\python -m app.db catalog
@@ -131,7 +175,7 @@ app\.venv\Scripts\python -m app.db catalog
 
 预期 `wikidata` 的 `imported` 为 5000，`served` 为 0。
 
-### 7. 审核
+### 8. 审核
 
 先核对导入的内容。打开数据库：
 
@@ -143,12 +187,13 @@ docker compose -f app/infra/compose.yaml exec db psql -U prism -d prism
 SELECT count(*) AS films,
        count(*) FILTER (WHERE provenance ? 'review') AS marked,
        count(*) FILTER (WHERE provenance ->> 'snapshot' <> 'wikidata-2026-12-23') AS other_snapshot,
+       count(DISTINCT provenance ->> 'adapter') AS adapters,
        count(*) FILTER (WHERE genres = '{}') AS without_genre,
        count(*) FILTER (WHERE minutes IS NULL) AS without_length
   FROM media_items WHERE source = 'wikidata';
 ```
 
-`films` 要是 5000，**`marked` 和 `other_snapshot` 必须是 0**。如果 13 个类型都按现在的提案通过，`without_genre` 是 542，`without_length` 是 249，见[试转换的结果](#四演练结果)。`without_genre` 接近 5000 说明词表没有生效，停下来，回到第 2 步。
+`films` 要是 5000，**`marked` 和 `other_snapshot` 必须是 0**，`adapters` 必须是 1。`without_genre` 和 `without_length` 要与第 3 步的输出相同。如果 13 个类型都按现在的提案通过，分别是 542 和 249。`without_genre` 接近 5000 说明词表没有生效，停下来，重新核对转换结果。
 
 再看各类型的数量，应该只有词表里的词：
 
@@ -160,12 +205,12 @@ SELECT genre, count(*) FROM media_items, unnest(genres) AS genre
 人工抽看若干部之后，审核这一份快照：
 
 ```powershell
-app\.venv\Scripts\python -m app.db approve --source wikidata --snapshot wikidata-2026-12-23 --basis "首批 5,000 部，按取数验收标准和词表审核结果批准"
+app\.venv\Scripts\python -m app.db approve --source wikidata --snapshot wikidata-2026-12-23 --basis "首批 5,000 部，按取数验收标准和词表第 4 版批准，catalog.jsonl 的 SHA-256 为 $catalogSha"
 ```
 
 预期 `added` 为 5000，`refused` 为空。**提交后，用这个数据库的服务下一次请求就会推荐它们。** 记下 `revision`。不要加 `--semantic-fields` 或 `--allow-export`，没有登记相应的许可，会被拒绝。
 
-### 8. 撤下示例作品
+### 9. 撤下示例作品
 
 同一个数据库里如果审核过自编的示例作品，它们会和真实电影混在一起。`catalog` 里 `served` 不为 0 的其他来源都要处理：
 
@@ -175,15 +220,15 @@ app\.venv\Scripts\python -m app.db withdraw --source demo --basis "真实目录�
 
 `synthetic` 等其他自编来源同样处理。**示例作品是目前仅有的动漫，撤下后动漫频道没有内容**，要由产品负责人先决定。
 
-### 9. 写入展示资料
+### 10. 写入展示资料
 
 ```powershell
-app\.venv\Scripts\python -m app.db import-presentations .\data\catalog-5000-converted\presentations.jsonl --strict
+app\.venv\Scripts\python -m app.db import-presentations $converted\presentations.jsonl --sha256 $shownSha --strict
 ```
 
 预期 `inserted` 为 5000，`rejected` 为空。目前没有接口返回这些内容，所以界面上看不到变化。
 
-### 10. 启动并验证
+### 11. 启动并验证
 
 ```powershell
 $env:PRISM_ENGINE = "domains"; $env:PRISM_CATALOG = "postgres"; $env:PRISM_STORAGE = "postgres"
@@ -203,7 +248,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | 加上 120 分钟以内 | 每部的 `minutes` 都有值，且不超过 120 |
 | 标记看过、收藏、跳过，再撤销 | 列表相应变化，撤销后恢复 |
 | 停止服务再启动，刷新页面 | 列表、反馈和排除的类型都还在 |
-| 再执行一次第 6、7、9 步 | 全部是 `unchanged`，`revision` 不变 |
+| 再执行一次第 7、8、10 步 | 全部是 `unchanged`，`revision` 不变 |
 
 ```powershell
 app\.venv\Scripts\python -m app.db permissions
@@ -221,6 +266,7 @@ app\.venv\Scripts\python -m app.db permissions
 | 个别电影有问题 | `withdraw --item movie:wikidata:Q… --basis "…"` | 下一次请求起不再推荐。以后按来源审核也不会把它带回来 |
 | 整批有问题 | [A](#a-停止推荐整批) | 下一次请求起不再推荐，数据还在 |
 | 撤下错了 | [B](#b-撤销一次撤下) | 恢复那一次撤下的作品 |
+| 新的转换结果有问题，要用以前的 | [E](#e-换回上一份转换结果) | 作品的内容换回以前的，反馈和会话不受影响 |
 | 要删除全部内容 | [C](#c-删除全部内容) | 作品和展示资料都删除。会话历史保留 |
 | 数据库本身有问题 | [D](#d-恢复备份) | 备份之后的会话和反馈都会丢失 |
 
@@ -244,7 +290,7 @@ app\.venv\Scripts\python -m app.db approve --withdrawn-in 2 --basis "核对后�
 
 ### C. 删除全部内容
 
-先执行 A 和[第 3 步的备份](#3-备份)，再在 `psql` 里执行。**删除后不能恢复，只能重新导入。**
+先执行 A 和[第 4 步的备份](#4-备份)，再在 `psql` 里执行。**删除后不能恢复，只能重新导入。**
 
 ```sql
 BEGIN;
@@ -275,7 +321,11 @@ docker compose -f app/infra/compose.yaml exec db createdb -U prism prism_restore
 docker compose -f app/infra/compose.yaml exec db pg_restore -U prism -d prism_restored --exit-on-error /tmp/before-wikidata.dump
 ```
 
-容器重建过的话，`/tmp` 里的文件已经不在，先用 `docker compose … cp` 把备份复制回去。备份是在升级表结构之前做的，所以要先再执行一次第 4 步，新版本的服务才能启动。
+容器重建过的话，`/tmp` 里的文件已经不在，先用 `docker compose … cp` 把备份复制回去。备份是在升级表结构之前做的，所以要先再执行一次第 5 步，新版本的服务才能启动。
+
+### E. 换回上一份转换结果
+
+词表以后会有第 5 版，每次都重做第 2、3、7、8、10 步，作品键不变，所以是更新，不是新增。要换回以前的，把 `$converted`、`$signed` 和两个校验值改成那一次的，再执行第 3、7、8、10 步。预期每一步的 `updated` 都是 5000，因为每条记录都写明所用的词表，`inserted` 和 `added` 为 0。**导入之后、审核之前，用户看到的仍是原来审核过的内容。**
 
 ## 四、演练结果
 
@@ -283,40 +333,46 @@ docker compose -f app/infra/compose.yaml exec db pg_restore -U prism -d prism_re
 
 ### 自编的 5,000 部
 
-由推荐模块 `98e9bc2` 的转换程序转换，再用真实的进程执行上面的步骤。各步用时只说明在这台电脑上的量级：
+用推荐模块 `d597eb1` 的转换程序，按上面的顺序用真实的进程执行。签核过的词表是自编的，编号也是自编的，没有冒用真实的提案。各步用时只说明在这台电脑上的量级：
 
 | 步骤 | 用时 |
 |---|---|
-| 转换 | 1.4 秒。真实文件大得多，要 18 秒 |
-| 导入、审核、写入展示资料 | 3.2、2.6、2.2 秒 |
-| 数据库大小 | 35 MB |
+| 转换 | 2.7 秒 |
+| 接收检查 | 2.3 秒。真实的取数文件大得多，光读取就要 12 秒 |
+| 导入、审核、写入展示资料 | 3.5、2.4、1.9 秒 |
 
 - **三步各在写到一半时强制结束进程**，数据库里都没有留下任何一行，重新执行即成功。
-- 三步各重复一次，5,000 条全部是 `unchanged`，目录版本不变。
+- 三步各重复一次，5,000 条全部是 `unchanged`。
 - 没有登记许可时，导入被拒绝。
-- 另外 141 部带标记的自编电影：`import --approve` 和按来源审核都一部也没有放行。
 - 13 个类型都能通过对话查到。排除恐怖和惊悚后，列表里没有这两类，也没有类型未知的电影。
 - **强制结束服务再启动**，列表、收藏、看过和排除的类型都还在。
-- 整批撤下后下一次请求即为空，撤销后列表与之前相同。升级前的备份能恢复到新数据库。
+- 整批撤下后下一次请求即为空，撤销后列表与之前相同。
+- **迁移 `0006` 之前的备份**能恢复到新数据库，升级后可以使用。
 
-没有演练到的：`docker compose` 的各条命令。这台电脑没有 Docker，`pg_dump` 和 `pg_restore` 是直接执行的。
+自动测试另外覆盖：检查之后文件被改动、词表不对、两份文件不配套、少了或多了电影、混进待复核的电影、换成第 5 版词表再换回第 4 版，以及只删除一个来源。
+
+没有演练到的：
+
+- `docker compose` 的各条命令。这台电脑没有 Docker，`pg_dump` 和 `pg_restore` 是直接执行的。
+- 用真实的取数文件正式转换。要等词表签核，所以接收检查也还没有用真实的转换结果运行过。
 
 ### 真实文件只核对了格式
 
-在临时目录里试转换本机的两份真实文件，再用导入程序的校验逐条检查。**没有连接数据库，转换结果已删除。** 试转换把 13 个类型都当作已审核，这只是假设：
+运行推荐模块的 `ml.catalog_5000 preview`，只读 5,000 部的主文件，只输出汇总，不保存转换结果，也不连接数据库。它假设 13 个类型全部通过：
 
-| | 5,000 部 | 141 部待复核 |
-|---|---|---|
-| 转换成功 | 5,000 | 141 |
-| 作品记录、展示资料通过校验 | 全部、全部 | 全部、全部 |
-| 带 `review` 标记 | 0 | 141 |
-| 没有类型 | 542 | 8 |
-| 没有片长 | 249 | 2 |
+| 项目 | 数量 |
+|---|---|
+| 作品记录、展示资料 | 5,000、5,000 |
+| 被导入校验拒绝、不配套 | 0、0 |
+| 没有类型 | 542 |
+| 没有片长 | 249 |
 
-5,000 部里各类型的数量：剧情 2,517、喜剧 959、动作 919、惊悚 634、犯罪 480、冒险 452、恐怖 447、科幻 443、恋爱 417、奇幻 407、战争 264、历史 127、纪录 96。一部电影可以有多个类型。
+各类型的数量：剧情 2,517、喜剧 959、动作 919、惊悚 634、犯罪 480、冒险 452、恐怖 447、科幻 443、恋爱 417、奇幻 407、战争 264、历史 127、纪录 96。一部电影可以有多个类型。
+
+**两份草案都不能用于正式转换**：对真实文件执行 `convert`，分别给出第 2 版和第 3 版，都被拒绝，也没有留下任何文件。
 
 ### 要推荐模块处理的
 
-1. **转换程序还不接受“惊悚”。** `ml/wikidata.py` 的 `GENRES` 里没有这个词，词表里写了就会整份拒绝，报 `unknown vocabulary term`。`Q2484376` 也还没有写进词表。演练时在临时副本里加上了这个词。
-2. **有 80 部电影属于恐怖的细分类型，却没有“恐怖”本身的编号**，如喜剧恐怖 38 部、血浆片 13 部、吸血鬼片 11 部、砍杀片 9 部。用户说“不要恐怖片”时，它们仍可能出现。建议审核词表时把这些编号也对应到恐怖。只按英文名称统计，可能有遗漏。
+1. **惊悚已经支持**（`d597eb1`）。`Q2484376` 在第 3 版提案里，与其他 12 个类型一起等待签核。后端没有另外实现。
+2. **有 80 部电影属于恐怖的细分类型，却没有“恐怖”本身的编号**，如喜剧恐怖 38 部、血浆片 13 部、吸血鬼片 11 部、砍杀片 9 部。用户说“不要恐怖片”时，它们仍可能出现。推荐模块决定首批不包括细分类型，以后单独评审。只按英文名称统计，可能有遗漏。
 3. 5,000 部都没有质量先验，这是预期的。默认排序因此只剩作品编号，见[开始之前](#一开始之前)。
