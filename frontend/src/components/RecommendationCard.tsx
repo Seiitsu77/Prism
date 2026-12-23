@@ -124,6 +124,9 @@ export function RecommendationCard({
             posterKind={metadata?.poster_kind}
             domain={domain}
             title={primaryTitle}
+            tags={uniqueTags(isAnime ? metadata?.themes : metadata?.genres, evidenceTags)}
+            releaseYear={metadata?.release_year ?? null}
+            runtimeMinutes={!isAnime ? runtimeMinutes : null}
           />
         </div>
       </button>

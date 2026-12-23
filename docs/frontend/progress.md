@@ -304,3 +304,73 @@
   - 可选跨刷新个人片库摘要端点（`GET /api/v2/library`）。
   - 如需跨设备持久化「就看这个」决定或引导完成状态，建议评估独立于 `like` / `watched` 的契约字段。
   - 语音输入按规划预留。
+
+## 13. Phase 2.4B 完成：电影发现体验与无海报电影卡片设计
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`2e51352`）。
+- **核心交付**：
+  1. **集中式 18 词中文类型/主题词表与多选筛选**（`constants/catalog.ts`, `components/FilterBar.tsx`, `styles/phase24b.css`）：
+     - 将词表完整扩展为 `docs/agent/wikidata-adapter-handoff.md` 规定的全部 18 个中文词：`心理博弈、悬疑、推理、科幻、奇幻、冒险、热血、治愈、恋爱、喜剧、日常、校园、运动、音乐、历史、战争、犯罪、恐怖`。
+     - 集中管理 `MOVIE_PROMINENT_THEMES` / `ANIME_PROMINENT_THEMES` 与 `getProminentThemes` / `getSecondaryThemes`，便于 Codex 交付最终映射后单点更新。
+     - 电影频道突出显示 13 个电影相关选项，其余 5 项支持 `更多` / `收起` 折叠展开（已选中的次要词始终保持可见）。
+     - 支持多选（`aria-pressed` 清晰选中态）、`清空筛选`、无障碍键盘导航与显式 OR 语义说明（`匹配任意已选主题即可`）；跨频道切换至动漫时继续移除电影专有 `max_minutes` 上限并保留共享主题。
+  2. **高质感无海报电影卡片（Editorial Cinema Plates）**（`presentation/genrePalette.ts`, `components/ItemArtwork.tsx`, `RecommendationCard.tsx`, `ItemDetailDrawer.tsx`, `ChooseThisDialog.tsx`, `OnboardingFlow.tsx`）：
+     - 新增纯函数 `resolveGenrePalette`，严格依据服务端实际返回的 `genres` / `evidence`（无标签时回退电影/动漫中性光栅配色）生成确定性电影色板与几何折射纹样（`prism | orbits | grid | aperture | horizon | diagonal`）。
+     - 无海报电影卡片呈现衬线首字/英文缩写字标（Monogram，`aria-hidden="true"` 避免重复标题语义冲突）、可选超大年份水印（仅在 `release_year` 存在时渲染）、可选类型眉标与片长，呈现刻意设计的影展/胶片质感，而非简陋的「暂无海报」占位框。
+     - 严格兼容 `data-testid="poster-placeholder"` 并附加 `data-variant="editorial-movie"` 与 `data-palette="..."`。
+     - 详情抽屉、推荐卡片与「就看这个」确认弹窗全面兼容无海报电影与超长多语言标题（`overflow-wrap: anywhere`）。
+  3. **数据诚信**：
+     - 绝不伪造海报、评分、上映年份、类型、简介、推荐解释或匹配百分比。
+     - 合成元数据仅限显式 mock 模式；HTTP 模式仅渲染服务端实际可用字段。
+     - 完整保留 `Like / Save / Watched / Skip / Undo / Choose This` 全部交互。
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**12 passed / 89 passed**（`3.87s`；含 `phase24b.test.tsx` 4 项新测试覆盖 18 词集中词表、确定性色板、多选/OR 提示/清空/跨域剥离 `max_minutes`、空结果、HTTP 无元数据无海报卡片与年份水印边界、超长多语言标题与无障碍键盘关闭）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-CT4YIK_5.js` `355.03 kB` / `104.68 kB` gzip，`index-VSA7mM72.css` `64.46 kB` / `11.91 kB` gzip，`RecommendationLab-C7D5NrEV.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **剩余依赖**：
+  - 真实 Wikidata 电影目录导入与最终规范化类型词表映射（待 Codex 完成 `WikidataMovieAdapter` 后单点更新 `frontend/src/constants/catalog.ts`）。
+  - 后端展示资料只读接口（`original_title`、`release_year` 等）评审上线后，可通过既有 `MetadataProvider` 适配器无缝接入。
+  - 若未来需展示经授权海报 URL，后端返回安全 `https://` 或同源相对路径即可由 `ItemArtwork` 直接渲染并在失败时自动回退至电影排版视觉卡。
+
+## 14. Phase 2.4D 完成：真实电影看板就绪（5,000 部电影接入前准备）
+- **开发分支**：`feature/frontend`（基线 `b91cd8e`，与 `origin/main` 最新 `2e51352` 保持一致）。
+- **核心改动**：
+  1. **电影 13 个目标类型优先筛选（`constants/catalog.ts`, `presentation/genrePalette.ts`）**：
+     - 新增 `MOVIE_TARGET_GENRES`（按顺序优先展示）：`剧情、喜剧、纪录、恐怖、动作、冒险、奇幻、犯罪、恋爱、科幻、历史、战争、惊悚`。
+     - 保留 `AVAILABLE_THEMES` / `ANIME_PROMINENT_THEMES` 原有 Anime 筛选词表不变（不混入 `纪录`/`动作`/`剧情`/`惊悚`）。
+     - 为新增 4 类电影类型（`剧情`、`纪录`、`动作`、`惊悚`）补齐确定性影院色板与几何纹样。
+     - 其余词（如 `心理博弈`、`悬疑`、`推理` 等）在电影频道下收进 `更多`，一旦选中仍保持可见；所有词表集中维护，待正式审核后可单点调整。
+  2. **真实数据缺失与多语言标题健壮性（`components/ItemArtwork.tsx`）**：
+     - 新增 `buildEditorialMonogram`：支持中文、英文、带重音拉丁语系（如 `Été 85`）、日文（`東京物語`）、西里尔文（`Сталкер`）及前导引号/标点剥离，按 Unicode 码点安全提取字标。
+     - 在无中文片名、无海报、无评分、无简介、无片长时均优雅展示；绝不渲染虚构评分、内部推荐 `score`、百分比、虚构简介或虚构理由。
+  3. **清晰的反馈影响说明（`App.tsx`）**：
+     - 更新 `Like` / `Watched` / `Skip` / `Save` 的 Toast 反馈文案：
+       - `like`：若作品已从当前列表移除，提示 `已喜欢，已从当前推荐中移出`；否则提示 `已喜欢，已加入明确偏好`。
+       - `watched`：`已标记看过，后续将不再重复推荐`。
+       - `skip`：`已跳过，暂不出现在当前列表`。
+       - `save`：`已收藏，已加入待看片库`。
+  4. **新增回归测试（`frontend/src/test/phase24d.test.tsx`，3 项）**：
+     - 覆盖 13 个目标电影类型顺序与 Anime 词表隔离、4 种新类型色板。
+     - 覆盖多语言与缺失元数据卡片（无中文名/无海报/无评分/无简介/无片长/带前导引号）。
+     - 覆盖 `Like`、`Watched`、`Skip`、`Why this`（诚实回退）、多轮对话与 `503` 重试、空结果、切换领域及反馈影响提示。
+     - 同步更新 `phase24b.test.tsx` 中因电影目标词表升级而调整的断言。
+- **契约差异与未支持项声明（重要）**：
+  - 当前 `contracts/README.md` v2 `POST /api/v2/feedback` 仅定义 `action: watched | save | like | skip | undo`，**不包含 `dislike` 或持久 `exclude` 动作**。
+  - 按规范未擅自修改共享契约或后端代码，也未伪造前端假的 `dislike`/`exclude` 后端请求；如后端评审确认新增相应 `action`，前端可通过既有集中式 `executeFeedback` 管道低成本接入。
+- **验证结果**：
+  - `npm --prefix frontend test`：**13 passed / 92 passed**（`7.82s`）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-CFsVRyEi.js` `356.10 kB` / `105.08 kB` gzip，`index-VSA7mM72.css` `64.46 kB` / `11.91 kB` gzip，`RecommendationLab-BEd5zE6o.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **限制**：
+  - 未直接读取 Wikidata 原始数据，未自行实现推荐算法，未依赖尚未上线的 API 字段。
+  - 真实 5,000 部电影导入后端后的端到端联调待集成侧完成导入并启动服务后验证。
+
+### Phase 2.4D 收尾：跨领域筛选条件兼容性修复
+- **问题定位**：`App.tsx:handleDomainSwitch` 原本保留全部 `themes`，会导致电影独有类型（`动作`、`纪录`、`惊悚`、`剧情`）带入动漫频道，或动漫独有主题（`校园`、`治愈`、`心理博弈` 等）带入电影频道，产生隐藏或跨领域无效筛选；且 `catalog.ts` 的 `getSecondaryThemes('movie')` 仍混入了动漫词表。
+- **最小修复**：
+  - [catalog.ts](../../frontend/src/constants/catalog.ts)：新增 `getSupportedThemes(domain)` 与 `filterThemesForDomain(targetDomain, themes)`；`getSecondaryThemes('movie')` 仅基于电影目标 13 词计算。
+  - [App.tsx](../../frontend/src/App.tsx)：手动切换频道时仅保留目标频道支持的共享主题，清除不支持主题及领域专有限制（`max_minutes` / `max_episodes`），当存在被清除项时通过 Toast 明确告知数量；完整保留助手会话、历史消息与反馈状态。
+  - [FilterBar.tsx](../../frontend/src/components/FilterBar.tsx)：增加安全兜底，若服务端 `/chat` 或 `/session` 返回了当前领域标准词表之外的活动标签，仍将其渲染为可见可取消的选中芯片，杜绝不可取消的隐藏筛选。
+- **回归测试**：在 `phase24d.test.tsx` 新增双向跨频道切换测试（`动作/纪录/惊悚/剧情`、`校园/治愈/心理博弈` 与共享 `科幻/奇幻/喜剧`，含助手历史与收藏/喜欢状态保持、片长/集数隔离），同步更新 `phase24b.test.tsx` 断言。
+- **验证**：`npm test` **13 passed / 93 passed**；`typecheck`、`build`、`check_scope.py` 结果见提交记录。
