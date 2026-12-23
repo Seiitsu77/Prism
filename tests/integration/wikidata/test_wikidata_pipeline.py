@@ -88,8 +88,10 @@ def test_statements_and_sitelinks_stay_exactly_as_they_were_received(output):
     assert (row["entity"]["claims"], row["entity"]["sitelinks"]) == (one["claims"], links)
     assert (row["entity"]["labels"], row["entity"]["aliases"]) == (one["labels"], one["aliases"])
     assert set(row["entity"]) == {"id", "type", "lastrevid", "modified", "labels", "aliases", "claims", "sitelinks"}
-    # Names for genre, subject, series, people, awards, and for who rated it and how. Not for roles or unknown properties.
-    assert set(row["referenced"]) == {f"Q{n}" for n in (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13)}
+    # Names for genre, subject, series, director, awards, and for who rated it and how. Not for the cast, roles or
+    # unknown properties. The ids of the cast are still there, in the statements.
+    assert set(row["referenced"]) == {f"Q{n}" for n in (1, 2, 3, 4, 5, 8, 9, 10, 11, 13)}
+    assert row["entity"]["claims"]["P161"][0]["mainsnak"]["datavalue"]["value"]["id"] == "Q6"
     assert row["referenced"]["Q3"] == {"labels": {"en": {"language": "en", "value": "Name 3"}}}
 
 
@@ -135,6 +137,19 @@ def test_empty_parts_are_empty_objects_and_unknown_names_are_left_out(output):
     assert [second["entity"][name] for name in ("labels", "aliases", "claims", "sitelinks")] == [{}, {}, {}, {}]
 
 
+@pytest.mark.parametrize("names, marked", [({"en": "suicide", "mul": "Freitod"}, True), ({"mul": "suicide"}, True), ({"zh": "自杀"}, False)])
+def test_whether_a_subject_is_sensitive_is_judged_by_its_english_name(output, names, marked):
+    """Without one the subject is listed, so that a person can look."""
+    report = FakeWikidata(film(50, "1995-05-05", claim("P921", item("Q80002"))), entry("Q80002", names)).run(only("Q50"), output)["report"]
+    assert (list(report["review"]), report["unchecked_topics"]) == (["Q50"] if marked else [], ["Q80002"] if "zh" in names else [])
+
+
+def test_a_language_that_is_also_a_subject_keeps_its_codes(output):
+    one = film(50, "1995-05-05", claim("P921", item("Q80001")), claim("P364", item("Q80001")))
+    FakeWikidata(one, entry("Q80001", {"en": "English"}, [claim("P218", text("en"))])).run(only("Q50"), output)
+    assert set(rows(output)[0]["referenced"]["Q80001"]["claims"]) == {"P218"}
+
+
 def test_the_manifest_describes_the_file(world, output):
     manifest = world.run(selection(), output)
     assert files(output) == ["films.jsonl", "films.jsonl.manifest.json"]
@@ -168,7 +183,7 @@ def test_the_manifest_says_what_every_request_took(world, output):
     assert requests["failed"] == {"HTTP 503": 1, "no complete answer (ConnectionResetError)": 1, "KeyboardInterrupt": 1}
     assert [entry["what"] for entry in log[:9]] == [
         "classes", "subclasses", *["candidates 1980-1989"] * 2, *["candidates 1990-1999"] * 2, *["candidates 2000-2009"] * 2, "films"]
-    assert {entry["what"] for entry in log[9:]} == {"films", "names", "languages"}
+    assert {entry["what"] for entry in log[9:]} == {"films", "topics", "names", "languages"}
     assert all(entry.keys() == {"at", "what", "host", "seconds", "bytes", "problem"} and entry["seconds"] == 0.25 for entry in log)
     hosts = requests["hosts"]
     assert set(hosts) == {"query.wikidata.org", "www.wikidata.org"}
@@ -197,8 +212,9 @@ def test_an_earlier_film_that_is_pornographic_now_is_marked_and_kept(output):
     """Somebody may have liked it, and it may be a mistake. It cannot be approved together with the others."""
     world = FakeWikidata(film(10, "1995-05-05", kind=SUBGENRE), film(20, "1995-05-05"))
     report = world.run(only("Q10", "Q20"), output)["report"]
-    assert report["review"] == {"Q10": [f"P31 {SUBGENRE}"]} and report["films"] == 2 and report["pornographic"] == {}
-    assert rows(output)[0]["provenance"]["review"] == [f"P31 {SUBGENRE}"]
+    reason = f"P31 {SUBGENRE} made-up kind of that kind"
+    assert report["review"] == {"Q10": [reason]} and report["films"] == 2 and report["pornographic"] == {}
+    assert rows(output)[0]["provenance"]["review"] == [reason]
 
 
 @pytest.mark.parametrize("labels", [{}, {"en": "tide"}, {"zh": "色情"}])
@@ -481,7 +497,8 @@ class _Portable:
 @pytest.mark.parametrize("change", [
     {"count": 61}, {"seed": "2"}, {"min_minutes": 41}, {"snapshot": "wikidata-2"}, {"previous": ("Q1007",)},
     {"years": ((1980, 1989),)}, {"exclude": ()}, {"languages": ("en",)}, {"page_size": 4999}, {"as_of": date(2027, 1, 14)},
-    {"visibility": ((0, 5),)}, {"avoid": ("Q5",)}, {"years_per_query": 9}, {"sensitive": ()},
+    {"visibility": ((0, 5),)}, {"avoid": ("Q5",)}, {"years_per_query": 9}, {"sensitive": ()}, {"pending": ()},
+    {"uniform_percent": 49}, {"cap_percent": 79},
 ])
 def test_a_run_cannot_be_resumed_with_other_settings(world, output, change):
     world.faults = {5: KeyboardInterrupt}
@@ -508,7 +525,7 @@ def test_a_checkpoint_does_not_stay_good_forever(world, output):
 @pytest.mark.parametrize("damage", [
     lambda lines: [*lines[:2], b"{broken}\n", *lines[3:]], lambda lines: [*lines[:2], b"\0" * 40 + b"\n", *lines[3:]],
     lambda lines: [*lines[:2], b"[]\n", *lines[3:]], lambda lines: [b"nonsense\n", *lines[1:]],
-    lambda lines: [lines[0].replace(b'"checkpoint":2', b'"checkpoint":1'), *lines[1:]]])
+    lambda lines: [lines[0].replace(b'"checkpoint":3', b'"checkpoint":2'), *lines[1:]]])
 def test_a_damaged_checkpoint_is_not_guessed_at(world, output, damage):
     world.faults = {5: KeyboardInterrupt}
     with pytest.raises(KeyboardInterrupt):

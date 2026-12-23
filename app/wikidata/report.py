@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from app.wikidata.selection import VISIBILITY, band_name, first_year, has_chinese_label, known, wikipedias, within
+from app.wikidata.groups import band_name, within
+from app.wikidata.selection import VISIBILITY, first_year, has_chinese_label, known, wikipedias
 
 # Title, length, genre, subject, director, cast, series, award, language, IMDb id, score, number of ratings.
 FIELDS = ("P1476", "P2047", "P136", "P921", "P57", "P161", "P179", "P166", "P364", "P345", "P444", "P7887")
@@ -13,10 +14,12 @@ FIELDS = ("P1476", "P2047", "P136", "P921", "P57", "P161", "P179", "P166", "P364
 
 @dataclass
 class Tally:
-    """Of one stratum. Whatever was looked at was either taken or rejected."""
+    """Of one stratum. Whatever was looked at was taken, set aside for a person to look at, or rejected."""
     candidates: int = 0
+    quota: int | None = None  # What it was to supply. The others of its group make up for what it could not.
     looked_at: int = 0
     films: int = 0
+    set_aside: int = 0
     rejected: dict[str, int] = field(default_factory=dict)
 
 
@@ -34,6 +37,8 @@ class Report:
     fields: dict[str, int] = field(default_factory=dict)
     wikipedias: dict[str, int] = field(default_factory=dict)
     decades: dict[str, int] = field(default_factory=dict)
+    # Of the groups that got fewer films than planned: how many are missing.
+    shortages: dict[str, int] = field(default_factory=dict)
     # Subjects and genres without an English name, which could not be compared with the sensitive words.
     unchecked_topics: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
@@ -43,6 +48,8 @@ class Report:
     duplicates: dict[str, str] = field(default_factory=dict)
     # Left out because of these classes or genres.
     pornographic: dict[str, list[str]] = field(default_factory=dict)
+    # Left out because of these, which somebody still has to look at. Each of them may turn out to be harmless.
+    pending_classification: dict[str, list[str]] = field(default_factory=dict)
     # In the file, and to be looked at by a person before the public sees them, because of these.
     review: dict[str, list[str]] = field(default_factory=dict)
 

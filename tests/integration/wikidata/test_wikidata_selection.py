@@ -9,6 +9,7 @@ from app.wikidata.pipeline import verify
 from app.wikidata.selection import SENSITIVE, VISIBILITY, Selection, is_sensitive
 from tests.integration.wikidata.conftest import (
     ANIMATED_SHORT,
+    BELOW_UNDECIDED,
     EPISODE,
     HOUR,
     PORNOGRAPHIC,
@@ -17,6 +18,7 @@ from tests.integration.wikidata.conftest import (
     SHORT,
     SUBGENRE,
     TV_FILM,
+    UNDECIDED,
     FakeWikidata,
     claim,
     day,
@@ -211,9 +213,29 @@ def test_what_was_left_out_can_be_looked_up(tmp_path):
     one = film(5, "1984-03-02", claim("P136", item(PORNOGRAPHY)), claim("P31", item(SUBGENRE)))
     world = FakeWikidata(one, *(film(20 + n, "1996-05-05") for n in range(4)))
     manifest = world.run(selection(4, ((1980, 1989), (1990, 1999))), tmp_path / "films.jsonl")
-    assert manifest["report"]["pornographic"] == {"Q5": [f"P31 {SUBGENRE}", f"P136 {PORNOGRAPHY}"]}
+    assert manifest["report"]["pornographic"] == {"Q5": [f"P31 {SUBGENRE} made-up kind of that kind", f"P136 {PORNOGRAPHY} pornography"]}
     assert manifest["report"]["rejected"] == manifest["report"]["strata"]["1980-1989"]["rejected"] == {"pornographic": 1}
     assert shares(manifest) == {"1980-1989": 0, "1990-1999": 4}
+
+
+@pytest.mark.parametrize("kind", [*UNDECIDED, BELOW_UNDECIDED])
+@pytest.mark.parametrize("property_", ["P31", "P136"])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_class_that_nobody_has_decided_about_stays_out_and_is_listed_on_its_own(tmp_path, moved, property_, kind):
+    """It may be harmless, so somebody has to be able to find these films again."""
+    films = [film(5, "1994-03-02", claim(property_, item(kind))), film(6, "1994-03-02", claim(property_, item(kind)),
+                                                                       claim("P136", item(PORNOGRAPHY))), film(7, "1994-03-02")]
+    world = FakeWikidata(*films)
+    if moved:  # Even if Wikidata files them under something else by then.
+        world.entries |= {qid: entry(qid, {"en": f"undecided {n}"}) for n, qid in enumerate(UNDECIDED)}
+    with pytest.raises(Stopped, match="only 1 films qualify"):
+        world.run(selection(2, ((1990, 1999),)), tmp_path / "all.jsonl")
+    seed = next(s for s in map(str, range(99)) if selection(1, seed=s).in_order(["Q5", "Q6", "Q7"])[2] == "Q7")
+    report = world.run(selection(1, ((1990, 1999),), seed=seed), tmp_path / "films.jsonl")["report"]
+    name = world.entries[kind]["labels"]["en"]["value"]
+    assert report["rejected"] == {"pending_classification": 1, "pornographic": 1}
+    assert report["pending_classification"] == {"Q5": [f"{property_} {kind} {name}"]}
+    assert set(report["pornographic"]) == {"Q6"} and f"{property_} {kind} {name}" in report["pornographic"]["Q6"]
 
 
 @pytest.mark.parametrize("name, expected", [
@@ -360,7 +382,7 @@ def test_classes_are_named_in_the_manifest_and_have_to_exist(world, tmp_path):
     assert verify(tmp_path / "films.jsonl")["classes"] == {
         "Q11424": "film", "Q24869": "feature film", "Q29168811": "animated feature film", "Q24862": "short film",
         "Q506240": "television film", "Q21191270": "television series episode",
-        "Q185529": "pornographic film", "Q291": "pornography"}
+        "Q185529": "pornographic film", "Q291": "pornography", "Q2292320": "undecided 0", "Q141693752": "undecided 1"}
     for problem, options in (("there is no class Q404", {"exclude": ("Q404",)}),
                              ("Q24862 is included, and below an excluded class", {"include": (SHORT,), "exclude": ("Q11424",)})):
         with pytest.raises(Stopped, match=problem):
@@ -378,7 +400,8 @@ def test_classes_are_named_in_the_manifest_and_have_to_exist(world, tmp_path):
     {"page_size": 0}, {"page_size": 100_001}, {"require_properties": ("Q1",)}, {"languages": ("zh|en",)},
     {"visibility": ((3, 2),)}, {"visibility": ((-1, 2),)}, {"visibility": ((0, 2), (2, 5))}, {"visibility": ((3, None), (5, 6))},
     {"visibility": ((5, 6), (0, 2))}, {"years_per_query": 0}, {"sensitive": ("war", " ")}, {"avoid": ("42",)},
-    {"previous": ("Q1", "Q2"), "avoid": ("Q2",)}, {"previous": ("Q1", "Q1")}, {"previous": ("42",)}, {"previous": ("Q1", "Q2"), "count": 1},
+    {"pending": ("film",)}, {"uniform_percent": 101}, {"uniform_percent": -1}, {"uniform_percent": 0.5}, {"cap_percent": 0},
+    {"cap_percent": 101}, {"previous": ("Q1", "Q2"), "avoid": ("Q2",)}, {"previous": ("Q1", "Q1")}, {"previous": ("42",)}, {"previous": ("Q1", "Q2"), "count": 1},
 ])
 def test_settings_that_make_no_sense_are_refused(wrong):
     with pytest.raises(ValueError, match=r"^\w+: expected ") as refused:

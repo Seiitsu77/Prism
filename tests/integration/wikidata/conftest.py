@@ -20,6 +20,7 @@ NOW = datetime(2027, 1, 15, 3, tzinfo=timezone.utc)
 WD, WDT = "http://www.wikidata.org/entity/", "http://www.wikidata.org/prop/direct/"
 PAGES = "http://wikiba.se/ontology#sitelinks"
 PORNOGRAPHIC, PORNOGRAPHY, SUBGENRE = "Q185529", "Q291", "Q900092"
+UNDECIDED, BELOW_UNDECIDED = ("Q2292320", "Q141693752"), "Q900093"
 SHORT, TV_FILM, EPISODE, ANIMATED_SHORT = "Q24862", "Q506240", "Q21191270", "Q900090"
 MINUTE, SECOND, HOUR = "Q7727", "Q11574", "Q25235"
 _GRAPHS = {}
@@ -105,6 +106,9 @@ CLASSES = [
     entry(PORNOGRAPHY, {"en": "pornography"}), entry(PORNOGRAPHIC, {"en": "pornographic film"}, [claim("P279", item("Q11424"))]),
     entry("Q900091", {"en": "made-up kind of it"}, [claim("P279", item(PORNOGRAPHIC))]),
     entry(SUBGENRE, {"en": "made-up kind of that kind"}, [claim("P279", item("Q900091"))]),
+    # Nobody has decided about these. What they are called here is made up.
+    *(entry(qid, {"en": f"undecided {n}"}, [claim("P279", item(PORNOGRAPHIC))]) for n, qid in enumerate(UNDECIDED)),
+    entry(BELOW_UNDECIDED, {"en": "kind of an undecided one"}, [claim("P279", item(UNDECIDED[0]))]),
 ]
 
 

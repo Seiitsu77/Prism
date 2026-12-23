@@ -1,12 +1,13 @@
 # Wikidata 转换程序的输入与输出
 
-更新于 2026-12-22，分支 `feature/agent-backend`。写给实现 `WikidataMovieAdapter` 的推荐模块（Codex）。
+更新于 2026-12-23，分支 `feature/agent-backend`。写给实现 `WikidataMovieAdapter` 的推荐模块（Codex）。
 
 - **输入**：[取数命令](wikidata-acquisition.md)写出的 `entities.jsonl`，每行一部电影。
 - **输出**：`catalog.jsonl`（作品记录）和 `presentations.jsonl`（展示资料），由后端导入。
 - `Media`、`to_database_record()` 和 `normalize(row, *, snapshot)` 都**不需要改动**，已有测试锁定。
 - 取数命令已完成，并经批准取过 [500 部](wikidata-acquisition.md#试运行结果)，数据只在本机。Wikidata 的许可还没有登记。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
 - **2026-12-22 更新**：片名保留全部语言，语言条目增加 `P424`，来源信息可能带有 `review`，[片名规则](#片名怎样选)改写。都是只增加内容，外层格式仍是版本 1。
+- **同日再次更新**，为首批 5,000 部作准备，外层格式不变：[`referenced` 不再包含演员](#相关条目)，只保留演员的编号；[带 `review` 的电影另成一份文件](#待复核的文件)。
 
 格式依据：[Wikibase JSON 说明](https://doc.wikimedia.org/Wikibase/master/php/docs_topics_json.html)、[`wbgetentities` 说明](https://www.wikidata.org/w/api.php?action=help&modules=wbgetentities)和[电影属性表](https://www.wikidata.org/wiki/Wikidata:WikiProject_Movies/Properties)，查阅于 2026-12-22。
 
@@ -113,11 +114,29 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 | 属性 | 含义 |
 |---|---|
 | `P136` `P921` | 类型、主题 |
-| `P57` `P161` `P272` | 导演、演员、制作公司 |
+| `P57` `P272` | 导演、制作公司 |
 | `P179` `P364` `P166` | 系列、原始语言、奖项 |
 | `P444` 和 `P7887` 的限定词 `P447`、`P459` | 评分由谁给出、用什么方法 |
 
-`P921`、`P161`、`P166` 和评分的限定词是 2026-12-22 新增的，只增加内容，按原来的约定写的程序不受影响。限定词 `P585`（时间）和 `P345`（IMDb 编号）本身就有值，直接在 `claims` 里。
+`P921`、`P166` 和评分的限定词是 2026-12-22 新增的，只增加内容，按原来的约定写的程序不受影响。限定词 `P585`（时间）和 `P345`（IMDb 编号）本身就有值，直接在 `claims` 里。
+
+**演员（`P161`）只有编号，没有姓名**，由产品负责人决定（2026-12-22）：
+
+- 全部演员的声明仍原样保留在 `entity.claims.P161` 里，包括编号、等级和限定词。判断有没有演员、有几位，或按编号比较，都不受影响。
+- `referenced` 不为演员收录条目。演员同时是导演等上表所列的人物时，仍会因那个身份出现，**请不要据此推断其他演员缺失**。
+- 五部试取和 500 部试运行的文件是在此之前写的，里面还有演员姓名。请不要依赖它们。
+- `feature/recommendation` 的 `d2cf097` 只用演员的编号，不需要修改。以后要显示姓名时可以按编号补取。
+
+### 待复核的文件
+
+按[计划](catalog-5000-plan.md)取数时会写出两份文件，格式完全相同：
+
+| 文件 | 内容 |
+|---|---|
+| `catalog-5000.jsonl` | 没有任何一行带 `review` |
+| `catalog-5000.review.jsonl` | 每一行都带 `review`，等待人工复核。可能是空文件 |
+
+两份没有相同的电影，请**分别转换，不要合并**。第二份在复核之前不能进入推荐。没有使用计划时仍只有一份文件，标记写在行内。
 
 ### 读取时容易出错的地方
 

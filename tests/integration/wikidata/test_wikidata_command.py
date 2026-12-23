@@ -9,7 +9,8 @@ import pytest
 
 from app.wikidata import __main__ as command
 from app.wikidata.client import Answer
-from tests.integration.wikidata.conftest import rows, shares
+from app.wikidata.pipeline import Paths
+from tests.integration.wikidata.conftest import FakeWikidata, claim, entry, film, item, links, rows, shares
 
 YEARS = ("--years", "1980-1989", "--years", "2000")
 CONTACT = ("--contact", "https://prism.test/contact")
@@ -164,6 +165,80 @@ def test_a_second_sample_without_the_films_of_the_first(run, world, tmp_path):
     assert "is in" in run("verify", first, first)[0]
     first.write_bytes(first.read_bytes()[:-1])
     assert "first.jsonl is not usable" in run("acquire", tmp_path / "x", *YEARS, "--not-in", first, "--seed", 4, *CONTACT)[0]
+
+
+@pytest.fixture
+def plan(tmp_path):
+    """Written like the one in app/wikidata/plans, with fewer films."""
+    def write(decided, films=6):
+        path = tmp_path / "plan.json"
+        path.write_text(json.dumps({"uniform_percent": 40, "cap_percent": 75, "groups": [
+            {"pages": "4-", "films": films}, {"pages": "1-3", "films": 4, "eligibility": {"decided": decided, "all_of": ["P57"]}}]}), "utf-8")
+        return path
+    return write
+
+
+@pytest.fixture
+def known(world):
+    """Twenty films with one page and twenty with five. A quarter of them has a sensitive subject."""
+    films = [film(100 + n, f"{1980 + n}-05-05", claim("P57", item("Q90001")), claim("P921", item(f"Q{70000 + (n % 4 == 0)}")),
+                  sitelinks=links(*(f"x{k}wiki" for k in range(1 + 4 * (n % 2))))) for n in range(40)]
+    small = FakeWikidata(*films, entry("Q90001", {"en": "x"}), entry("Q70001", {"en": "suicide"}), entry("Q70000", {"en": "sea"}))
+    world.entries = small.entries
+    return world
+
+
+def test_a_plan_from_start_to_finish(run, known, plan, tmp_path):
+    output = tmp_path / "films.jsonl"
+    code, report, messages = run("acquire", output, "--plan", plan(True), *CONTACT)
+    assert (code, report["films"], len(rows(output)), report["report"]["shortages"]) == (0, 10, 10, {}) and "Shortage" not in messages
+    aside = Paths(output).review.output
+    assert report["review_file"]["films"] == len(rows(aside)) > 0
+    code, both, _ = run("verify", output, aside)
+    assert (code, both["films"], both["in_more_than_one_file"]) == (0, 10 + len(rows(aside)), 0)
+    assert run("verify", aside)[1]["review_of"] == "films.jsonl"
+    # Another sample can do without both of them.
+    code, _, _ = run("acquire", tmp_path / "next.jsonl", "--plan", plan(True, 5), *CONTACT, "--seed", 2, "--not-in", output, aside)
+    assert code == 0 and run("verify", output, aside, tmp_path / "next.jsonl")[0] == 0
+
+
+def test_a_shortage_is_said_aloud(run, known, plan, tmp_path):
+    code, report, messages = run("acquire", tmp_path / "films.jsonl", "--plan", plan(True, 60), *CONTACT)
+    assert code == 0 and report["report"]["shortages"] == {"4+ pages": 60 - report["report"]["films"] + 4}
+    assert f"Shortage: {report['report']['shortages']['4+ pages']} films fewer than planned with 4+ pages" in messages
+
+
+def test_a_proposed_rule_can_be_looked_at_but_not_used(run, known, plan, tmp_path):
+    path = plan(False)
+    code, shown, _ = run("acquire", tmp_path / "films.jsonl", "--plan", path, "--dry-run")
+    assert (code, shown["undecided_rules"], shown["selection"]["count"]) == (0, ["1-3 pages"], 10)
+    assert (shown["selection"]["uniform_percent"], shown["selection"]["cap_percent"]) == (40, 75)
+    assert shown["for_review"].endswith("films.review.jsonl") and len(shown["strata"]) == 16
+    assert shown["at_least_requests"]["www.wikidata.org"] == 3 and "?pages" in shown["first_query"]
+    code, _, _ = run("acquire", tmp_path / "films.jsonl", "--plan", path, *CONTACT)
+    assert "the rule for 1-3 pages in" in code and "is only a proposal" in code
+    assert known.asked == [] and [found.name for found in tmp_path.iterdir()] == ["plan.json"]
+
+
+@pytest.mark.parametrize("args", [("--count", 5), ("--visibility",), ("--visibility", "0-5"), ("--previous", "x.jsonl")])
+def test_a_plan_decides_alone_how_many_films_of_which_kind(run, known, plan, tmp_path, args):
+    code, _, _ = run("acquire", tmp_path / "films.jsonl", "--plan", plan(True), *CONTACT, *args)
+    assert "Leave out --count, --visibility and --previous" in code and known.asked == []
+
+
+def test_the_plan_of_the_first_catalogue_cannot_be_used_before_its_rule_is_decided(run, world, today, tmp_path):
+    """Once it is, change this together with docs/agent/catalog-5000-plan.md."""
+    args = ("acquire", tmp_path / "films.jsonl", "--plan", "app/wikidata/plans/catalog-5000.json", *CONTACT)
+    code, shown, _ = run(*args, "--dry-run")
+    assert (code, shown["undecided_rules"], shown["selection"]["count"], len(shown["strata"])) == (0, ["3-9 pages"], 5000, 24)
+    assert shown["at_least_requests"]["query.wikidata.org"] == 9 and shown["at_least_requests"]["www.wikidata.org"] == 101
+    assert "is only a proposal" in run(*args)[0] and world.asked == []
+
+
+def test_a_plan_that_cannot_be_read_is_named(run, world, tmp_path):
+    (tmp_path / "plan.json").write_text("{", "utf-8")
+    assert "plan.json is not a usable plan" in run("acquire", tmp_path / "x", "--plan", tmp_path / "plan.json", *CONTACT)[0]
+    assert "Failed: " in run("acquire", tmp_path / "x", "--plan", tmp_path / "none.json", *CONTACT)[0] and world.asked == []
 
 
 def test_verify_names_the_problem(run, tmp_path):

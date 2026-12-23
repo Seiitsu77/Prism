@@ -13,6 +13,7 @@ from typing import Any
 
 from app.wikidata import pipeline
 from app.wikidata.client import Client, Stopped
+from app.wikidata.groups import band, band_name, read_plan
 from app.wikidata.selection import CHINESE, FILM, NOT_A_FEATURE, VISIBILITY, Selection, candidates_query
 
 COUNT = 500
@@ -31,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
     fetching.add_argument("--user-agent", default="PrismCatalogBot/1.0", help="name and version (default: %(default)s)")
     choosing = fetching.add_argument_group("which films")
     choosing.add_argument("--count", type=int, help=f"films in the file (default: {COUNT})")
+    choosing.add_argument("--plan", type=Path, metavar="FILE",
+                          help="groups by visibility, each with its own number of films, such as "
+                               "app/wikidata/plans/catalog-5000.json. Films that a person has to look at do not count, "
+                               "and go into a second file. Not together with --count, --visibility or --previous")
     choosing.add_argument("--years", type=_years, action="append", metavar="FIRST-LAST",
                           help=f"years of first release, repeatable, equal shares (default: decades from {FIRST_YEAR})")
     choosing.add_argument("--visibility", type=_band, nargs="*", metavar="FROM-TO",
@@ -80,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _acquire(args: argparse.Namespace) -> dict[str, Any]:
-    paths = pipeline.Paths(args.output)
+    paths = pipeline.Paths(args.output, bool(args.plan))
     paths.check()
     if not (args.interval >= 0.5 and args.attempts >= 1 and args.timeout > 0):
         raise ValueError("expected --interval of at least 0.5, --attempts of at least 1 and --timeout above 0")
@@ -88,13 +93,19 @@ def _acquire(args: argparse.Namespace) -> dict[str, Any]:
     resumed = pipeline.started(paths.checkpoint)
     selection = _selection(args, resumed or datetime.now(timezone.utc).date())
     agent = _user_agent(args.user_agent, args.contact)
+    undecided = [f"{band_name(pages)} pages" for pages in (read_plan(args.plan).undecided if args.plan else ())]
     if args.dry_run:
-        return _plan(selection, paths, agent, resumed)
+        return _plan(selection, paths, agent, resumed, undecided)
+    if undecided:
+        raise ValueError(f"the rule for {', '.join(undecided)} in {args.plan} is only a proposal. "
+                         "Set its \"decided\" to true once it is")
     if agent is None:
         raise ValueError("Wikimedia asks for a way to contact whoever sends the requests. "
                          "Set --contact to an address of the project, not of a person")
     client = Client(agent, interval=args.interval, attempts=args.attempts, timeout=args.timeout, log=_log)
     manifest = pipeline.acquire(selection, args.output, client, log=_log)
+    for name, number in manifest["report"]["shortages"].items():
+        _log(f"Shortage: {number} films fewer than planned with {name}. No other film of that group qualifies.")
     return {"written": str(args.output), "manifest": str(paths.manifest), **_summary(manifest)}
 
 
@@ -118,6 +129,9 @@ def _verify(outputs: list[Path]) -> dict[str, Any]:
 
 
 def _selection(args: argparse.Namespace, as_of: date) -> Selection:
+    if args.plan and not (args.count is None and args.visibility is None and args.previous is None):
+        raise ValueError("--plan says how many films of which kind. Leave out --count, --visibility and --previous")
+    plan = read_plan(args.plan) if args.plan else None
     previous = tuple(qid for qid, _ in _films(args.previous, check=True)) if args.previous else ()
     avoid = set()
     for path in args.not_in:
@@ -126,7 +140,8 @@ def _selection(args: argparse.Namespace, as_of: date) -> Selection:
             # Both would go through the films in the same order. After the films that the other file took, those
             # of its small strata would be missing here more often than others.
             raise ValueError(f"seed: expected another one than that of {path}")
-    count = args.count if args.count is not None else 0 if previous else COUNT
+    count = sum(group.films for group in plan.groups) if plan else (
+        args.count if args.count is not None else 0 if previous else COUNT)
     if args.count is not None and args.count < 1:
         raise ValueError("count: expected at least 1")
     decades = tuple((year, min(year + 9, as_of.year)) for year in range(FIRST_YEAR, as_of.year + 1, 10))
@@ -137,24 +152,28 @@ def _selection(args: argparse.Namespace, as_of: date) -> Selection:
         require_chinese=args.require_chinese_label, require_properties=tuple(args.require_property),
         languages=tuple(dict.fromkeys((*CHINESE, "mul", "en", *args.extra_language))), page_size=args.page_size,
         previous=previous, avoid=tuple(sorted(avoid)), years_per_query=args.years_per_query,
-        visibility=() if args.visibility is None or not count else tuple(sorted(args.visibility)) or VISIBILITY)
+        visibility=() if args.visibility is None or not count else tuple(sorted(args.visibility)) or VISIBILITY,
+        **({"groups": plan.groups, "uniform_percent": plan.uniform_percent, "cap_percent": plan.cap_percent} if plan else {}))
 
 
-def _plan(selection: Selection, paths: pipeline.Paths, agent: str | None, resumed: date | None) -> dict[str, Any]:
+def _plan(selection: Selection, paths: pipeline.Paths, agent: str | None, resumed: date | None,
+          undecided: list[str]) -> dict[str, Any]:
     """What a real run would do. The number of requests is the least it can take."""
     queries = sum(-(-(last - first + 1) // selection.years_per_query) for first, last in selection.years)
     strata = selection.strata()
     share, extra = divmod(max(0, selection.count - len(selection.previous)), len(strata) or 1)
-    shares = [len(selection.previous), *(share + (number < extra) for number in range(len(strata)))]
+    shares = [group.films for group in selection.groups] or [
+        len(selection.previous), *(share + (number < extra) for number in range(len(strata)))]
     return {
         "dry_run": True, "output": str(paths.output), "manifest": str(paths.manifest),
+        **({"for_review": str(paths.review.output), "undecided_rules": undecided} if paths.groups else {}),
         "checkpoint": str(paths.checkpoint), "resumes_run_of": resumed and resumed.isoformat(),
         "user_agent": agent or "not possible yet: --contact is missing",
         "selection": {**selection.as_json(), "previous": len(selection.previous), "avoid": len(selection.avoid)},
         "strata": [stratum.name for stratum in strata],
         "at_least_requests": {"query.wikidata.org": 1 + queries,
                               "www.wikidata.org": 1 + sum(-(-share // pipeline.BATCH) for share in shares),
-                              "names": "about one per 50 people, genres and other entries that the films refer to"},
+                              "names": "about one per 50 directors, genres and other entries that the films refer to"},
         "first_query": candidates_query(
             selection, first := selection.years[0][0], min(first + selection.years_per_query - 1, selection.years[0][1]), 0)
         if selection.years else None}
@@ -179,10 +198,10 @@ def _years(value: str) -> tuple[int, int]:
 
 
 def _band(value: str) -> tuple[int, int | None]:
-    found = re.fullmatch(r"([0-9]{1,4})(-([0-9]{1,4})?)?", value)
-    if not found:
-        raise argparse.ArgumentTypeError("expected a range like 1-2, a number, or 30- for everything from there")
-    return int(found[1]), int(found[3]) if found[3] else None if found[2] else int(found[1])
+    try:
+        return band(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _films(path: Path, check: bool = False) -> list[tuple[str, str]]:

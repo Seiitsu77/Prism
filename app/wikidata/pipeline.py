@@ -3,6 +3,8 @@
 What happens next depends only on the selection and on the answers so far, and every answer goes into the
 checkpoint before it is used. To resume is therefore to run again: a request that was answered before is
 read from the checkpoint. The output gets its name in the very last step, so it is complete or not there.
+
+With groups there are two outputs: the films that nothing speaks against, and those that a person has to look at.
 """
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import os
 import re
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from itertools import islice
@@ -23,6 +25,7 @@ from urllib.parse import urlencode
 
 from app.files import publish
 from app.wikidata.client import Client, Stopped, TooMuch, Unusable
+from app.wikidata.groups import Group, allocate, band_name, weights, within
 from app.wikidata.report import Report, Tally
 from app.wikidata.selection import (
     Selection,
@@ -34,12 +37,11 @@ from app.wikidata.selection import (
     stated,
     subclasses_query,
     why_not,
-    within,
 )
 
 API = "https://www.wikidata.org/w/api.php"
 SPARQL = "https://query.wikidata.org/sparql"
-FORMAT = 2  # Of the checkpoint. An older one cannot be resumed.
+FORMAT = 3  # Of the checkpoint. An older one cannot be resumed.
 BATCH = 50  # The most that the API answers at once.
 PATIENCE = 2  # How often a query about several years may fail as if it were too much, before it asks about fewer.
 MAX_LAG = 5
@@ -48,8 +50,9 @@ MAX_AGE = timedelta(days=7)  # Of a checkpoint. A snapshot should not mix data t
 LANGUAGE = "P364"
 # The language codes in the entry of a language. The last one is what labels and titles use.
 CODES = ("P305", "P218", "P424")
-# Genre, director, production company, series, language, main subject, cast member, award.
-REFERENCES = ("P136", "P57", "P272", "P179", LANGUAGE, "P921", "P161", "P166")
+# Genre, director, production company, series, language, main subject, award. Not the cast (P161): four in five
+# names would be theirs, and nothing uses them. Their ids stay in the statements of the film.
+REFERENCES = ("P136", "P57", "P272", "P179", LANGUAGE, "P921", "P166")
 # Who gave a review score or counted ratings, and by which method. These are qualifiers of the score.
 RATINGS, RATING_REFERENCES = ("P444", "P7887"), ("P447", "P459")
 _QID = re.compile(r"Q[1-9][0-9]*")
@@ -58,6 +61,7 @@ _QID = re.compile(r"Q[1-9][0-9]*")
 @dataclass(frozen=True)
 class Paths:
     output: Path
+    groups: bool = False  # Then there is a second file.
 
     def _with(self, suffix: str) -> Path:
         return self.output.with_name(self.output.name + suffix)
@@ -74,11 +78,20 @@ class Paths:
     def unfinished(self) -> Path:
         return self._with(".partial")
 
+    @property
+    def review(self) -> Paths:
+        """Of the films that a person has to look at, such as films.review.jsonl."""
+        return Paths(self.output.with_name(f"{self.output.stem}.review{self.output.suffix}"))
+
     def check(self) -> None:
         """Nothing that somebody may need is ever replaced."""
-        for path in (self.output,) if self.checkpoint.exists() else (self.output, self.manifest, self.unfinished):
+        for path in (self.output,) if self.checkpoint.exists() else (
+                *self._all(), *(self.review._all() if self.groups else ())):
             if os.path.lexists(path):
                 raise FileExistsError(f"{path} exists already. Choose another name, or move it away first")
+
+    def _all(self) -> tuple[Path, ...]:
+        return self.output, self.manifest, self.unfinished
 
 
 def started(checkpoint: Path) -> date | None:
@@ -188,12 +201,14 @@ class Run:
         self.report = Report()
         self.classes: dict[str, str | None] = {}
         self._pornographic: set[str] = set()  # The classes, with everything below them.
+        self._pending: set[str] = set()  # The same, and none of them is in both.
         self._ids: dict[str, str] = {}  # Every id that is taken, also as the target of a redirect, and by which film.
         self._gone: set[str] = set()
         self._span = selection.years_per_query
         self._avoid = set(selection.avoid)
         self._films: list[tuple[str, str]] = []  # The id of a film, and the request that it was in the answer to.
         self._topics: dict[str, list[tuple[str, str]]] = {}  # The genres and subjects of each film.
+        self._named: dict[str, dict[str, Any] | None] = {}  # What is known by name. None: there is no such entry.
         self._names: set[str] = set()
         self._languages: set[str] = set()
 
@@ -235,43 +250,40 @@ class Run:
     def excluded_classes(self) -> set[str]:
         """With everything below them. Also makes sure that the ids mean what somebody thinks they mean."""
         chosen = self.selection
-        wanted = [*chosen.include, *chosen.exclude, *chosen.pornographic]
+        wanted = [*chosen.include, *chosen.exclude, *chosen.pornographic, *chosen.pending]
         for qid, found, _ in self._entities(wanted, "labels", lambda entity: {"id": entity["id"], **self._labels(entity)},
                                             "classes", chosen.languages):
             if found is None or found["id"] != qid:
                 raise Stopped(f"there is no class {qid}" if found is None else f"class {qid} is now {found['id']}")
             self.classes[qid] = next((found["labels"][code]["value"] for code in ("en", "mul", *found["labels"])
                                       if code in found["labels"]), None)
+            self._named[qid] = {"labels": found["labels"]}
         for qid in chosen.pornographic:
             if "porn" not in (self.classes[qid] or "").lower():  # Then the filter would let everything through.
                 raise Stopped(f"class {qid} should be about pornography, and is called {self.classes[qid]}")
         self.log("classes: " + ", ".join(f"{qid} {name}" for qid, name in self.classes.items()))
-        roots = [*chosen.exclude, *chosen.pornographic]
+        roots = [*chosen.exclude, *chosen.pornographic, *chosen.pending]
         below = self._query({"subclasses": roots}, subclasses_query(roots), "subclasses", "root")
-        self._pornographic = {*chosen.pornographic, *(qid for qid, root in below if root in chosen.pornographic)}
-        excluded = {*chosen.exclude, *(qid for qid, root in below if root in chosen.exclude)}
-        if both := (excluded | self._pornographic) & set(chosen.include):
+        excluded, explicit, self._pending = (
+            {*some, *(qid for qid, root in below if root in some)}
+            for some in (chosen.exclude, chosen.pornographic, chosen.pending))
+        self._pornographic = explicit - self._pending
+        if both := (excluded | explicit | self._pending) & set(chosen.include):
             raise Stopped(f"{', '.join(sorted(both))} is included, and below an excluded class")
         return excluded
 
     def candidates(self) -> list[tuple[Stratum, list[str]]]:
         """Of every stratum, in their order. A film with several release dates counts where it is found first."""
-        strata, seen, found = self.selection.strata(), set(), []
-        parts = strata if not self.selection.visibility else [Stratum("all", self.selection.years)]
-        for part in parts:
-            new = {}
-            for first, last in part.years:
-                for qid, pages in self._released_in(first, last):
-                    if qid not in seen:
-                        new[qid] = pages
-            seen |= new.keys()
-            found.append(new)
-        if self.selection.visibility:
-            everything, = found
-            found = [[qid for qid, pages in everything.items() if within(pages, stratum.pages)] for stratum in strata]
-        for stratum, ids in zip(strata, found):
+        seen, released, found = set(), {}, []
+        for years in self.selection.years:
+            released[years] = {qid: pages for qid, pages in self._released_in(*years) if qid not in seen}
+            seen |= released[years].keys()
+        for stratum in self.selection.strata():
+            ids = [qid for years in stratum.years for qid, pages in released[years].items()
+                   if stratum.pages is None or within(pages, stratum.pages)]
             self.log(f"{stratum.name}: {len(ids)} candidates")
-        return [(stratum, self.selection.in_order(ids)) for stratum, ids in zip(strata, found)]
+            found.append((stratum, self.selection.in_order(ids)))
+        return found
 
     def _released_in(self, first: int, last: int) -> Iterator[tuple[str, int | None]]:
         """Asks about several years at once. If that is too much for the server, it is half as many from then on."""
@@ -288,7 +300,7 @@ class Run:
         found, after = [], 0
         while True:
             page = self._query({"years": [first, last], "after": after}, candidates_query(self.selection, first, last, after),
-                               f"candidates {first}-{last}", "pages" if self.selection.visibility else None,
+                               f"candidates {first}-{last}", "pages" if self.selection.by_pages else None,
                                PATIENCE if first < last else None)
             if page is None:
                 return None
@@ -299,6 +311,7 @@ class Run:
 
     def _take(self, wanted: int, stream: _Stream) -> int:
         """Goes on with a stratum until it has supplied so many more films, or has no others."""
+        first = len(self._films)
         tally, before = stream.tally, stream.tally.films
         while (lacking := wanted - (tally.films - before)) > 0:
             if not stream.fetched:
@@ -306,6 +319,7 @@ class Run:
                 size = ceil(lacking * (tally.looked_at + 1) / (tally.films + 1))
                 batch = list(islice(filter(self._is_new, stream.ids), min(BATCH, size)))
                 if not batch:
+                    stream.empty = True
                     break
                 self.report.fetched += len(batch)
                 # The order in which the answers come must not decide which film is kept.
@@ -319,6 +333,7 @@ class Run:
             else:
                 tally.films += 1
                 self._keep(qid, entity, key)
+        stream.taken = [qid for qid, _ in self._films[first:]]
         return tally.films - before
 
     def _is_new(self, qid: str) -> bool:
@@ -332,8 +347,8 @@ class Run:
             self._gone.add(qid)
             return "deleted"
         if problem := check(entity):
-            if problem == "pornographic":
-                self.report.pornographic[qid] = pornographic(entity, self._pornographic)
+            if problem in ("pornographic", "pending_classification"):
+                getattr(self.report, problem)[qid] = self._explicit(entity)
             return problem
         if other := self._ids.get(entity["id"]) or self._ids.get(qid):
             self.report.duplicates[qid] = other
@@ -343,16 +358,20 @@ class Run:
     def _keep(self, qid: str, entity: dict[str, Any], key: str) -> None:
         self._ids[qid] = self._ids[entity["id"]] = qid
         self._films.append((qid, key))
-        self.report.describe(entity, self.selection.as_of)
         if entity["id"] != qid:
             self.report.redirected[qid] = entity["id"]
         # Only a film from an earlier file can be one. Somebody may have liked it, so a person decides.
-        if found := pornographic(entity, self._pornographic):
+        if found := self._explicit(entity):
             self.report.review[qid] = found
         self._topics[qid] = [(name, topic) for name in ("P136", "P921") for topic in stated(entity, name)]
         names, languages = references(entity)
         self._names |= names
         self._languages |= languages
+
+    def _explicit(self, entity: dict[str, Any]) -> list[str]:
+        found = pornographic(entity, self._pornographic | self._pending)
+        self._names |= {reason.split()[1] for reason in found}  # So that a person can judge them later.
+        return found
 
     def select(self) -> None:
         chosen, report = self.selection, self.report
@@ -361,12 +380,12 @@ class Run:
             earlier = _Stream(iter(chosen.previous), lambda entity: None, Tally(len(chosen.previous)))
             report.strata["previous"] = earlier.tally
             self._take(len(chosen.previous), earlier)
-            self.log(f"{report.films} of {len(chosen.previous)} previous films are still there")
+            self.log(f"{len(self._films)} of {len(chosen.previous)} previous films are still there")
 
         def checking(stratum: Stratum) -> Callable[[dict[str, Any]], str | None]:
             def check(entity: dict[str, Any]) -> str | None:
                 try:
-                    return why_not(entity, chosen, stratum, excluded, self._pornographic)
+                    return why_not(entity, chosen, stratum, excluded, self._pornographic, self._pending)
                 except (KeyError, TypeError, ValueError, AttributeError):
                     return "unexpected_structure"
             return check
@@ -376,43 +395,100 @@ class Run:
             streams[stratum.name] = _Stream(iter(ids), checking(stratum), Tally(len(ids)))
             report.strata[stratum.name] = streams[stratum.name].tally
             report.candidates += len(ids)
-        # Equal shares. What a stratum cannot supply is shared among the others.
-        while (lacking := max(0, chosen.count - report.films)) and streams:
+        if chosen.groups:
+            each = len(chosen.years)
+            for number, group in enumerate(chosen.groups):
+                self._fill(group, list(streams.values())[number * each:(number + 1) * each])
+            if not any(tally.films for tally in report.strata.values()):
+                raise Stopped("no film qualifies. Delete the checkpoint, and ask for others")
+        else:
+            self._share(streams)
+        report.finish()
+
+    def _share(self, streams: dict[str, _Stream]) -> None:
+        """Equal shares. What a stratum cannot supply is shared among the others."""
+        while (lacking := max(0, self.selection.count - len(self._films))) and streams:
             share, extra = divmod(lacking, len(streams))
             for number, (name, stream) in enumerate(list(streams.items())):
                 wanted = share + (number < extra)
                 got = self._take(wanted, stream)
-                self.log(f"{name}: {stream.tally.films} films, {report.films} in total")
+                self.log(f"{name}: {stream.tally.films} films, {len(self._films)} in total")
                 if got < wanted:
                     del streams[name]
-        report.finish()
         if lacking:
-            raise Stopped(f"only {report.films} films qualify, not {chosen.count}. "
+            raise Stopped(f"only {len(self._films)} films qualify, not {self.selection.count}. "
                           "Delete the checkpoint, and ask for fewer films or for more years")
 
+    def _fill(self, group: Group, streams: list[_Stream]) -> None:
+        """Takes the films of a group. How many of which years follows from the numbers of candidates. What some
+        years cannot supply comes from the others of the same group, and what these cannot either is reported.
+
+        Going on until a stratum has enough films that need not be looked at gives the same films as deciding about
+        each one in turn. It only takes far fewer requests for the names of their genres and subjects."""
+        chosen, name = self.selection, f"{band_name(group.pages)} pages"
+        sizes = [stream.tally.candidates for stream in streams]
+        shares, limits = weights(sizes, chosen.uniform_percent), [size * chosen.cap_percent // 100 for size in sizes]
+        goals = allocate(group.films, shares, limits)
+        for stream, goal in zip(streams, goals):
+            stream.tally.quota = goal
+        while any(goal > stream.tally.films for stream, goal in zip(streams, goals)):
+            while behind := [(stream, goal - stream.tally.films) for stream, goal in zip(streams, goals)
+                             if goal > stream.tally.films and not stream.empty]:
+                for stream, lacking in behind:
+                    self._take(lacking, stream)
+                self._set_aside([stream for stream, _ in behind])
+            taken = [stream.tally.films for stream in streams]
+            more = allocate(group.films - sum(taken), shares,
+                            [0 if stream.empty else limit - films for stream, limit, films in zip(streams, limits, taken)])
+            goals = [films + extra for films, extra in zip(taken, more)]
+        films = sum(stream.tally.films for stream in streams)
+        self.log(f"{name}: {films} films, and {sum(stream.tally.set_aside for stream in streams)} for a person to look at")
+        if films < group.films:
+            self.report.shortages[name] = group.films - films
+
+    def _set_aside(self, streams: list[_Stream]) -> None:
+        """Those of the films just taken that a person has to look at do not count."""
+        self._mark([qid for stream in streams for qid in stream.taken])
+        for stream in streams:
+            marked = sum(qid in self.report.review for qid in stream.taken)
+            stream.tally.films -= marked
+            stream.tally.set_aside += marked
+
+    def _mark(self, films: list[str]) -> None:
+        self._learn({topic for qid in films for _, topic in self._topics[qid]}, "topics")
+        for qid in films:
+            if found := [f"{property_} {topic}" for property_, topic in self._topics[qid]
+                         if is_sensitive(self._name(topic) or "", self.selection.sensitive)]:
+                self.report.review.setdefault(qid, []).extend(found)
+
     def names(self) -> dict[str, Any]:
-        """The names of everything that the films refer to, and the codes of the languages."""
-        found = {}
-        for ids, props, trim, what in ((self._languages, "labels|claims", self._language, "languages"),
-                                       (self._names - self._languages, "labels", self._labels, "names")):
-            queue = iter(sorted(ids, key=lambda qid: int(qid[1:])))
-            while batch := list(islice(queue, BATCH)):
-                found |= {qid: entity for qid, entity, _ in self._entities(batch, props, trim, what, self.selection.languages)
-                          if entity is not None}
-                self.log(f"names: {len(found)}")
+        """The names of everything that the films refer to, and the codes of the languages. With them, whatever is
+        in the report can be understood without looking it up."""
+        report = self.report
+        if not self.selection.groups:
+            self._mark([qid for qid, _ in self._films])
+        self._learn(self._names - self._languages, "names")
+        codes = self._look_up(self._languages, "labels|claims", self._language, "languages")
+        for reasons in (report.pornographic, report.pending_classification, report.review):
+            for qid, found in reasons.items():
+                reasons[qid] = [" ".join(filter(None, (reason, self._name(reason.split()[1])))) for reason in found]
+        report.unchecked_topics = sorted({topic for topics in self._topics.values() for _, topic in topics
+                                          if self._name(topic) is None}, key=lambda qid: int(qid[1:]))
+        return {qid: entity for qid, entity in (self._named | codes).items() if entity is not None}
+
+    def _learn(self, ids: set[str], what: str) -> None:
+        self._named |= self._look_up(ids - self._named.keys(), "labels", self._labels, what)
+
+    def _look_up(self, ids: set[str], props: str, trim: Callable[[dict[str, Any]], Any], what: str) -> dict[str, Any]:
+        found, queue = {}, iter(sorted(ids, key=lambda qid: int(qid[1:])))
+        while batch := list(islice(queue, BATCH)):
+            found |= {qid: entity for qid, entity, _ in self._entities(batch, props, trim, what, self.selection.languages)}
+            self.log(f"{what}: {len(found)} of {len(ids)}")
         return found
 
-    def mark_sensitive(self, names: dict[str, Any]) -> None:
-        unchecked = set()
-        for qid, topics in self._topics.items():
-            for property_, topic in topics:
-                labels = names.get(topic, {}).get("labels", {})
-                name = next((labels[code]["value"] for code in ("en", "mul") if code in labels), None)
-                if name is None:
-                    unchecked.add(topic)
-                elif is_sensitive(name, self.selection.sensitive):
-                    self.report.review.setdefault(qid, []).append(f"{property_} {topic} {name}")
-        self.report.unchecked_topics = sorted(unchecked, key=lambda qid: int(qid[1:]))
+    def _name(self, qid: str) -> str | None:
+        labels = (self._named.get(qid) or {}).get("labels", {})
+        return next((labels[code]["value"] for code in ("en", "mul") if code in labels), None)
 
     def rows(self, names: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """In the order in which the films were taken. Only one answer is in memory at a time."""
@@ -459,13 +535,15 @@ class _Stream:
     def __init__(self, ids: Iterator[str], check: Callable[[dict[str, Any]], str | None], tally: Tally):
         self.ids, self.check, self.tally = ids, check, tally
         self.fetched: deque[tuple[str, dict[str, Any] | None, str]] = deque()  # And not looked at yet.
+        self.empty = False  # There are no others.
+        self.taken: list[str] = []  # The films that it supplied when it was last asked.
 
 
 def acquire(selection: Selection, output: Path, client: Client, *,
             now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
             log: Callable[[str], None] = lambda message: None) -> dict[str, Any]:
     """Writes the file and returns its manifest. After Stopped, or any crash, the same call goes on from there."""
-    paths = Paths(output)
+    paths = Paths(output, bool(selection.groups))
     paths.check()
     output.parent.mkdir(parents=True, exist_ok=True)
     checkpoint = Checkpoint(paths.checkpoint, selection, now)
@@ -475,32 +553,86 @@ def acquire(selection: Selection, output: Path, client: Client, *,
         run = Run(selection, checkpoint, client, log)
         run.select()
         names = run.names()
-        run.mark_sensitive(names)
-        digest, size = hashlib.sha256(), 0
-        with paths.unfinished.open("wb") as file:
+        # The file with this name comes last. While it is not there, nothing is finished.
+        files = [_Output(paths.review), _Output(paths)] if paths.groups else [_Output(paths)]
+        with ExitStack() as opened:
+            for file in files:
+                opened.enter_context(file)
             for row in run.rows(names):
-                line = _encode(row)
-                digest.update(line)
-                size += file.write(line)
-            _to_disk(file)
-        chosen = selection.as_json()
-        manifest = {
-            "schema_version": 1, "file": output.name, "films": run.report.films, "bytes": size,
-            "sha256": digest.hexdigest(), "snapshot": selection.snapshot, "started_at": _text(checkpoint.started_at),
-            "finished_at": _text(now()), "classes": run.classes,
-            "selection": {**chosen, **{name: len(chosen[name]) for name in ("previous", "avoid")}},
-            "report": asdict(run.report), "requests": {**checkpoint.requests(), "log": checkpoint.attempts}}
-        _verify(paths.unfinished, manifest)
-        with paths.manifest.open("wb") as file:
-            file.write(json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
-            _to_disk(file)
-        publish(paths.unfinished, output)
+                aside = paths.groups and "review" in row["provenance"]
+                if not aside:
+                    run.report.describe(row["entity"], selection.as_of)
+                files[0 if aside else -1].write(row)
+        chosen, report = selection.as_json(), asdict(run.report)
+        common = {"schema_version": 1, "snapshot": selection.snapshot, "started_at": _text(checkpoint.started_at),
+                  "finished_at": _text(now()),
+                  "selection": {**chosen, **{name: len(chosen[name]) for name in ("previous", "avoid")}}}
+        manifests = [{**common, **files[-1].described(), "classes": run.classes, "report": report,
+                      "requests": {**checkpoint.requests(), "log": checkpoint.attempts}}]
+        if paths.groups:
+            manifests = [{**common, **files[0].described(), "review_of": output.name,
+                          "report": {"review": report["review"]}},
+                         {**manifests[0], "review_file": files[0].described(), "report": {**report, "review": {}}}]
+        for file in files:
+            file.check()
+        for file, manifest in zip(files, manifests):
+            _verify(file.paths.unfinished, manifest)
+            with file.paths.manifest.open("wb") as described:
+                described.write(json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+                _to_disk(described)
+        for file in files:
+            file.publish()
     finally:
         checkpoint.close()
-    for leftover in (paths.unfinished, paths.checkpoint):
+    for leftover in (*(file.paths.unfinished for file in files), paths.checkpoint):
         with suppress(OSError):  # The file is finished. What cannot be deleted now does no harm.
             leftover.unlink()
-    return manifest
+    return manifests[-1]
+
+
+class _Output:
+    """A file while it is written, under a name that says that it is not finished."""
+
+    def __init__(self, paths: Paths):
+        self.paths, self.films, self.size, self._digest = paths, 0, 0, hashlib.sha256()
+
+    def __enter__(self) -> _Output:
+        self._file = self.paths.unfinished.open("wb")
+        return self
+
+    def __exit__(self, kind: Any, *details: Any) -> None:
+        with self._file:
+            if kind is None:
+                _to_disk(self._file)
+
+    def write(self, row: dict[str, Any]) -> None:
+        line = _encode(row)
+        self._digest.update(line)
+        self.size += self._file.write(line)
+        self.films += 1
+
+    def described(self) -> dict[str, Any]:
+        return {"file": self.paths.output.name, "films": self.films, "bytes": self.size, "sha256": self._digest.hexdigest()}
+
+    def check(self) -> None:
+        """An interruption can come after the first of two files got its name. Then it is this very file. If it is
+        somebody else's, its manifest must stay as well."""
+        if os.path.lexists(self.paths.output) and not self._is_published():
+            raise FileExistsError(f"{self.paths.output} exists already, and is not from this run. Move it away first")
+
+    def publish(self) -> None:
+        try:
+            publish(self.paths.unfinished, self.paths.output)
+        except FileExistsError:
+            if not self._is_published():
+                raise
+
+    def _is_published(self) -> bool:
+        digest = hashlib.sha256()
+        with self.paths.output.open("rb") as file:
+            while part := file.read(1 << 20):
+                digest.update(part)
+        return digest.digest() == self._digest.digest()
 
 
 def verify(output: Path) -> dict[str, Any]:
