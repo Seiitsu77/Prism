@@ -1,3 +1,27 @@
+# Phase 2.5A · 电影结构化个性化排序 V2
+
+从干净的 `feature/recommendation`、`10490bb` 开始，执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge-base --is-ancestor 9139ec5 origin/main`、`git merge --ff-only origin/main`。快进到 `9139ec5`。只读应用和已正式转换目录，先核对摘要及六字段覆盖，再固定[离线协议](phase25a_protocol.md)。
+
+- [模块与接口](structured_ranking.md)对应 `backend/domains/structured.py`。单一结构化候选按各个喜欢的最佳匹配打分，保留贡献和缺失收缩。可选精确 MMR 在硬筛选后选片。复用 ColdStart 做无偏好探索。版本与原始分单独说明，未启用服务。
+- [结果](phase25a_results.md)对应 `ml/structured_benchmark.py`。有反馈 420 个请求/方法。A 到 B，组内 Top10 平均重合率 54.05% 降至 5.28%，覆盖 383 增至 1,229 部，但目标类型命中 99.00% 降至 93.50%，P95 34.96 增至 55.51 ms。建议先评审 B。MMR 增加双兴趣覆盖，同时进一步降低目标类型命中。20 个冷启动种子共覆盖 188 部，可复现。100 个约束用例无违规。仅为人工画像上的行为验证。
+- `tests/ml/test_structured.py` 覆盖重复喜欢、多兴趣、缺失、贡献、系列和排除、实际适配器、指标及 100 组完整贪心差分。其余文件为本页和上面三份说明。未提交实际电影记录、个人反馈、用户级输出或其他生成文件。
+- 以下命令在推荐根目录执行。pytest 163 项、1,564 个子测试通过，应用测试依赖报告一次 Starlette TestClient 的 httpx 弃用警告。unittest 顶层 101 项通过，纯标准库 9 项通过，测试集有重叠。Claude 调用示例经合成目录与实际适配器验证。无测试失败。范围检查通过。研究、训练、向量和数据库套件不在本次验证内。
+
+```powershell
+$py = '.\ml\.venv\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+& $py -m ml.structured_benchmark
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q -p no:cacheprovider @($suite.FullName) tests/agent/test_engine.py tests/agent/test_personalization.py
+& $py -m unittest discover -s tests/ml
+& $py -S -m unittest tests.ml.test_structured.TasteTests tests.ml.test_structured.SlateTests
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
+**待协调**　当前应用要求无喜欢时按默认先验，采用 D 前需确认产品行为和快照配置。需单独评估长历史延迟、无类型曝光和真实相关性。保持现有 API，未提出共享契约变更。无部署、生产接入或真实反馈采集。
+
 # Phase 2.4D Finalization · v4 获批和正式本地转换
 
 从干净的 `feature/recommendation`、`d597eb1` 开始，已执行 `git status -sb` 和 `git branch --show-current`。使用 `git ls-remote --heads origin refs/heads/feature/recommendation refs/heads/main` 只读核对远端基线。
