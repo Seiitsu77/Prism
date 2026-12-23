@@ -110,7 +110,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0005"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0006"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -152,6 +152,31 @@ def test_export_permissions_start_as_no_and_are_not_dropped_by_accident(library)
     config.cmd_opts = None
     command.upgrade(config, "head")
     assert library.shop.sql(permissions) == [(False,)]
+
+
+def test_genres_that_were_ruled_out_are_not_dropped_by_accident(shop, browser):
+    from alembic import command
+
+    from app.db import alembic_config
+    config = alembic_config(shop.url)
+    shop.publish({"schema_version": 1, "item_key": "movie:synthetic:1", "title": "片", "genres": ["喜剧"],
+                  "provenance": {"snapshot": "fixture-1"}})
+    api = browser(shop.boot())
+    api.chat("换成电影")
+    recorded = "SELECT state_version, avoided FROM recommendation_snapshots ORDER BY state_version"
+    assert shop.sql(recorded) == [(1, [])]
+    command.downgrade(config, "0005")  # Nobody ruled out anything yet, so nothing is lost.
+    command.upgrade(config, "head")
+    assert api.chat("不要恐怖片").json()["reply"] == "已排除恐怖。试试《片》。"
+    assert shop.sql(recorded) == [(1, []), (2, ["恐怖"])]
+    with pytest.raises(RuntimeError, match="has genres that people ruled out"):
+        command.downgrade(config, "0005")
+    assert shop.sql(recorded) == [(1, []), (2, ["恐怖"])]
+    config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
+    command.downgrade(config, "0005")
+    config.cmd_opts = None
+    command.upgrade(config, "head")
+    assert shop.sql(recorded) == [(1, []), (2, [])]
 
 
 def expose(sql, session, snapshot, item_key):

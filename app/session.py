@@ -17,7 +17,7 @@ def utcnow() -> datetime:
 
 @dataclass(frozen=True)
 class ServingIdentity:
-    """What ranked a list. With its filters, limit and `ranked_at`, enough to compute it again.
+    """What ranked a list. With its filters, `avoided`, limit and `ranked_at`, enough to compute it again.
 
     Internal: none of this is part of a response.
     """
@@ -38,6 +38,9 @@ class Snapshot:
     limit: int = DEFAULT_LIMIT
     identity: ServingIdentity = ServingIdentity()
     ranked_at: datetime | None = None  # Decides which skips still counted.
+    # Genres that movies are not to have, as asked for in the conversation. Internal, like `identity`:
+    # the filters in contracts/ have no place for them.
+    avoided: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,7 @@ class Proposal:
     identity: ServingIdentity
     ranked_at: datetime
     event: FeedbackEvent | None = None
+    avoided: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -47,7 +47,10 @@ class PrismService:
     def recommend(self, token: str | None, request: RecommendRequest) -> Reply:
         def work(state: SessionState, _: Snapshot | None) -> Outcome:
             context = ToolContext(state, state.current.filters)
-            return self._toolbox.run("recommend", context, filters=request.filters, limit=request.limit), {}
+            # Asking for a genre ends ruling it out, here as in the conversation.
+            avoided = tuple(g for g in state.current.avoided if g not in request.filters.themes)
+            return self._toolbox.run("recommend", context, filters=request.filters, limit=request.limit,
+                                     avoided=avoided), {}
 
         return self._once(token, RequestKey.of("request", request.request_id, request), request, work)
 
@@ -89,5 +92,5 @@ class PrismService:
         if proposal:
             after, event = before.advance(
                 Snapshot(self._new_id("s"), proposal.filters, proposal.items, proposal.limit, proposal.identity,
-                         proposal.ranked_at), proposal.event)
+                         proposal.ranked_at, proposal.avoided), proposal.event)
         return self._store.commit(token, Write(key, before.version, after, event, after.answer(**extra)))

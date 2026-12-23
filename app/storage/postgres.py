@@ -172,6 +172,7 @@ def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
         tuple(ITEM_MODEL[filters.domain].model_validate(
             {name: getattr(item, name) for name in _ITEM_COLUMNS} | item.details) for item in items),
         row.item_limit, ServingIdentity(**{name: getattr(row, name) for name in _IDENTITY_COLUMNS}), row.ranked_at,
+        tuple(row.avoided),
     )
 
 
@@ -180,7 +181,7 @@ def _insert_snapshot(db: Connection, session_id: UUID, state: SessionState) -> N
     ids = {"session_id": session_id, "snapshot_id": snapshot.snapshot_id}
     db.execute(insert(recommendation_snapshots).values(
         **ids, state_version=state.version, filters=snapshot.filters.to_wire(), item_limit=snapshot.limit,
-        ranked_at=snapshot.ranked_at, **asdict(snapshot.identity)))
+        ranked_at=snapshot.ranked_at, avoided=list(snapshot.avoided), **asdict(snapshot.identity)))
     rows = []
     for position, item in enumerate(snapshot.items, start=1):
         wire = item_to_wire(item)

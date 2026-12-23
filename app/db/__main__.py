@@ -8,18 +8,22 @@ Commands: check | seed | allow | deny | permissions
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, BinaryIO, get_args
 
 from backend.domains.media import TEXT_FIELDS, Domain
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.catalog.approval import approve, overview, withdraw
+from app.catalog.approval import approve, overview, withdraw, withdrawn_in
 from app.catalog.embeddings import coverage, import_embeddings
 from app.catalog.importer import ImportReport, import_records
 from app.catalog.permissions import USES, NotPermitted, Terms, decide
@@ -59,6 +63,19 @@ def _index_embeddings(engine: Engine, space: EmbeddingSpace, memory: str) -> dic
             + index_name(space, domain) for domain in domains}
 
 
+@contextmanager
+def _opened(file: Path, sha256: str | None) -> Iterator[BinaryIO]:
+    """The file, or with `sha256` exactly the content that was checked before, whatever happened to it since."""
+    with file.open("rb") as lines:
+        if sha256 is None:
+            yield lines
+            return
+        content = lines.read()
+    if (found := hashlib.sha256(content).hexdigest()) != sha256.lower():
+        raise ValueError(f"{file} has another SHA-256: {found}")
+    yield io.BytesIO(content)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.db", description="Uses PRISM_DATABASE_URL.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -93,6 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         selection = command.add_mutually_exclusive_group(required=True)
         selection.add_argument("--source", help="everything from this source")
         selection.add_argument("--item", dest="items", nargs="+", metavar="ITEM_KEY")
+        if command is approving:
+            selection.add_argument("--withdrawn-in", type=int, metavar="REVISION",
+                                   help="undo one withdrawal: everything that it stopped serving")
         command.add_argument("--basis", required=True, type=_basis, help="why, for the record")
     commands.add_parser("catalog", help="what is imported and what is served")
     measuring = commands.add_parser("metadata-quality", help="how fit the metadata is for semantic use, in numbers")
@@ -101,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
                                   help="store what is only shown to people, such as original titles")
     showing.add_argument("file", type=Path, help="JSON Lines, see docs/agent/source-permissions.md")
     showing.add_argument("--strict", action="store_true", help="write nothing if any record is rejected")
+    for command in (importing, showing):
+        command.add_argument("--sha256", metavar="HEX", help="write nothing unless the file is this one")
     removing = commands.add_parser("remove-presentations", help="delete all of it that came from one source")
     removing.add_argument("--source", required=True)
     exporting = commands.add_parser("export-texts", help="write the texts that vectors may be computed from")
@@ -136,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "withdraw":
             report = asdict(withdraw(engine, basis=args.basis, source=args.source, items=args.items))
         elif args.command == "approve":
-            result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=args.items,
+            items = args.items if args.withdrawn_in is None else withdrawn_in(engine, args.withdrawn_in)
+            result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=items,
                              semantic_fields=args.semantic_fields, allow_export=args.allow_export)
             report, refused = asdict(result), bool(result.refused)
         elif args.command in ("allow", "deny"):
@@ -147,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             report = permissions(engine)
             refused = any(found["not_permitted"] for found in report)
         elif args.command == "import-presentations":
-            with args.file.open("rb") as lines:
+            with _opened(args.file, args.sha256) as lines:
                 result = import_presentations(engine, lines, strict=args.strict)
             report, refused = asdict(result), bool(result.rejected)
         elif args.command == "remove-presentations":
@@ -173,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "seed":
                 result = seed(engine)
             else:
-                with args.file.open("rb") as lines:
+                with _opened(args.file, args.sha256) as lines:
                     result = import_records(engine, lines, strict=args.strict, approve=args.approve)
             report = asdict(result)
             refused = bool(result.rejected or (result.approval and result.approval.refused))

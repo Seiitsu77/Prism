@@ -158,6 +158,19 @@ def test_liking_science_fiction_brings_more_of_it(cinema, visit, settings):
         assert item["evidence"] == sorted(cinema.labels(liked) & cinema.labels(item["item_key"]))
 
 
+@pytest.mark.parametrize("settings", [LABELS, SEMANTIC], ids=["labels", "semantic"])
+def test_what_is_ruled_out_stays_out_however_well_it_fits(cinema, visit, settings):
+    api = visit(settings)
+    like(api, "恐怖")
+    like(api, "科幻")
+    assert "恐怖" in cinema.genres(api.recommend(MOVIES))
+    ruled_out = api.chat("不要恐怖片")
+    assert ruled_out.json()["reply"].startswith("已排除恐怖。") and len(cinema.genres(ruled_out)) == 10
+    assert "恐怖" not in cinema.genres(ruled_out) and "科幻" in cinema.genres(ruled_out)
+    # Another like asks for a new list, and that one knows it too.
+    assert "恐怖" not in cinema.genres(api.feedback("like", ruled_out.json()["items"][0]["item_key"]))
+
+
 def test_every_unseen_work_of_the_genre_moves_up_together(cinema):
     of_genre = [key for key, work in cinema.works.items() if key.startswith("movie") and work["genres"] == ["科幻"]]
     cold, warm = cinema.rank(), cinema.rank(of_genre[0])

@@ -30,6 +30,8 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --strict
 app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数据"
 ```
 
+加上 `--sha256` 后，文件的 SHA-256 与给出的不同就全部不写。先检查、后导入的文件要用它，以免中间被改动。`import-presentations` 也有这个选项。
+
 在代码中调用 `app.catalog.importer.import_records(engine, lines, strict=False, approve=None)`，返回同样的报告。
 
 最小的记录：

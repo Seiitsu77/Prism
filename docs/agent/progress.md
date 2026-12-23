@@ -1,10 +1,12 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-22，分支 `feature/agent-backend`。
+更新于 2026-12-23，分支 `feature/agent-backend`。
 
-Phase 2.4 的第 1、2 步已完成：来源许可登记和展示资料表。**没有登记过的来源不能导入、审核或导出。** 接口和推荐结果没有变化，没有取过任何真实数据。
+Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)和[首批 5,000 部](catalog-5000-plan.md#取数结果)。真实数据只在本机，没有提交到仓库，只在临时数据库里[演练过一次导入](#用真实的-5000-部演练)。[导入方案](wikidata-import-plan.md)已写好并演练过，正式导入尚未执行。
 
-Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikidata-adapter-handoff.md)已写明，推荐模块可以据此开工。
+对话助手能听懂首批的 13 个电影类型，也能[排除类型](movie-genres.md)，例如“不要恐怖片”。接口和动漫的行为没有变化。**升级要先执行迁移 `0006`。**
+
+Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完成，还没有合并。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
@@ -25,6 +27,141 @@ Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikid
 - **再次导入、审核、导出或导入向量之前，要先用 `allow` 登记来源**，自编数据也一样。各演示文档已加上这条命令，`seed` 会自己登记那三部示例作品。
 - 登记表里没有任何真实来源。**Wikidata 的各项许可要由产品负责人决定后登记**，程序没有预填。
 
+## Phase 2.4D 收尾：与正式转换流程对齐
+
+对照推荐模块的 `d597eb1` 和随后的 `10490bb`（只读检查，没有合并）。**没有登记真实来源的许可，没有导入真实电影，没有改动现有数据库，没有联网取数。**
+
+- **导入方案改用 `ml.catalog_5000 convert` 和第 4 版词表**，不再用 `ml.ingest` 和第 2 版。第 4 版在 `10490bb`，记录为产品负责人批准了全部 13 项。
+- **惊悚已由推荐模块支持**，与对话助手的写法一致。后端没有另外实现转换。
+- **新命令** `python -m app.catalog verify-converted`：从推荐模块的输出目录直接读取，核对两份文件的摘要、词表版本和签核、与取数文件是否一一对应、有没有混进待复核的电影。只读，不连数据库。见[导入方案第 3 步](wikidata-import-plan.md#3-接收)。
+- **`import` 和 `import-presentations` 增加 `--sha256`**：导入的必须是检查过的那份文件。不带这个选项时行为不变。
+- **全流程重新演练**：自编的 5,000 部，从迁移 `0005` 的数据库开始，包括升级到 `0006`、许可、两次导入、审核、撤下与撤销、恢复升级前的备份。另外测试了换成第 5 版词表再换回来。
+- **真实的转换结果已通过接收检查**：5,000 部作品和展示资料，摘要、版本、数量和完整性都没有问题，见[核对结果](wikidata-import-plan.md#真实的转换结果)。没有导入任何数据库。两份草案都会被 `convert` 拒绝。
+- **三个没有名称的主题编号**：[本地资料不足，记为待核实](catalog-5000-plan.md#三个没有名称的编号)。涉及主文件里的 2 部，不影响类型转换。
+
+### 许可批准
+
+2026-12-23，产品负责人批准 Wikidata 的 `store` 和 `display`。
+
+- **只有这两种。** `embed`、`redistribute`、`train` 和 `image` 没有批准，仍然一律拒绝。
+- **还没有写入数据库。** 开发用的电脑上没有 Prism 的数据库，也没有 Docker。[登记命令](wikidata-import-plan.md#6-登记许可)已填好批准日期和条款日期，导入时执行。
+- 批准不包括正式导入、合并和上线。
+
+### 用真实的 5,000 部演练
+
+2026-12-23，经产品负责人同意，在临时数据库里按导入方案完整做了一遍，用后已删除。**正式导入仍未执行。**
+
+- 导入、审核、展示资料、对话、反馈、重启和各种回滚都符合预期，见[演练结果](wikidata-import-plan.md#真实的-5000-部)。
+- **新用户都看到同一份固定的列表**，分数全是 0。上线前必须先决定怎样排列。
+- 有 51 部与别的电影同名，而接口不返回年份，[元数据契约](movie-catalog-integration.md#五元数据契约提案)因此更有必要。
+- 只核对了数据和接口，没有人工抽查片名和类型是否正确，也不能说明推荐质量。
+
+### 真实目录上的个性化与延迟
+
+2026-12-23，经产品负责人同意，再次在临时数据库里导入真实的 5,000 部做专项验证，用后已删除。**没有修改推荐算法、权重和程序代码。** 完整结果见 [real-catalog-validation.md](real-catalog-validation.md)。
+
+- **个性化按设计工作**：喜欢 3 部后，前 10 部全部是偏好的类型，变化来自重排而不是隐藏。撤销、重启和用户隔离都没有发现问题。
+- **`labels` 的延迟只在流量不大时达标**：用户都有喜欢时，每个进程每秒约 10 次以内达到 P95 ≤ 300 毫秒，30 人平均隔 2 秒时约 390 毫秒。关闭时远低于目标。
+- **没有查明的问题**：双进程服务有一次请求没有得到回应，与[之前的一次测试超时](#测试结果)同类，[没有重现](real-catalog-validation.md#没有查明的问题)。
+- **请推荐模块考虑**：同分的作品怎样区分、单一类型占满列表、打分的速度。见[诊断](real-catalog-validation.md#诊断)。
+
+## Phase 2.4D：电影类型与导入准备
+
+**没有登记真实来源的许可，没有导入真实电影，没有改动现有数据库，没有联网取数，没有生成向量，没有上线。**
+
+- **13 个电影类型**：剧情、喜剧、纪录、恐怖、动作、冒险、奇幻、犯罪、恋爱、科幻、历史、战争、惊悚，写法与推荐模块的提案和前端 `60b0046` 相同。支持同义词，如爱情、搞笑、鬼片。见 [movie-genres.md](movie-genres.md)。
+- **排除类型**：“不要恐怖片”会真的去掉恐怖片，直到用户取消，重启后仍有效。拿不准的说法会反问。
+- **导入方案**：最小许可（只有 `store` 和 `display`）、逐条命令、验证步骤和回滚，见 [wikidata-import-plan.md](wikidata-import-plan.md)。测试会读出文中的 `app.db`、迁移和 SQL 命令并在临时数据库上执行。
+- **新命令** `approve --withdrawn-in 版本号`：撤销一次整批撤下。以前只能逐部点名，5,000 部放不进一条命令。
+- **[演练](wikidata-import-plan.md#四演练结果)**：自编的 5,000 部，用推荐模块的转换程序和真实的进程走完全程，包括写到一半时强制结束和恢复备份。
+- **输出格式兼容**：在临时目录里试转换本机的真实文件，5,000 部的作品记录和展示资料全部通过导入校验。没有连接数据库，结果已删除。
+
+**需要评审的行为变化**：
+
+- 新迁移 `0006` 给 `recommendation_snapshots` 加一列。不执行它，新版本的服务和命令都拒绝启动。
+- 排除类型时，**类型未知的电影也不出现**。首批里有 542 部。
+- 电影频道里，“爱情”“搞笑”等以前听不懂的词现在会成为筛选条件，“不要”加类型以前反问，现在会执行。
+
+**阻碍**，都不在后端：
+
+- 转换程序和签核过的词表没有合并。
+- Wikidata 的 `store` 和 `display` 已批准，但还没有写入任何数据库，见[许可批准](#许可批准)。
+- 约 80 部电影只有恐怖的细分类型，首批不包括这些类型，其中约 50 部排除不掉。
+- 没有评分，新用户的列表会按作品编号排列。
+- 示例作品撤下后，动漫频道没有内容。
+- 5,000 部的数据文件只有一份。
+
+## 首批 5,000 部：已取数，通过验收
+
+经产品负责人批准，2026-12-23 从 Wikidata 取了 5,000 部，另有 141 部待复核。**没有导入数据库，没有登记许可，真实数据没有提交到仓库。** 见[取数结果](catalog-5000-plan.md#取数结果)。
+
+- **三组 2,000、2,500 和 500 部全部取满**，没有缺口。312 次请求，1 次超时后重试成功，用时 15 分 13 秒。
+- **验收标准的七项全部满足**，由另一段代码逐部检查。3–9 组的结论与推荐模块 `ef05128` 的程序相同。
+- 99.6% 有类型编号，84% 有中文标签，95% 有片长。**类型词表还没有审核，所以转换后仍然没有类型。**
+- **3 部的敏感题材没有被当时的规则认出来**，[已由产品负责人复核，都保留](catalog-5000-plan.md#需要人看的)。规则已补上漏掉的写法，用于以后的取数。另外约 100 部的题材不在规则范围内，产品负责人决定不另外复核。
+
+程序和规则：
+
+- **3–9 组的条件**（2026-12-23 确定）：已上映，类型或主题有有效的编号，九项资料中至少五项。
+- **按计划取数**：`--plan` 读取[计划文件](../../app/wikidata/plans/catalog-5000.json)。知名度和年代交叉成 24 格，一半平均、一半按候选数量分配，每格最多取候选的 80%。
+- **不够时只在同一组内补足**，仍缺的写进清单并在命令结束时提示。
+- **待复核的电影不占名额**，写进单独的文件，主文件里没有带标记的电影。
+- **条件是设置，不是程序**：按原始属性判断，修改时不用改程序。标为未决定时程序拒绝联网。
+- **`Q2292320` 和 `Q141693752` 继续排除**，连同子类单独列在 `pending_classification`，并写出名称。
+- **不再取演员姓名**，编号仍在每部电影里，请求约减少三分之二。[交接格式](wikidata-adapter-handoff.md#相关条目)已更新。
+- **用最终的计划重新演练**：约 25 万个候选。30 次失败的请求和 8 次强制结束之后，两份文件与不中断时逐部相同。每一部电影都由另一段代码复核过。峰值内存约 120 MB。
+
+**需要注意**：
+
+- 上线之前还有[几项要解决](catalog-5000-plan.md#还要决定的)，最主要的是审核类型词表。
+- 计划文件已标为确定，**程序不会再拒绝联网**。再取一次要另外批准。
+- 数据只在取数那台电脑的 `data\` 里，Git 里没有备份。
+- 旧版本命令留下的断点不能接着用。已完成的文件仍可检查和使用。
+- 清单的格式有增加：`shortages`、`pending_classification`、`review_file`，每一层多了 `quota` 和 `set_aside`。`pornographic` 等处的依据后面加上了类型名称。
+
+## Phase 2.4B 试运行：500 部
+
+2026-12-22 经批准执行，[完整的汇总](wikidata-acquisition.md#试运行结果)。只改了文档，没有改程序。
+
+- **两组各 250 部都取满，没有相同的电影**，两份文件检查通过。共 133 次请求，1 次连接超时，重试后成功。十年一次的查询都在 60 秒内完成，最慢 55.9 秒。
+- **约四分之三的电影没有中文标签**，约一半没有片长，一成左右有主题，一成多有评分。
+- **资料是否齐全主要取决于知名度**：有 10 个以上维基页面的约 2.2 万部电影，类型和片长几乎都有，八成以上有中文标签。
+- **排除了 10 部色情片，标记了 14 部待复核。** 其中 2 部因为属于子类而排除，清单没有写出子类名称，要人工核对。
+- [接下来要决定的](wikidata-acquisition.md#接下来要决定的)：由谁复核带标记的电影。第一批的范围和评分的用途已决定。
+
+## Phase 2.4B 修正：五部试取之后
+
+试取的汇总结果见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。以下改动先用自编数据和本机的模拟服务验证，再用于[试运行](#phase-24b-试运行500-部)。
+
+- **片名不再丢失**：电影的标签和别名保留全部语言，`P1476` 全部保留，语言条目增加 `P424`。没有中文或英文片名、甚至没有片名的电影都照收，数量写进清单。
+- **[片名规则](wikidata-adapter-handoff.md#片名怎样选)与推荐模块对齐**：以他们已实现的 `wikidata-movie-2` 为准。用自编数据试过，格式兼容。另请他们补三处，已在 `d2cf097` 完成。
+- **排除明确的色情片**：查 `P31` 和 `P136`，连同全部子类，没有选项可以关闭。
+- **敏感题材只标记，不排除**：标记写进 `provenance.review`。**`approve --source` 和 `import --approve` 会拒绝带标记的作品**，要由人看过再用 `--item` 点名。
+- **按需要取条目**：要 5 部先取 5 部，之后按合格率决定每批的数量。
+- **查询从每年一次改为每十年一次**：默认设置从 78 次降到 9 次。太重时自动减半，并记住较小的跨度。选中的电影不受影响。
+- **逐次记录请求**：耗时、重试、失败原因、每层的候选数和未收原因都在清单里，中断之前的也在。
+- **两组抽样**：`--visibility` 按知名度分层，`--not-in` 避开已有的文件，`verify` 可以同时检查两份文件有没有相同的电影。[命令、方法和偏差](wikidata-acquisition.md#500-部试运行两组抽样)已写明。
+
+**需要注意**：
+
+- 旧版本命令留下的断点不能接着用，已完成的文件仍可检查和使用。
+- 清单的格式有变：`per_range` 改为 `strata`，`requests` 从数字改为汇总和逐次记录。
+
+## Phase 2.4B：Wikidata 取数命令
+
+用法、选片规则、文件和验证结果见 [wikidata-acquisition.md](wikidata-acquisition.md)。
+
+- **命令**：`python -m app.wikidata acquire` 取数，`--dry-run` 只看计划，`verify` 检查文件。接口服务不导入它，也没有新增运行依赖。
+- **选片**：默认 500 部，1950 年至今每十年一段，数量相等。只要上映过的长片，不要短片、电视电影和电视剧单集。按“种子 + 编号”的哈希抽样。
+- **半份文件不会冒充完整文件**：正式名称在最后一步才出现，此前先重读核对，并写好带 SHA-256 的清单。
+- **断点**：每个有效响应先落盘再使用。中断后重新执行同一条命令就接着做，已有的响应不会重复请求。
+- **编号稳定**：条目被合并后，作品沿用原来的 `item_id`。用 `--previous` 更新同一批电影，编号不变。
+- **更正**：以前的文档写“Wikidata 没有评分”，这不准确。它有可选的评分声明，适用性还没有核实。
+- **`referenced` 增加了内容**：主题、演员、奖项，以及评分的来源和方法。只增不减，[格式](wikidata-adapter-handoff.md#相关条目)仍兼容。
+- **没有做的事**：没有编写转换程序或类型词表，没有登记许可。
+
+还要决定的事见[同一文档的末尾](wikidata-acquisition.md#接下来要决定的)。
+
 ## Phase 2.4A：Wikidata 转换程序的交接
 
 只写了格式和测试，**没有改动任何程序代码**。没有编写转换程序或类型词表，没有取数，也没有登记真实来源的许可。
@@ -43,7 +180,7 @@ Wikidata 转换程序由推荐模块编写，它的[输入与输出格式](wikid
 
 - **就绪度**：[serving-readiness.md](serving-readiness.md)。目标是推荐接口 P95 ≤ 300 毫秒，以下都是本机合成数据。1,000 部作品时三种模式都达到；10,000 部时个性化在每个进程每秒约 15 次请求以内达到；**50,000 部时个性化只有 1 人使用才达到**。测量中没有出错的请求。
 - **行为评估**：用自编的四类用户和没有历史的用户，经过 v2 接口比较“不个性化、本人的偏好、别人的偏好”。列表确实跟随本人的喜欢，没有历史的用户看到的与关闭时完全相同。同时发现**列表会过窄**，喜欢同一类型的 3 部作品后只剩这一种类型。只说明行为，不说明推荐质量。
-- **真实电影目录**：[movie-catalog-integration.md](movie-catalog-integration.md)。**TMDB 现在不能直接接入**，它的条款禁止用于机器学习应用，需要书面答复。**产品负责人已决定第一批用 CC0 的 Wikidata**，它没有评分、简介和海报。还没有取过任何数据。
+- **真实电影目录**：[movie-catalog-integration.md](movie-catalog-integration.md)。**TMDB 现在不能直接接入**，它的条款禁止用于机器学习应用，需要书面答复。**产品负责人已决定第一批用 CC0 的 Wikidata**，它没有简介和可直接使用的海报，评分是可选的，覆盖率未核实。还没有取过任何数据。
 - **元数据契约提案**：同一文档的[第五节](movie-catalog-integration.md#五元数据契约提案)。列表用可选的 `include=metadata`，详情用 `GET /api/v2/items/{item_key}`。只是提案，没有实现。
 - **产品指标提案**：[product-metrics-proposal.md](product-metrics-proposal.md)。定义了曝光、详情、最终选择、决策时间和 3 分钟成功率。喜欢和收藏不算做出了选择。没有加任何统计代码。
 - **测量工具**：`app/load_test.py` 启动真实的服务进程，从客户端计时，分开冷启动与热身后的结果。失败的请求算错误，样本不足时不给百分位。`app/persona_evaluation.py` 做行为评估。
@@ -264,36 +401,47 @@ HTTP 路由 main.py
 | `app/schemas.py` | v2 契约的 Pydantic 模型 |
 | `app/service.py`、`app/session.py` | 写入流程、不可变的会话状态与规则 |
 | `app/storage/` | 存储接口，内存版与 PostgreSQL 版 |
-| `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选）。Phase 2.3A 新增 `embeddings.py`（向量导入、覆盖统计）和 `semantic.py`（语义检索）。Phase 2.3B 新增 `texts.py`（重建、核对和导出审核过的文本）和 `quality.py`（质量诊断）。Phase 2.4 新增 `permissions.py`（许可登记）和 `presentations.py`（展示资料） |
+| `app/catalog/` | 目录记录的格式校验与导入。Phase 2.2 新增 `approval.py`（审核、撤下）、`media.py`（转成 `Media`）、`serving.py`（读取候选）。Phase 2.3A 新增 `embeddings.py`（向量导入、覆盖统计）和 `semantic.py`（语义检索）。Phase 2.3B 新增 `texts.py`（重建、核对和导出审核过的文本）和 `quality.py`（质量诊断）。Phase 2.4 新增 `permissions.py`（许可登记）和 `presentations.py`（展示资料）。Phase 2.4D 新增 `converted.py`（接收转换结果前的检查） |
+| `app/wikidata/` | Phase 2.4B 新增：Wikidata 取数命令。`client.py`（请求、限流、重试）、`selection.py`（选片、过滤和敏感词）、`pipeline.py`（断点、合并、写文件）、`report.py`（清单里的统计）。只用标准库 |
+| `app/files.py` | Phase 2.4B 从 `app/catalog/texts.py` 移出：把写好的文件一步改成正式名称，不覆盖已有文件 |
 | `app/telemetry.py`、`app/logging.json` | 推荐计时与故障计数，对应的日志配置 |
 | `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py` |
 | `app/benchmark.py`、`app/retrieval_benchmark.py`、`app/personalization_benchmark.py` | 可重复的本地性能基准：推荐、语义检索、个性化 |
 | `app/load_test.py`、`app/persona_evaluation.py` | Phase 2.3D 新增：对真实服务进程的压力测试，用合成用户评估个性化行为 |
 | `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品 |
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
-| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0005` |
+| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0006` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
-| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py` |
+| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法） |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py` |
-| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 转换程序的格式、产品指标提案和契约扩展提案 |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py` |
+| `tests/integration/wikidata/` | Phase 2.4B 新增：取数命令的测试，用自编条目和模拟接口，禁止连接外部地址 |
+| `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料）。Phase 2.4D 新增 `test_pg_import_plan.py`（按导入方案的命令走完全程） |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 取数命令、Wikidata 转换程序的格式、产品指标提案和契约扩展提案 |
 
 ## 测试结果
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 375 通过 | 375 通过 |
-| API，内存存储 `tests/api` | 174 通过 | 174 通过 |
-| API，PostgreSQL 会话（同一套测试） | 174 通过 | 174 通过 |
-| API，PostgreSQL 目录（同一套测试） | 174 通过 | 174 通过 |
-| API，会话和目录都用 PostgreSQL | 174 通过 | 174 通过 |
-| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 174 通过 | 174 通过 |
-| 数据库专项 `tests/integration/postgres` | 451 通过 | 451 通过 |
-| 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 252 通过 | 252 通过 |
+| 单元测试 `tests/agent` | 537 通过 | 537 通过 |
+| API，内存存储 `tests/api` | 181 通过 | 181 通过 |
+| API，PostgreSQL 会话（同一套测试） | 181 通过 | 181 通过 |
+| API，PostgreSQL 目录（同一套测试） | 181 通过 | 181 通过 |
+| API，会话和目录都用 PostgreSQL | 181 通过 | 181 通过 |
+| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 181 通过 | 181 通过 |
+| 数据库专项 `tests/integration/postgres` | 476 通过 | 476 通过 |
+| 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 253 通过 |
+| 接收转换结果的检查 `tests/integration/test_converted_files.py` | 33 通过，1 跳过 | 33 通过，1 跳过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
+| Wikidata 取数命令 `tests/integration/wikidata` | 530 通过 | 530 通过 |
 | 跨频道流程，假引擎与真实引擎 | 14 通过 | 14 通过 |
+
+2026-12-23 在 Phase 2.4D 收尾的改动之后全部重新运行过。
+
+- **修正了导入方案测试在 Linux 上的失败**：`test_pg_import_plan.py` 执行文档里的 PowerShell 命令时，`$converted\catalog.jsonl` 里的反斜杠在 Linux 上成了文件名的一部分。现在用 `pathlib` 拼接，并按 Linux 和 Windows 的规则各检查一遍。只改了测试工具。开发用的电脑上没有 Linux 环境，**修正后还没有在 Linux 上实际运行过**。
+- **跳过的一项**要用推荐模块的 `ml.catalog_5000`，合并后会自动运行。在临时目录里把两个分支的代码放在一起试过，通过。它确认真实的转换程序写出的内容与后端的测试数据逐条相同。
+- **出现过一次超时**：10 组测试同时运行时，3.13 的 `test_pg_load_test.py` 有一项等待服务响应超过 60 秒。单独重跑整个文件、单独重跑这一项 2 次、6 份同时跑，全部通过，**没有重现，原因没有查明**。这次没有改动服务的代码。后来在验证真实目录时，双进程服务又[出现过一次](real-catalog-validation.md#没有查明的问题)。
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
 
@@ -305,26 +453,27 @@ HTTP 路由 main.py
 
 **尚未验证**：
 
-- 个性化只用自编作品和自编向量测试过。排序方向符合预期，但推荐质量没有评估。
+- 个性化的 `labels` 在自编作品和真实的 5,000 部电影上测试过，`semantic` 只用自编向量测试过。排序方向符合预期，但推荐质量没有评估。
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
-- 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
+- 自动测试只用自编的合成记录，最大一批 50,000 条。真实来源的数据只在演练时导入过一次。
+- 真实电影只在临时数据库里导入和推荐过一次，没有人工抽查，也没有在前端界面上看过。导入方案里 `docker compose` 的命令没有执行过。
 - 语义检索只用自编向量测试过，没有真实模型的数据。检索质量要等模型选定后由推荐模块评估。
 - 导出的文本没有用真实编码模型跑通过。用推荐模块的示例编码器（`ml.research.fixture`，不是真实模型）试过一次：读取导出文件、编码、导入都成功，与它自带的示例向量一致。
-- 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的) 和 [serving-readiness.md](serving-readiness.md#没有测的)。没有测试数据库主备切换。
+- 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的)、[serving-readiness.md](serving-readiness.md#没有测的) 和 [real-catalog-validation.md](real-catalog-validation.md#没有测的)。没有测试数据库主备切换。
 
 非命令消息的回归测试分两层：
 
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。十四轮共故意破坏 454 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。二十轮共故意破坏 741 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线、从别的组补足数量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
 ## 已知问题
 
-- 规则解析器只认识 18 个主题和常见句式。搜索条件里认不出的部分会被忽略，例如“评分 8 分以上的电影”只会切到电影。
+- 规则解析器只认识 18 个主题、另外 4 个电影类型和常见句式。搜索条件里认不出的部分会被忽略，例如“评分 8 分以上的电影”只会切到电影。
 - 条件类改动仍可能误读没见过的委婉说法。后果限于筛选条件变化，不会写入反馈。反馈和撤销要求整个分句都能识别，误写的可能性低得多，但不能保证为零；代价是说法太特别时会多问一句。
 - 问“怎么换频道”只会得到用法提示，不会真正解释功能。
 - 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
@@ -355,9 +504,11 @@ HTTP 路由 main.py
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
-- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** 现有接口不变，但 `ml/ingest.py` 需要补充两处：把来源信息并入 `provenance`，以及写出第二个文件（展示资料）。交付时请附完整的类型和主题词表，对话助手和前端都要用。
+- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)的三处已在 `d2cf097` 补上，请继续原样带上 `provenance.review`。
 - 没有许可登记的来源无法导入。
-- 第一批真实目录用 Wikidata，**没有评分**。上线前请决定没有质量先验时怎样排序，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
+- **交接正式转换的结果时，请附上两份文件的 SHA-256 和签核过的词表**，见[交付前的检查](wikidata-adapter-handoff.md#交付前的检查)。
+- 请另行评审恐怖的细分类型，见[要推荐模块处理的](wikidata-import-plan.md#要推荐模块处理的)。
+- 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**估计只有一成多的电影有，而且集中在知名电影**，已决定只用于诊断。知名度也不能代替质量。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -377,7 +528,7 @@ HTTP 路由 main.py
 **部署**
 
 - 从仓库根目录启动。内存模式只能单进程，PostgreSQL 模式可以多进程。HTTPS 环境设置 `PRISM_COOKIE_SECURE=1`。
-- 先执行迁移，再启动新版本。服务不会自动迁移。升级到 `0005` 后，重新导入或审核之前要先[登记许可](source-permissions.md#从旧版本升级)。
+- 先执行迁移，再启动新版本。服务不会自动迁移。升级到 `0005` 后，重新导入或审核之前要先[登记许可](source-permissions.md#从旧版本升级)。现在的版本需要 `0006`。
 
 ## 待契约负责人确认
 
@@ -399,6 +550,7 @@ HTTP 路由 main.py
 | 喜欢过的作品是否继续推荐（已决定） | 开启个性化时不再推荐，关闭时照常显示 | 写入契约说明 |
 | 展示作品资料（Phase 2.3D） | 只返回现有的 `items` 字段，前端显示占位图和“暂无” | 可选参数 `include=metadata` 和详情接口，见 [movie-catalog-integration.md](movie-catalog-integration.md#五元数据契约提案) |
 | 最终选择（Phase 2.3D） | 不记录。喜欢和收藏都不算 | 新接口 `POST /api/v2/decisions`，见 [product-metrics-proposal.md](product-metrics-proposal.md#最终选择怎样接入) |
+| 显示排除的类型（Phase 2.4D） | 只在回复的文字里说明，接口不返回 | 可选参数 `include=avoid` 和 `filters.avoid_themes`，见 [movie-genres.md](movie-genres.md#契约提案在筛选条件里显示) |
 | 在对话中说出偏好（Phase 2.3C） | 不记录，“我喜欢科幻”只当作搜索条件或反问 | 需要新的事件类型，才能撤销和重放。例如 `prefer`，带 `label` 而不是 `item_key` |
 
 ## 建议的下一步
@@ -406,7 +558,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)也已写明。接下来由推荐模块编写转换程序和词表，后端编写取数命令，两边可以同时进行。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。接下来由人审核类型词表，由产品负责人决定 Wikidata 的许可，再按[导入方案](wikidata-import-plan.md)执行。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

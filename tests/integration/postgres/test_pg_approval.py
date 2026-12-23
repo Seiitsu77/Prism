@@ -103,6 +103,33 @@ def test_a_takedown_survives_the_next_bulk_approval(shop):
     assert served(shop) == {}
 
 
+def test_a_record_marked_for_a_closer_look_is_only_approved_by_name(shop):
+    """The marks come from the acquisition, by way of the adapter. A person looks at each of these films."""
+    marked = {"snapshot": "fixture-1", "review": ["P921 Q1 a difficult subject", "P136 Q2 another"]}
+    records = film(1, provenance=marked), film(2), film(3, provenance={"snapshot": "fixture-1", "review": []})
+    reports = [shop.load(*records, approve="weekly").approval, approve(shop.engine, source="synthetic", basis="weekly"),
+               approve(shop.engine, source="synthetic", snapshot="fixture-1", basis="weekly")]
+    for report in reports:
+        assert [r.item_key for r in report.refused] == ["movie:synthetic:1"]
+        assert report.refused[0].reason == ("to be looked at first (P921 Q1 a difficult subject; P136 Q2 another); "
+                                            "name it to approve it")
+        assert set(served(shop)) == {"2", "3"}
+    assert approve(shop.engine, items=["movie:synthetic:1"], basis="looked at it").added == 1
+    assert set(served(shop)) == {"1", "2", "3"}
+    # That decision was about this version. It stays, and a new version is looked at again.
+    assert approve(shop.engine, source="synthetic", basis="weekly").unchanged == 3
+    shop.load(film(1, title="新版本", provenance=marked))
+    report = approve(shop.engine, source="synthetic", basis="weekly")
+    assert ([r.item_key for r in report.refused], served(shop)["1"]) == (["movie:synthetic:1"], "片1")
+
+
+@pytest.mark.parametrize("review", ["just a text", {"a": 1}, 7, True, [None], ["x" * 9000]])
+def test_a_mark_of_another_form_is_a_mark_as_well(shop, review):
+    shop.load(film(1, provenance={"snapshot": "fixture-1", "review": review}))
+    [refused] = approve(shop.engine, source="synthetic", basis="weekly").refused
+    assert "to be looked at first" in refused.reason and len(refused.reason) < 300 and served(shop) == {}
+
+
 INSERT = ("INSERT INTO media_items (item_key, domain, source, external_id, title, creators, provenance, schema_version) "
           "VALUES (:k, split_part(:k, ':', 1), split_part(:k, ':', 2), split_part(:k, ':', 3), 'x', "
           "CAST(:c AS jsonb), CAST(:p AS jsonb), 1)")

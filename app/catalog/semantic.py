@@ -113,7 +113,7 @@ class SemanticRetrieval:
                        [Match(items[row.item_key], row.similarity) for row in rows])
 
     def neighbours(self, space: EmbeddingSpace, items: Sequence[str], filters: dict[str, Any], *, limit: int,
-                   excluded: Collection[str] = (), revision: int | None = None,
+                   excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None,
                    approximate: Approximate | None = None) -> Neighbours:
         """What is similar to at least one of `items`: up to `limit` for each, and none of them themselves.
 
@@ -125,7 +125,7 @@ class SemanticRetrieval:
         if not 1 <= limit <= MAX_LIMIT:
             raise ValueError(f"limit must be from 1 to {MAX_LIMIT}")
         conditions = qualifying(wanted.domain, themes=wanted.themes, maximum=wanted.length_limit,
-                                excluded=[*excluded, *items], revision=revision)
+                                excluded=[*excluded, *items], avoided=avoided, revision=revision)
         names, vector = literal(list(items), ARRAY(Text)), media_embeddings.c
         # The filters are about what is looked for, not about what the user liked.
         usable = _approved(select(vector.embedding), space, wanted.domain,

@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from app.agent.lexicon import THEMES
+from app.agent.genres import MOVIE_GENRES
+from app.agent.lexicon import MARKS, THEMES
+from app.catalog.converted import LAST_DRAFT
 from app.catalog.media import to_media
 from app.catalog.presentations import PresentationRecord
 from app.catalog.records import MediaRecord, parse, parse_records
@@ -120,7 +122,14 @@ def test_what_the_module_allows_and_the_import_refuses(allowed, refused):
     assert imported(media(**refused).to_database_record()).reason in ("invalid", "research_only")
 
 
+def test_the_document_asks_for_a_vocabulary_that_the_check_accepts():
+    assert LAST_DRAFT == 3 and f"第 {LAST_DRAFT} 版 `ml/catalog_5000_vocabulary.json` 是 {len(MOVIE_GENRES)} 个类型的提案" in DOCUMENT
+    assert f"逐项签核后另存为第 {LAST_DRAFT + 1} 版" in DOCUMENT and "python -m app.catalog verify-converted" in DOCUMENT
+    assert "只用 `ml.catalog_5000 convert`" in DOCUMENT
+
+
 def test_the_documented_words_are_the_ones_the_assistant_knows():
-    words = re.search(r"^> (.+)$", DOCUMENT, re.MULTILINE)
-    assert tuple(words[1].split("、")) == THEMES
-    assert f"目前认识这 {len(THEMES)} 个" in DOCUMENT
+    themes, only_movies = (tuple(line.split("、")) for line in re.findall(r"^> (.+)$", DOCUMENT, re.MULTILINE))
+    assert themes == THEMES and only_movies == tuple(MARKS.values())
+    assert f"目前认识这 {len(THEMES)} 个" in DOCUMENT and f"电影另外认识 {len(MARKS)} 个" in DOCUMENT
+    assert f"首批的 {len(MOVIE_GENRES)} 个目标类型是：{'、'.join(MOVIE_GENRES)}。" in DOCUMENT

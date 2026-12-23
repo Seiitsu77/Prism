@@ -16,9 +16,9 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.agent import mood
+from app.agent import genres, mood
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.lexicon import DOMAIN, NAMED_DOMAIN, NUM, SWITCH, THEME, THEMES, TITLE
+from app.agent.lexicon import DOMAIN, MARKS, NAMED_DOMAIN, NUM, SWITCH, THEME, THEMES, TITLE
 from app.schemas import LIMIT_FIELD
 
 HELP = "我可以按频道、主题和长度推荐，也能记录反馈。比如“换成电影，两小时以内”或“第二个看过了”。"
@@ -27,6 +27,8 @@ NOT_RECORDED = "这次没有记录反馈。要记录的话请直接说，比如�
 NOT_CHANGED = "这次没有改动推荐条件。要调整的话请直接说，比如“换成电影”或“120分钟以内”。"
 WHICH_ACTION = "你想对这部作品做什么？可以说“第二个看过了”“收藏第一个”或“跳过第一个”。"
 WHICH_THEME = f"你想看什么主题？目前可以选：{'、'.join(THEMES)}。"
+WHICH_GENRE = f"你想看什么类型的电影？目前可以选：{'、'.join(genres.MOVIE_GENRES)}。"
+WHICH_TO_AVOID = f"目前可以排除这些电影类型：{'、'.join(genres.MOVIE_GENRES)}。请直接说，比如“不要恐怖片”。"
 
 _MENTION = re.compile(NAMED_DOMAIN)
 
@@ -86,6 +88,7 @@ _DROP_LIMIT = {
 }
 _DROP_ANY_LIMIT = re.compile(r"(?:不限|取消|去掉)长度|长度(?:不限|随意|都行|无所谓)")
 _LIMITS = (_EPISODES, _DURATION, *_DROP_LIMIT.values(), _DROP_ANY_LIMIT)
+_MARK = re.compile("|".join(MARKS))
 _SIGNALS = (_MENTION, _THEME_WORD, _THEME_LIKE, _KEEP_THEME, *_LIMITS)
 
 # Refusals. The lookaheads keep idioms and bounds: 不限, 不超过, 不到, 不错, 不太长, 不如.
@@ -137,8 +140,15 @@ class RuleIntentParser:
     def parse(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
         text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", message)).strip()
         try:
-            titles, text = _extract_titles(text, context.titles)
-            return _undo(text) or _feedback(text, titles) or _search(text, context)
+            on_movies = context.filters.domain == "movie"
+            titles, text = _extract_titles(text, context.titles, genres.WORDS if on_movies else frozenset(THEMES))
+            text = _MARK.sub("\ufffd", text)  # Nobody types these, but nobody may smuggle them in either.
+            if undo := _undo(text):
+                return undo
+            marked = genres.mark(text)
+            return (_feedback(marked if on_movies else text, titles, on_movies)
+                    or (_search(marked, context, True) if _is_about_movies(marked, context)
+                        else _search(text, context, False)))
         except _Ask as question:
             return ClarifyIntent(question=str(question))
 
@@ -171,9 +181,11 @@ def _undo(text: str) -> UndoIntent | None:
     return UndoIntent(action=named.pop() if named else None)
 
 
-def _feedback(text: str, titles: list[str]) -> FeedbackIntent | None:
+def _feedback(text: str, titles: list[str], on_movies: bool) -> FeedbackIntent | None:
     references = [_Reference(title=t) for t in titles] + _ordinals(text)
-    explicit = bool(references or _DEICTIC.search(text) or _MANY.search(text))
+    # "恐怖片都不想看" is about a genre, not about everything on screen.
+    whole_genre = on_movies and _THEME_WORD.search(text) and not re.search("[这那]", text)
+    explicit = bool(references or _DEICTIC.search(text) or _MANY.search(text) and not whole_genre)
     actions, unwatched = _actions(text), _NOT_WATCHED.search(text)
     if not actions and not unwatched:
         return None
@@ -220,14 +232,14 @@ def _actions(text: str) -> list[str]:
     return [name for name, cue in _ACTIONS.items() if cue.search(text)]
 
 
-def _extract_titles(text: str, on_screen: tuple[str, ...]) -> tuple[list[str], str]:
+def _extract_titles(text: str, on_screen: tuple[str, ...], words: frozenset[str]) -> tuple[list[str], str]:
     """Titles in the text, and the text with a placeholder where each one stood."""
     found = [t.strip() for t in re.findall(r"《([^》]+)》", text)]
     text = re.sub(r"《[^》]*》", TITLE, text)
     for title in sorted(set(on_screen), key=len, reverse=True):
         plain = unicodedata.normalize("NFKC", title)
         # A title that is also a theme word ("日常") only counts inside 《》.
-        if len(plain) > 1 and plain not in THEMES and plain in text:
+        if len(plain) > 1 and plain not in words and plain in text:
             found.append(plain)
             text = text.replace(plain, TITLE)
     return list(dict.fromkeys(found)), text
@@ -258,16 +270,37 @@ def _mentioned_domain(text: str) -> str | None:
     return names.pop() if len(names) == 1 else None
 
 
-def _search(text: str, context: IntentContext) -> SearchIntent:
-    wanted, refused = _split_wishes(text)
-    refused_themes, refused_domains = _refusals(refused)
+def _is_about_movies(marked: str, context: IntentContext) -> bool:
+    """Whether the message leads to movies, or stays with them. Only then does it get their genres."""
+    try:
+        domain = _target_domain(_split_wishes(marked, True, context.avoided).wanted)
+    except _Ask:
+        domain = _mentioned_domain(marked)
+    return (domain or context.filters.domain) == "movie"
+
+
+@dataclass(frozen=True)
+class _Wishes:
+    wanted: str
+    refused: str
+    allowed: frozenset[str] = frozenset()  # Genres that were ruled out, and may be shown again.
+
+
+def _search(text: str, context: IntentContext, movies: bool) -> SearchIntent:
+    """With `movies`, `text` is marked (see genres.py) and genres can be ruled out."""
+    wishes = _split_wishes(text, movies, context.avoided)
+    wanted, refused = wishes.wanted, wishes.refused
+    refused_themes, refused_domains = _refusals(refused, movies)
     domain = _target_domain(wanted)
     active = domain or context.filters.domain
     if domain is None and active in refused_domains:
         raise _Ask("你想换成动漫还是电影？")
+    avoidable = refused_themes & set(genres.MOVIE_GENRES) if movies else set()
+    themes = _themes(wanted, context.filters.themes, refused_themes, avoidable, movies)
     intent = SearchIntent(
         domain=domain,
-        themes=_themes(wanted, context.filters.themes, refused_themes),
+        themes=themes,
+        avoid=_avoided(text, wishes, context, avoidable, themes or ()) if movies else None,
         max_episodes=_limit(wanted, _EPISODES, lambda m: _number(m[1]), "集"),
         max_minutes=_limit(wanted, _DURATION, _minutes, "分钟"),
         drop_limit=_dropped_limit(wanted, active),
@@ -278,10 +311,25 @@ def _search(text: str, context: IntentContext) -> SearchIntent:
     return intent
 
 
-def _split_wishes(text: str) -> tuple[str, str]:
+def _avoided(text: str, wishes: _Wishes, context: IntentContext, refused: set[str], wanted: tuple[str, ...]
+             ) -> tuple[str, ...] | None:
+    """The full updated list of genres to leave out, or None when the message leaves it alone."""
+    # "不限主题" is about the themes that are asked for, and about these only if there are none.
+    everything = bool(_ANY_THEME.search(wishes.wanted) and context.avoided and not context.filters.themes)
+    # "去掉恐怖" only takes back the filter, if that is what there is.
+    refused = refused - (genres.dropped(text) & set(context.filters.themes))
+    if not (everything or refused or wishes.allowed or set(wanted) & set(context.avoided)):
+        return None
+    before = () if everything else context.avoided
+    again = wishes.allowed | set(wanted)
+    return tuple(g for g in genres.MOVIE_GENRES if g in refused or g in before and g not in again)
+
+
+def _split_wishes(text: str, movies: bool, avoided: tuple[str, ...] = ()) -> _Wishes:
     """What the user asks for and what they refuse, leaving out clauses that do neither."""
     wanted: list[str] = []
     refused: list[str] = []
+    allowed: set[str] = set()
     questioned = about_item = after_refusal = False
     for clause in mood.clauses(text):
         if _COMMAND.search(",".join(wanted)):
@@ -293,14 +341,21 @@ def _split_wishes(text: str) -> tuple[str, str]:
                 raise _Ask(NOT_CHANGED)
             questioned |= signal
             continue
+        if movies:
+            clause, again = genres.allowed(clause, avoided)
+            allowed |= again
+            clause = genres.rewrite(clause)
+            if genres.is_grumble(clause):
+                raise _Ask(WHICH_TO_AVOID)
+            signal = _has_signal(clause)
         if mood.is_dangling_refusal(clause) and not signal:
             raise _Ask(NOT_CHANGED)
         if _describes_item(clause):
             about_item = True
             continue
         if after_refusal and _BARE_THEMES.fullmatch(clause):
-            raise _Ask(WHICH_THEME)  # "不要恐怖 悬疑" may refuse both.
-        kept, dropped = _split_refusals(clause)
+            raise _Ask(WHICH_GENRE if movies else WHICH_THEME)  # "不要恐怖 悬疑" may refuse both.
+        kept, dropped = _split_refusals(clause, movies)
         wanted.append(kept)
         refused.append(dropped)
         after_refusal = bool(_THEME_WORD.search(dropped))
@@ -309,7 +364,7 @@ def _split_wishes(text: str) -> tuple[str, str]:
         raise _Ask(NOT_CHANGED)
     if about_item and not _has_signal(wish + ",".join(refused)):
         raise _Ask(WHICH_ACTION)
-    return wish, ",".join(refused)
+    return _Wishes(wish, ",".join(refused), frozenset(allowed))
 
 
 def _describes_item(clause: str) -> bool:
@@ -321,12 +376,17 @@ def _describes_item(clause: str) -> bool:
     return bool(_DEICTIC.search(clause) or {"watched", "save"} & set(_actions(clause)))
 
 
-def _split_refusals(clause: str) -> tuple[str, str]:
-    if _DOUBLE_REFUSAL.search(clause) or _BESIDES.search(clause):
+def _split_refusals(clause: str, movies: bool) -> tuple[str, str]:
+    if _DOUBLE_REFUSAL.search(clause) or _BESIDES.search(clause) or movies and genres.is_tolerated(clause):
         raise _Ask(NOT_CHANGED)
     wanted, refused, end = "", "", 0
     for match in _REFUSAL.finditer(clause):
         before, target = clause[end:match.start()], match["object"]
+        if movies and _THEME_WORD.search(before + target) and (
+                match[0].startswith("没") and "兴趣" not in match[0] and "意思" not in match[0]
+                or not _has_signal(target) and not genres.is_complete(target)):
+            # "我没让你推荐恐怖片" is a complaint, and "恐怖片不要太血腥" rules out something else than the genre.
+            raise _Ask(WHICH_TO_AVOID)
         if _has_signal(target):
             wanted += before
             refused += target + " "
@@ -338,12 +398,20 @@ def _split_refusals(clause: str) -> tuple[str, str]:
     return wanted + clause[end:], refused
 
 
-def _refusals(refused: str) -> tuple[set[str], set[str]]:
+def _refusals(refused: str, movies: bool) -> tuple[set[str], set[str]]:
     if any(p.search(refused) for p in _LIMITS):
         raise _Ask("你想怎么调整长度？可以说“120分钟以内”“12集以内”或“不限片长”。")
-    themes = set(_THEME_WORD.findall(refused))
+    themes = set(genres.named(refused))
     if not themes and _THEME_LIKE.search(refused):
-        raise _Ask(WHICH_THEME)
+        raise _Ask(WHICH_GENRE if movies else WHICH_THEME)
+    if movies:
+        if both := genres.compound(refused):
+            raise _Ask(f"你想排除{'、'.join(both)}中的哪一种？都不要的话，可以说“不要{'和'.join(both)}”。")
+        for part in re.split("[ ,]", refused):
+            if _THEME_WORD.search(part):
+                if {m.lastgroup for m in _MENTION.finditer(part)} - {"movie"}:
+                    raise _Ask(NOT_CHANGED)  # "不要恐怖动漫" says nothing about movies.
+                refused = refused.replace(part, " ")  # "不要恐怖电影" does not refuse movies.
     return themes, {m.lastgroup for m in _MENTION.finditer(refused)}
 
 
@@ -364,20 +432,21 @@ def _target_domain(text: str) -> str | None:
     return names.pop() if names else None
 
 
-def _themes(text: str, current: tuple[str, ...], refused: set[str]) -> tuple[str, ...] | None:
+def _themes(text: str, current: tuple[str, ...], refused: set[str], avoidable: set[str], movies: bool
+            ) -> tuple[str, ...] | None:
     """The full updated theme list, or None when the message leaves themes alone."""
-    if refused - set(current):
-        raise _Ask("目前还不能排除某个主题。你想看什么主题？")
+    if refused - set(current) - avoidable:
+        raise _Ask(WHICH_TO_AVOID if movies else "目前还不能排除某个主题。你想看什么主题？")
     if _ANY_THEME.search(text):
         return ()
-    wanted = tuple(dict.fromkeys(_THEME_WORD.findall(text)))
+    wanted = tuple(dict.fromkeys(genres.named(text)))
     if wanted:
         kept = current if _ADD_THEME.search(text) else ()
         return tuple(t for t in dict.fromkeys(kept + wanted) if t not in refused)
-    if refused:
+    if refused & set(current) or refused and not movies:
         return tuple(t for t in current if t not in refused)
     if _THEME_LIKE.search(_KEEP_THEME.sub(" ", text)):
-        raise _Ask(f"我还不认识这个主题。{WHICH_THEME}")
+        raise _Ask(f"我还不认识这个类型。{WHICH_GENRE}" if movies else f"我还不认识这个主题。{WHICH_THEME}")
     return None
 
 

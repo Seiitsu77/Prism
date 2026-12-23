@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.domains.ranking import features
-from sqlalchemy import ARRAY, Connection, Engine, Text, any_, func, insert, literal, select, text, update
+from sqlalchemy import ARRAY, Connection, Engine, Text, any_, exists, func, insert, literal, select, text, update
 
 from app.catalog.media import content_hash, to_media
 from app.catalog.permissions import NEEDS, Permissions
@@ -67,8 +67,9 @@ def approve(engine: Engine, *, basis: str, source: str | None = None, snapshot: 
     Every approval decides anew what the texts may be used for. By default neither for semantic
     search nor, with `allow_export`, by a program outside that computes vectors from them.
 
-    Items that cannot be served are refused one by one. So are items that were withdrawn earlier,
-    unless they are named in `items`: approving a whole source must not undo a takedown.
+    Items that cannot be served are refused one by one. So are items that were withdrawn earlier, and
+    those that their source marks for a closer look (`review` in the provenance), unless they are named
+    in `items`: approving a whole source must neither undo a takedown nor pass over such a mark.
 
     Raises NotPermitted, and approves nothing, if a source may not be used in the way that is asked for.
     """
@@ -106,6 +107,10 @@ def approve_in(db: Connection, *, basis: str, source: str | None = None, snapsho
             if (row.served_record, row.served_fields, row.served_hash, row.served_export) == (
                     row.record, fields, entry["semantic_hash"], allow_export):
                 unchanged += 1
+                continue
+            if not restore and (marks := (row.record["provenance"] or {}).get("review")):
+                reasons = "; ".join(map(str, marks)) if isinstance(marks, list) else str(marks)
+                refused.append(Refused(row.item_key, f"to be looked at first ({reasons[:200]}); name it to approve it"))
                 continue
             entries.append(entry)
             if row.served_record is not None:
@@ -155,6 +160,23 @@ def withdraw(engine: Engine, *, basis: str, source: str | None = None,
             return WithdrawalReport(current, 0)
         revision = _new_revision(db, current + 1, "withdraw", basis)
         return WithdrawalReport(revision, _close(db, revision, *selected))
+
+
+def withdrawn_in(engine: Engine, revision: int) -> list[str]:
+    """What this withdrawal stopped serving and nobody has approved since. Approving these by name undoes it.
+
+    Items that were withdrawn at another time are not among them, so an earlier takedown stays one.
+    """
+    entry, later = catalog_entries.c, catalog_entries.alias("later")
+    with engine.begin() as db:
+        found = list(db.scalars(select(entry.item_key).join(
+            catalog_revisions, catalog_revisions.c.revision == entry.to_revision).where(
+            entry.to_revision == revision, catalog_revisions.c.action == "withdraw",
+            ~exists().where(later.c.item_key == entry.item_key, later.c.from_revision > revision),
+        ).order_by(entry.item_key)))
+    if not found:
+        raise ValueError(f"revision {revision} withdrew nothing that is still withdrawn")
+    return found
 
 
 def overview(engine: Engine) -> dict[str, Any]:

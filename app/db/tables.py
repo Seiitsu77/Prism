@@ -77,6 +77,8 @@ recommendation_snapshots = Table(
     Column("state_version", Integer, nullable=False),
     Column("filters", JSONB, nullable=False),
     Column("item_limit", Integer, nullable=False),
+    # Genres that movies are not to have. Not among the filters, because those are the client's.
+    _labels("avoided"),
     # What ranked it. Null means unknown, or for the catalogue: the one that comes with the engine.
     Column("engine", Text, nullable=False),
     Column("model_version", Text),

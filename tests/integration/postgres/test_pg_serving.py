@@ -111,6 +111,23 @@ def test_themes_genres_and_tags_match_alike(open_shop):
 LABELS = ["悬疑", "科幻", "Café  noir", "Cafe\u0301 noir", "ｆｕｌｌ", "full", "A", "a", "a b", "a\u00a0b", "Å", "\u212b", "x" * 200]
 
 
+def test_a_genre_that_is_ruled_out_is_in_no_list(shop, open_shop, browser):
+    labelled = [work("m1", genres=["恐怖"]), work("m2", themes=["恐怖"]), work("m3", tags=["恐怖"]),
+                work("m4", genres=["喜剧", "恐怖"]), work("m5", genres=["喜剧"]), work("m6", genres=["剧情"]), work("m7"),
+                work("a1", genres=["恐怖"])]
+    api = open_shop(*labelled)
+    assert titles(api.recommend(MOVIES)) == [f"m{n}" for n in range(1, 8)]
+    # Nothing is known about m7, so it may be a horror film. An unknown length does not qualify either.
+    assert titles(api.chat("不要恐怖片")) == ["m5", "m6"]
+    assert titles(api.chat("想看喜剧")) == ["m5"]
+    assert titles(api.recommend(ANIME)) == ["a1"]
+    # It is kept with the session, so another process knows it too.
+    api = browser(shop.boot(), api)
+    assert titles(api.recommend(MOVIES)) == ["m5", "m6"]
+    assert titles(api.chat("取消排除")) == [f"m{n}" for n in range(1, 8)]
+    assert [row.avoided for row in snapshots(shop)] == [[], *[["恐怖"]] * 4, []]
+
+
 def random_record(rng, number):
     domain = rng.choice(["anime", "movie"])
     return {
@@ -222,14 +239,15 @@ def snapshots(shop):
 def test_what_is_recorded_is_enough_to_compute_every_list_again(shop, open_shop):
     from app.storage.postgres import _active
     clock = Clock()
-    api = open_shop(work("m1", tags=["悬疑"]), work("m2", tags=["悬疑"]), work("m3"), work("a1"), clock=clock)
+    api = open_shop(work("m1", tags=["悬疑"]), work("m2", tags=["悬疑"]), work("m3", tags=["恐怖"]), work("a1"),
+                    clock=clock)
     steps = [
         lambda: api.recommend(MOVIES), lambda: api.feedback("skip", "movie:synthetic:1", event_id="s"),
         lambda: shop.publish(work("m2", title="改名", tags=["悬疑"], quality_prior=1), work("m4", tags=["悬疑"])),
         lambda: api.chat("想看悬疑类电影"), lambda: api.feedback("watched", "movie:synthetic:4", event_id="w"),
         lambda: withdraw(shop.engine, items=["movie:synthetic:2"], basis="b"),
         lambda: api.recommend(MOVIES, limit=1), lambda: api.undo("w"), lambda: api.recommend(ANIME),
-        lambda: api.recommend(MOVIES),
+        lambda: api.recommend(MOVIES), lambda: api.chat("不要恐怖片"),
     ]
     for step in steps:
         clock.now += timedelta(hours=5)  # The skip runs out in the middle.
@@ -237,7 +255,7 @@ def test_what_is_recorded_is_enough_to_compute_every_list_again(shop, open_shop)
     shop.publish(*(work(f"m{n}", quality_prior=1) for n in (1, 3, 5, 6, 7)), work("a1", title="改名"))
 
     recorded = snapshots(shop)
-    assert [r.catalog_revision for r in recorded] == [1, 1, 2, 2, 3, 3, 3, 3]
+    assert [r.catalog_revision for r in recorded] == [1, 1, 2, 2, 3, 3, 3, 3, 3]
     assert {(r.engine, r.model_version, r.config_revision) for r in recorded} == {
         ("domains", MODEL_VERSION, "skip_ttl_seconds=86400")}
     engine = CatalogEngine(shop.catalog())
@@ -246,7 +264,8 @@ def test_what_is_recorded_is_enough_to_compute_every_list_again(shop, open_shop)
         with shop.engine.begin() as db:
             active = _active(db, row.session_id, row.state_version)
         excluded = Exclusions(ttl).keys(row.filters["domain"], active, row.ranked_at)
-        again = engine(filters=row.filters, limit=row.item_limit, excluded=excluded, revision=row.catalog_revision)
+        again = engine(filters=row.filters, limit=row.item_limit, excluded=excluded,
+                       avoided=tuple(row.avoided), revision=row.catalog_revision)
         assert again.items == row.items and again.catalog_revision == row.catalog_revision
     assert len({json.dumps(r.items) for r in recorded}) >= 6  # The lists did differ from step to step.
 

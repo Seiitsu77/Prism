@@ -45,7 +45,7 @@ class Agent:
         """`domain` is the page the user is on and `seen` the snapshot they were looking at."""
         filters = switch_domain(state.current.filters, domain)
         items = seen.items if seen else ()
-        intent = self._parse(message, IntentContext(filters, tuple(i.title for i in items)))
+        intent = self._parse(message, IntentContext(filters, tuple(i.title for i in items), state.current.avoided))
         context = ToolContext(state, filters)
         try:
             if isinstance(intent, ClarifyIntent):
@@ -67,16 +67,18 @@ class Agent:
             raise ModelUnavailable() from None
 
     def _search(self, context: ToolContext, intent: SearchIntent) -> Turn:
+        current = context.state.current
         proposal = self._toolbox.run("recommend", context, filters=_apply(context.filters, intent),
-                                     limit=context.state.current.limit)
-        return Turn(replies.found(proposal.filters, proposal.items), proposal)
+                                     limit=current.limit,
+                                     avoided=current.avoided if intent.avoid is None else intent.avoid)
+        return Turn(replies.found(proposal.filters, proposal.items, proposal.avoided), proposal)
 
     def _record(self, context: ToolContext, intent: FeedbackIntent, seen: Snapshot | None) -> Turn:
         item = _resolve(intent, seen.items if seen else ())
         proposal = self._toolbox.run("record_feedback", context, event_id=self._new_id("e"),
                                      action=intent.action, item_key=item.item_key, title=item.title,
                                      snapshot_id=seen.snapshot_id)
-        return Turn(replies.recorded(intent.action, proposal.filters, proposal.items), proposal)
+        return Turn(replies.recorded(intent.action, proposal.filters, proposal.items, proposal.avoided), proposal)
 
     def _undo(self, context: ToolContext, intent: UndoIntent) -> Turn:
         active = context.state.active
@@ -87,7 +89,7 @@ class Agent:
             raise _Clarify(f"最近一次反馈是“{name}”。要撤销它的话，请直接说“撤销”。")
         proposal = self._toolbox.run("undo_feedback", context, event_id=self._new_id("e"),
                                      target_event_id=active[-1].event_id)
-        return Turn(replies.recorded("undo", proposal.filters, proposal.items), proposal)
+        return Turn(replies.recorded("undo", proposal.filters, proposal.items, proposal.avoided), proposal)
 
 
 def switch_domain(filters: AnyFilters, domain: str) -> AnyFilters:

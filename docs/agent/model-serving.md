@@ -1,6 +1,6 @@
 # 推荐服务
 
-更新于 2026-12-22，分支 `feature/agent-backend`。
+更新于 2026-12-23，分支 `feature/agent-backend`。
 
 推荐可以来自 PostgreSQL 里**经过审核的作品目录**。排序仍由推荐模块的 `backend.domains.recommend_from` 完成，后端只负责准备候选、记录版本和处理故障。
 
@@ -48,13 +48,16 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 | 审核指定作品 | `approve --item movie:synthetic:101 --basis "…"` |
 | 导入并同时审核 | `import .\records.jsonl --approve "…"` |
 | 撤下 | `withdraw --item movie:synthetic:101 --basis "…"` 或 `withdraw --source …` |
+| 撤销一次撤下 | `approve --withdrawn-in 7 --basis "…"`，7 是那次 `withdraw` 输出的 `revision` |
 | 查看导入数、在用数和当前版本 | `catalog` |
 
 命令都输出 JSON。有记录被拒绝时退出码为 1。
 
 更新已审核的作品时，建议用 `import --approve`：导入和审核在同一个事务里，要么全部生效，要么全部不生效。
 
-**撤下的作品不会被批量审核带回来。** 按来源审核或 `import --approve` 遇到撤下过的作品会拒绝，需要用 `--item` 点名恢复。
+**撤下的作品不会被批量审核带回来。** 按来源审核或 `import --approve` 遇到撤下过的作品会拒绝，需要用 `--item` 点名恢复。整批撤下之后要恢复时，用 `--withdrawn-in` 指明是哪一次撤下：只恢复那一次的作品，在别的时候单独撤下的不受影响。
+
+**带复核标记的作品也不会随批量审核上线。** 记录的 `provenance.review` 有内容时，例如[取数时发现的敏感题材](wikidata-acquisition.md#色情片和敏感题材)，结果里会列出原因，要由人看过再用 `--item` 点名。内容更新后需要重新点名，在那之前继续使用上次审核过的版本。
 
 ### 彻底删除
 
@@ -106,7 +109,7 @@ COMMIT;
 3. 把全部候选交给 `recommend_from`，由它复查条件、匹配主题、打分和排序。
 4. 后端按契约检查结果，再写入快照。
 
-SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了少读数据，推荐模块会全部重查一遍。主题按推荐模块的 `clean` 规范化后，与 `labels` 精确匹配。
+SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了少读数据，推荐模块会全部重查一遍。用户[排除的电影类型](movie-genres.md#哪些电影会被去掉)也在这里去掉，推荐模块不知道这一项。主题按推荐模块的 `clean` 规范化后，与 `labels` 精确匹配。
 
 **打分前不截断候选。** 按 `quality_prior` 取前若干条会更快，但等于在 SQL 里重写一遍排序，换了打分策略就会出错。
 

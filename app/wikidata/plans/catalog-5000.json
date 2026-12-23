@@ -1,0 +1,16 @@
+{
+  "about": "The first catalogue, decided on 2026-12-22, and the rule for 3-9 pages on 2026-12-23. docs/agent/catalog-5000-plan.md explains it. That a film is released is checked for every group.",
+  "uniform_percent": 50,
+  "cap_percent": 80,
+  "groups": [
+    {"pages": "30-", "films": 2000},
+    {"pages": "10-29", "films": 2500},
+    {"pages": "3-9", "films": 500, "eligibility": {
+      "decided": true,
+      "all_of": ["P577"],
+      "any_of": [["P136", "P921"]],
+      "at_least": 5,
+      "of": ["P136", "P921", "P57", "P272", "P161", "P179", "P577", "P2047", "P364"]
+    }}
+  ]
+}
