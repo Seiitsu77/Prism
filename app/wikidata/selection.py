@@ -241,11 +241,18 @@ def why_not(entity: dict[str, Any], selection: Selection, stratum: Stratum, excl
         return "no_chinese_label"
 
     def has(name: str) -> bool:
-        return next(values(entity, name), None) is not None
+        return any(map(_is_usable, values(entity, name)))
 
     if not all(map(has, selection.require_properties)):
         return "lacks_a_required_property"
     return None if stratum.eligibility is None or stratum.eligibility.met(has) else "not_eligible"
+
+
+def _is_usable(value: Any) -> bool:
+    """What refers to an entry has to say which one. Of everything else it is enough that there is a value."""
+    if isinstance(value, dict) and value.keys() & {"entity-type", "id"}:
+        return isinstance(value.get("id"), str) and re.fullmatch(r"Q[1-9][0-9]*", value["id"]) is not None
+    return value is not None
 
 
 def has_chinese_label(entity: dict[str, Any]) -> bool:

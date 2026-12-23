@@ -226,13 +226,12 @@ def test_a_plan_decides_alone_how_many_films_of_which_kind(run, known, plan, tmp
     assert "Leave out --count, --visibility and --previous" in code and known.asked == []
 
 
-def test_the_plan_of_the_first_catalogue_cannot_be_used_before_its_rule_is_decided(run, world, today, tmp_path):
-    """Once it is, change this together with docs/agent/catalog-5000-plan.md."""
-    args = ("acquire", tmp_path / "films.jsonl", "--plan", "app/wikidata/plans/catalog-5000.json", *CONTACT)
-    code, shown, _ = run(*args, "--dry-run")
-    assert (code, shown["undecided_rules"], shown["selection"]["count"], len(shown["strata"])) == (0, ["3-9 pages"], 5000, 24)
+def test_the_dry_run_of_the_first_catalogue(run, world, today, tmp_path):
+    """Change this together with docs/agent/catalog-5000-plan.md."""
+    code, shown, _ = run("acquire", tmp_path / "films.jsonl", "--plan", "app/wikidata/plans/catalog-5000.json", *CONTACT, "--dry-run")
+    assert (code, shown["undecided_rules"], shown["selection"]["count"], len(shown["strata"])) == (0, [], 5000, 24)
     assert shown["at_least_requests"]["query.wikidata.org"] == 9 and shown["at_least_requests"]["www.wikidata.org"] == 101
-    assert "is only a proposal" in run(*args)[0] and world.asked == []
+    assert world.asked == [] and list(tmp_path.iterdir()) == []
 
 
 def test_a_plan_that_cannot_be_read_is_named(run, world, tmp_path):

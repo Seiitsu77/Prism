@@ -13,14 +13,15 @@ import pytest
 
 from app.wikidata import pipeline
 from app.wikidata.client import Answer, Stopped
-from app.wikidata.groups import Eligibility, Group, allocate, read_plan, weights
+from app.wikidata.groups import Eligibility, Group, Plan, allocate, read_plan, weights
 from app.wikidata.pipeline import Paths, verify
-from app.wikidata.selection import Selection
+from app.wikidata.selection import Selection, why_not
 from tests.integration.wikidata.conftest import (
     PORNOGRAPHIC,
     UNDECIDED,
     FakeWikidata,
     claim,
+    day,
     entry,
     film,
     item,
@@ -391,9 +392,58 @@ def test_a_run_cannot_be_resumed_with_another_plan(busy, output, change):
 
 def test_the_plan_for_the_first_catalogue():
     plan = read_plan(PLAN)
-    assert [(group.pages, group.films) for group in plan.groups] == [((30, None), 2000), ((10, 29), 2500), ((3, 9), 500)]
-    assert (plan.uniform_percent, plan.cap_percent) == (50, 80)
-    assert [group.eligibility is None for group in plan.groups] == [True, True, False]
+    rule = Eligibility(all_of=("P577",), any_of=(("P136", "P921"),), at_least=5,
+                       of=("P136", "P921", "P57", "P272", "P161", "P179", "P577", "P2047", "P364"))
+    assert plan == Plan((Group((30, None), 2000), Group((10, 29), 2500), Group((3, 9), 500, rule)), 50, 80, undecided=())
+
+
+NINE = {"P136": item("Q71001"), "P921": item("Q71001"), "P57": item("Q3"), "P272": item("Q3"), "P161": item("Q3"),
+        "P179": item("Q3"), "P577": day("1995-05-05"), "P2047": length(90), "P364": item("Q3")}
+
+
+def is_eligible(claims, rule=read_plan(PLAN).groups[2].eligibility):
+    """In the group of 3 to 9 pages, as decided."""
+    chosen = selection((Group((3, 9), 1, rule),))
+    one = entry("Q5", {"en": "x"}, [claim("P31", item("Q11424")), *claims], sitelinks=links("awiki", "bwiki", "cwiki"))
+    problem = why_not(one, chosen, chosen.strata()[1], (), (), ())
+    assert problem in (None, "not_eligible", "not_known_to_be_released")
+    return problem is None
+
+
+def test_what_was_decided_about_every_combination_of_the_nine_statements():
+    for number in range(1 << len(NINE)):
+        has = {name for n, name in enumerate(NINE) if number >> n & 1}
+        assert is_eligible([claim(name, NINE[name]) for name in has]) == ("P577" in has and bool(has & {"P136", "P921"}) and len(has) >= 5)
+
+
+@pytest.mark.parametrize("name", list(NINE))
+@pytest.mark.parametrize("useless", [
+    lambda name: [], lambda name: [claim(name, None)], lambda name: [claim(name, NINE[name], rank="deprecated")],
+    lambda name: [claim(name, NINE[name]), claim(name, None, rank="preferred")]], ids=["none", "unknown", "wrong", "unknown is preferred"])
+def test_only_a_known_value_counts(name, useless):
+    """With a genre and four others, each of the five is needed."""
+    five = list(dict.fromkeys(["P577", "P136", name, "P57", "P272", "P2047"]))[:5]
+    assert is_eligible([claim(other, NINE[other]) for other in five])
+    assert not is_eligible([one for other in five for one in (useless(name) if other == name else [claim(other, NINE[other])])])
+
+
+@pytest.mark.parametrize("value", [{"entity-type": "item", "id": "71001"}, {"entity-type": "item", "id": "Q0"}, {"entity-type": "item"},
+                                   {"entity-type": "item", "id": None}, {"entity-type": "property", "id": "P31"}, {"id": "Q71001\n"}])
+def test_an_id_that_is_none_does_not_count(value):
+    others = [claim(name, NINE[name]) for name in ("P577", "P57", "P272", "P161", "P2047")]
+    assert is_eligible([*others, claim("P136", NINE["P136"])])
+    assert not is_eligible([*others, claim("P136", ("wikibase-item", {"type": "wikibase-entityid", "value": value}))])
+
+
+@pytest.mark.parametrize("released, precision, expected", [
+    ("2027-01-15", 11, True), ("2027-01-16", 11, False), ("2026-12-00", 10, True), ("2027-01-00", 10, False), ("2026-00-00", 9, True),
+    ("2027-00-00", 9, False), ("1990-00-00", 8, False)])
+def test_a_date_counts_only_if_the_film_is_certainly_released(released, precision, expected):
+    """The run is of 2027-01-15."""
+    chosen = selection((Group((3, 9), 1, read_plan(PLAN).groups[2].eligibility),), years=((1980, 2027),))
+    one = entry("Q5", {"en": "x"}, [claim("P31", item("Q11424")), *(claim(name, day(released, precision) if name == "P577" else NINE[name])
+                                                                  for name in NINE)], sitelinks=links("awiki", "bwiki", "cwiki"))
+    assert (why_not(one, chosen, chosen.strata()[0], (), (), ()) is None) is expected
 
 
 @pytest.mark.parametrize("decided, undecided", [(True, ()), (False, ((3, 9),)), (None, ((3, 9),)), ("true", ((3, 9),)), (1, ((3, 9),))])

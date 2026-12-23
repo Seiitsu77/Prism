@@ -63,7 +63,7 @@ class World:
         low = self.films[n - FIRST][0]
         return low + zlib.crc32(b"pages %d" % n) % (MOST_PAGES[low] - low + 1)
 
-    @lru_cache(2000)  # noqa: B019 - there is one world per process
+    @lru_cache(100)  # noqa: B019 - there is one world per process
     def film(self, n):
         low, draw = self.films[n - FIRST][0], random.Random(n)
         known, claims = low >= 10, []
@@ -207,15 +207,10 @@ def size(path):
 def scenario(name, folder):
     """Prints what came of it."""
     folder.mkdir()
-    plan = json.loads(PLAN.read_bytes())
-    for group in plan["groups"]:
-        if "eligibility" in group:
-            group["eligibility"]["decided"] = True  # Only in this copy.
-    (folder / "plan.json").write_text(json.dumps(plan), "utf-8")
     server = Server(World({**CANDIDATES, 30: TOO_FEW} if name == "scarce" else CANDIDATES), faulty=name == "broken")
     output = folder / "films.jsonl"
     paths = pipeline.Paths(output, groups=True)
-    args = [sys.executable, "-m", __spec__.name, "acquire", str(server.server_port), "acquire", str(output), "--plan", str(folder / "plan.json"),
+    args = [sys.executable, "-m", __spec__.name, "acquire", str(server.server_port), "acquire", str(output), "--plan", str(PLAN),
             "--seed", "catalog-5000", "--contact", "https://prism.test/contact", "--snapshot", "wikidata-simulated"]
     seen, unfinished = server.seen, paths.unfinished
     kills = {"in the first query": lambda: seen["requests"] >= 2, "between the queries": lambda: seen["queries"] >= 9,
@@ -243,9 +238,8 @@ def scenario(name, folder):
         raise SystemExit(f"{name}: exit code {process.returncode}\n{process.stderr[-3000:]}")
     manifest = pipeline.verify(output)
     review, report, requests = pipeline.verify(paths.review.output), manifest["report"], manifest["requests"]
-    ids = [{row["item_id"] for row in map(json.loads, path.open(encoding="utf-8"))} for path in (output, paths.review.output)]
-    if ids[0] & ids[1] or paths.checkpoint.exists() or any(one["films"] * 100 > one["candidates"] * 80 for one in report["strata"].values()):
-        raise SystemExit(f"{name}: a film is in both files, the checkpoint is still there, or a stratum gave more than it may")
+    if problems := [*examine(output, paths.review.output, report["strata"]), *(["the checkpoint is still there"] if paths.checkpoint.exists() else [])]:
+        raise SystemExit(f"{name}: {', '.join(problems)}")
     print(json.dumps({name: {
         "films": manifest["films"], "for_review": review["films"], "shortages": report["shortages"], "candidates": report["candidates"],
         "fetched": report["fetched"], "rejected": report["rejected"], "quotas_met": sum(s["films"] == s["quota"] for s in report["strata"].values()),
@@ -254,6 +248,47 @@ def scenario(name, folder):
             "download": requests["bytes"] // 10**6, "files": (manifest["bytes"] + review["bytes"]) // 10**6, "most_on_disk": most[0] // 10**6,
             "most_memory": int(re.search(r"peak memory: (\d+)", process.stderr)[1])},
         "seconds_of_the_last_process": round(time.monotonic() - started)}}, ensure_ascii=False, indent=1))
+
+
+def examine(output, review, strata):
+    """What is wrong with the two files. It says on its own what was decided, and uses neither the plan nor the
+    program, so that a mistake in either of them shows."""
+    problems, ids, cells = set(), [], Counter()
+    for path, aside in ((output, False), (review, True)):
+        with path.open(encoding="utf-8") as lines:
+            for row in map(json.loads, lines):
+                claims, pages = row["entity"]["claims"], len(row["entity"]["sitelinks"])
+                known = {name for name, some in claims.items() if any(c["mainsnak"]["snaktype"] == "value" and c["rank"] != "deprecated" for c in some)}
+                named = people(claims, "P31", "P136", "P921")
+                group = "30+" if pages >= 30 else "10-29" if pages >= 10 else "3-9"
+                decade = int(claims["P577"][0]["mainsnak"]["datavalue"]["value"]["time"][1:4]) * 10
+                ids.append(row["item_id"])
+                for problem, wrong in (
+                    ("a film has too few pages", pages < 3),
+                    ("a little-known film lacks what it needs", group == "3-9" and not (
+                        "P577" in known and known & {"P136", "P921"}
+                        and len(known & {"P136", "P921", "P57", "P272", "P161", "P179", "P577", "P2047", "P364"}) >= 5)),
+                    ("a film that should be left out is there", bool(named & {*UNDECIDED, "Q900092"})),
+                    ("a film is in the wrong file", (f"Q{SENSITIVE}" in named) != aside or ("review" in row["provenance"]) != aside),
+                    # Somebody may also have directed the film, and is named for that.
+                    ("the name of somebody in the cast was fetched", bool(
+                        (people(claims, "P161") - people(claims, "P57", "P272")) & row["referenced"].keys())),
+                ):
+                    if wrong:
+                        problems.add(problem)
+                if not aside:
+                    cells[f"{group} pages, {decade}-{min(decade + 9, 2026)}"] += 1
+    if len(ids) != len(set(ids)):
+        problems.add("a film is there twice")
+    if cells != {name: one["films"] for name, one in strata.items()}:
+        problems.add("the manifest counts other films than there are")
+    if any(one["films"] * 100 > one["candidates"] * 80 for one in strata.values()):
+        problems.add("a stratum gave more than it may")
+    return sorted(problems)
+
+
+def people(claims, *names):
+    return {c["mainsnak"]["datavalue"]["value"]["id"] for name in names for c in claims.get(name, ())}
 
 
 def same_films(one, other):
