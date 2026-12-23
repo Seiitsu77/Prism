@@ -12,18 +12,24 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Tag,
 } from 'lucide-react';
 import type { Domain, Item, PrismApiError } from '../types/contract';
 import type { MetadataProvider } from '../types/presentation';
+import { MOVIE_TARGET_GENRES } from '../constants/catalog';
 import { uniqueTags } from '../presentation/mediaMetadata';
 import { ItemArtwork } from './ItemArtwork';
 import { describeError, type RequestErrorSource } from './DashboardView';
 
-export type OnboardingStep = 'domain' | 'preferences';
+export type OnboardingStep = 'domain' | 'genres' | 'preferences';
+
+const TARGET_LIKE_GOAL = 3;
 
 interface OnboardingFlowProps {
   step: OnboardingStep;
   selectedDomain: Domain;
+  selectedGenres?: readonly string[];
+  activeSeedGenres?: readonly string[];
   items: Item[];
   snapshotId: string | null;
   likedKeys: string[];
@@ -34,8 +40,11 @@ interface OnboardingFlowProps {
   canRetry?: boolean;
   metadataProvider: MetadataProvider | null;
   onChooseDomain: (domain: Domain) => void;
+  onToggleGenre?: (genre: string) => void;
+  onDiscoverWithGenres?: (genres: string[]) => void;
   onLikeItem: (item: Item) => void;
   onBackToDomain: () => void;
+  onBackToGenres?: () => void;
   onRetryDiscover: () => void;
   onRetry?: () => void;
   onRefreshSession?: () => void;
@@ -48,6 +57,8 @@ interface OnboardingFlowProps {
 export function OnboardingFlow({
   step,
   selectedDomain,
+  selectedGenres = [],
+  activeSeedGenres = [],
   items,
   snapshotId,
   likedKeys,
@@ -58,8 +69,11 @@ export function OnboardingFlow({
   canRetry = false,
   metadataProvider,
   onChooseDomain,
+  onToggleGenre,
+  onDiscoverWithGenres,
   onLikeItem,
   onBackToDomain,
+  onBackToGenres,
   onRetryDiscover,
   onRetry,
   onRefreshSession,
@@ -78,6 +92,10 @@ export function OnboardingFlow({
   const queueBusy = submittingItemKeys.size > 0;
   const errorMeta = error ? describeError(error, errorSource) : null;
 
+  const progressState: 'empty' | 'partial' | 'ready' =
+    likedCount === 0 ? 'empty' : likedCount >= TARGET_LIKE_GOAL ? 'ready' : 'partial';
+  const progressPercent = Math.min(100, Math.round((likedCount / TARGET_LIKE_GOAL) * 100));
+
   if (step === 'domain') {
     return (
       <section
@@ -87,7 +105,7 @@ export function OnboardingFlow({
         data-step="domain"
       >
         <div className="onboarding-top">
-          <span className="onboarding-step-pill mono-num">STEP 1 / 2</span>
+          <span className="onboarding-step-pill mono-num">STEP 1 / 2+</span>
           <button
             type="button"
             className="onboarding-skip-link"
@@ -135,7 +153,7 @@ export function OnboardingFlow({
             </div>
             <div className="onboarding-domain-text">
               <span className="onboarding-domain-name">电影 · Movie</span>
-              <span className="onboarding-domain-meta">按类型、上映年份与片长筛选影院片单</span>
+              <span className="onboarding-domain-meta">先选感兴趣的类型（可选），再挑几部喜欢的影片</span>
             </div>
             <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
           </button>
@@ -158,6 +176,102 @@ export function OnboardingFlow({
     );
   }
 
+  if (step === 'genres') {
+    return (
+      <section
+        className="onboarding-card onboarding-card--wide"
+        aria-label="选择感兴趣的电影类型"
+        data-testid="onboarding-flow"
+        data-step="genres"
+      >
+        <div className="onboarding-top">
+          <div className="onboarding-top-left">
+            <button
+              type="button"
+              className="onboarding-skip-link"
+              disabled={loading}
+              onClick={onBackToDomain}
+              data-testid="onboarding-back-domain-btn"
+            >
+              <ArrowLeft size={13} />
+              <span>重选频道</span>
+            </button>
+            <span className="onboarding-step-pill mono-num">STEP 2 / 3</span>
+          </div>
+          <button
+            type="button"
+            className="onboarding-skip-link"
+            disabled={loading}
+            onClick={onSkip}
+            data-testid="onboarding-skip-btn"
+          >
+            跳过引导
+          </button>
+        </div>
+
+        <div className="onboarding-copy">
+          <h2 className="onboarding-title">你平时更常看哪类电影？（可多选）</h2>
+          <p className="onboarding-desc">
+            这里的选择<strong>仅用于寻找首批候选电影</strong>，不会自动写入你的长期喜欢记录。
+            只有你在下一步真实点击「喜欢」的影片，才会成为明确偏好。
+          </p>
+        </div>
+
+        <div
+          className="onboarding-genre-grid"
+          role="group"
+          aria-label="电影初始化类型选择"
+          data-testid="onboarding-genre-grid"
+        >
+          {MOVIE_TARGET_GENRES.map((genre) => {
+            const selected = selectedGenres.includes(genre);
+            return (
+              <button
+                key={genre}
+                type="button"
+                className={`filter-chip onboarding-genre-chip ${selected ? 'is-selected' : ''}`}
+                aria-pressed={selected}
+                disabled={loading}
+                data-testid={`onboarding-genre-${genre}`}
+                onClick={() => onToggleGenre?.(genre)}
+              >
+                <Tag size={11} aria-hidden="true" />
+                <span>{genre}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="onboarding-footer onboarding-footer--actions">
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={loading}
+            data-testid="onboarding-unsure-genres-btn"
+            onClick={() => onDiscoverWithGenres?.([])}
+          >
+            <span>不确定口味，直接看看</span>
+          </button>
+
+          <button
+            type="button"
+            className="accent-btn"
+            disabled={loading}
+            data-testid="onboarding-fetch-movies-btn"
+            onClick={() => onDiscoverWithGenres?.([...selectedGenres])}
+          >
+            <span>
+              {selectedGenres.length > 0
+                ? `找候选电影（已选 ${selectedGenres.length} 类）`
+                : '获取首批候选电影'}
+            </span>
+            <ArrowRight size={14} />
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       className="onboarding-card onboarding-card--wide"
@@ -167,16 +281,32 @@ export function OnboardingFlow({
     >
       <div className="onboarding-top">
         <div className="onboarding-top-left">
-          <button
-            type="button"
-            className="onboarding-skip-link"
-            disabled={loading || queueBusy}
-            onClick={onBackToDomain}
-          >
-            <ArrowLeft size={13} />
-            <span>重选频道</span>
-          </button>
-          <span className="onboarding-step-pill mono-num">STEP 2 / 2</span>
+          {!isAnime && onBackToGenres ? (
+            <button
+              type="button"
+              className="onboarding-skip-link"
+              disabled={loading || queueBusy}
+              onClick={onBackToGenres}
+              data-testid="onboarding-back-genres-btn"
+            >
+              <ArrowLeft size={13} />
+              <span>重选类型</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="onboarding-skip-link"
+              disabled={loading || queueBusy}
+              onClick={onBackToDomain}
+              data-testid="onboarding-back-domain-btn"
+            >
+              <ArrowLeft size={13} />
+              <span>重选频道</span>
+            </button>
+          )}
+          <span className="onboarding-step-pill mono-num">
+            {isAnime ? 'STEP 2 / 2' : 'STEP 3 / 3'}
+          </span>
         </div>
         <button
           type="button"
@@ -191,17 +321,55 @@ export function OnboardingFlow({
 
       <div className="onboarding-copy">
         <h2 className="onboarding-title">
-          挑几部感兴趣的{isAnime ? '动漫' : '电影'}（可选）
+          挑几部真正喜欢的{isAnime ? '动漫' : '电影'}（可选）
         </h2>
         <p className="onboarding-desc">
-          点击「喜欢」会按顺序同步到当前会话记录，也可不选择任何作品直接进入发现空间。
+          鼓励挑选约 <strong>{TARGET_LIKE_GOAL} 部</strong>喜欢的作品作为起步参考，但非强制。
+          每次点击「喜欢」会按顺序同步至当前会话，完成后将为你返回常规推荐。
         </p>
       </div>
 
+      {/* Temporary seed filter disclosure (Movie only) */}
+      {!isAnime && activeSeedGenres.length > 0 && (
+        <div className="onboarding-seed-filter-note" data-testid="onboarding-seed-filter-note">
+          <Tag size={12} aria-hidden="true" />
+          <span>
+            当前候选按临时类型筛选：<strong>{activeSeedGenres.join('、')}</strong>
+            （仅用于挑片，完成后将自动清除临时筛选）
+          </span>
+        </div>
+      )}
+
+      {/* Visual like-count progress bar (never claims trained model or match %) */}
+      <div
+        className={`onboarding-progress onboarding-progress--${progressState}`}
+        data-testid="onboarding-progress-state"
+        data-progress={progressState}
+      >
+        <div className="onboarding-progress-head">
+          <span className="onboarding-progress-label">
+            {progressState === 'empty'
+              ? `尚未选择喜欢的${isAnime ? '动漫' : '电影'} · 建议挑 ${TARGET_LIKE_GOAL} 部（也可直接进入）`
+              : progressState === 'partial'
+                ? `已选择 ${likedCount} / ${TARGET_LIKE_GOAL} 部 · 再挑 ${TARGET_LIKE_GOAL - likedCount} 部可提供更多起步参考，也可随时完成`
+                : `已选择 ${likedCount} 部 · 已收集不错数量的明确喜欢，随时可以进入发现空间`}
+          </span>
+          <span className="onboarding-progress-count mono-num">
+            {likedCount}/{TARGET_LIKE_GOAL}+
+          </span>
+        </div>
+        <div className="onboarding-progress-track" aria-hidden="true">
+          <div
+            className="onboarding-progress-fill"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+      </div>
+
       {queueBusy && (
-        <div className="onboarding-sync-note" role="status" aria-live="polite">
+        <div className="onboarding-sync-note" role="status" aria-live="polite" data-testid="onboarding-sync-note">
           <Loader2 size={13} className="onboarding-spinner" />
-          <span>正在按顺序保存你的偏好记录…</span>
+          <span>正在按顺序保存你的偏好记录…（完成前请稍候）</span>
         </div>
       )}
 
@@ -279,6 +447,22 @@ export function OnboardingFlow({
               : `当前${isAnime ? '动漫' : '电影'}频道暂时没有返回可选择的初始作品。`}
           </p>
           <div className="onboarding-empty-actions">
+            {!isAnime && onBackToGenres && (
+              <button type="button" className="icon-btn" onClick={onBackToGenres} disabled={loading}>
+                <ArrowLeft size={13} />
+                <span>返回重选类型</span>
+              </button>
+            )}
+            {!isAnime && activeSeedGenres.length > 0 && onDiscoverWithGenres && (
+              <button
+                type="button"
+                className="accent-btn"
+                onClick={() => onDiscoverWithGenres([])}
+                disabled={loading}
+              >
+                <span>不限类型重新找片</span>
+              </button>
+            )}
             <button type="button" className="icon-btn" onClick={onRetryDiscover} disabled={loading}>
               <RotateCcw size={13} />
               <span>重新获取</span>
@@ -399,7 +583,7 @@ export function OnboardingFlow({
         <button
           type="button"
           className="accent-btn"
-          disabled={queueBusy}
+          disabled={queueBusy || loading}
           data-testid="onboarding-continue-btn"
           onClick={onComplete}
         >

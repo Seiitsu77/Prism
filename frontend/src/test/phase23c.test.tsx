@@ -97,12 +97,14 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
     render(<App client={client} />);
 
-    // Step 1: Choose Movie
+    // Step 1: Choose Movie -> Step 2 genres -> choose unsure to fetch initial movies
     const step1 = await screen.findByTestId('onboarding-flow');
     expect(step1).toHaveAttribute('data-step', 'domain');
     await user.click(screen.getByTestId('onboarding-choose-movie'));
+    expect(await screen.findByTestId('onboarding-genre-grid')).toBeInTheDocument();
+    await user.click(screen.getByTestId('onboarding-unsure-genres-btn'));
 
-    // Step 2: Seed items appear bound to server snapshot
+    // Step 3: Seed items appear bound to server snapshot
     expect(await screen.findByTestId('onboarding-seed-grid')).toBeInTheDocument();
     expect(screen.getByTestId('onboarding-item-movie:ext:1')).toBeInTheDocument();
 
@@ -509,6 +511,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     render(<App client={client} />);
 
     await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    await user.click(await screen.findByTestId('onboarding-unsure-genres-btn'));
     expect(await screen.findByTestId('onboarding-item-movie:ext:10')).toBeInTheDocument();
 
     // Like first movie -> server removes it from recommendations immediately!
@@ -614,6 +617,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     render(<App client={client} />);
 
     await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    await user.click(await screen.findByTestId('onboarding-unsure-genres-btn'));
     expect(await screen.findByTestId('onboarding-seed-grid')).toBeInTheDocument();
 
     // Queue 2 likes rapidly before the first settles; first fails with 503 -> second MUST NOT fire, buttons MUST unlock
@@ -717,6 +721,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     render(<App client={client} />);
 
     await user.click(await screen.findByTestId('onboarding-choose-movie'));
+    await user.click(await screen.findByTestId('onboarding-unsure-genres-btn'));
     await user.click(await screen.findByTestId('onboarding-like-movie:ext:30'));
 
     const errBanner = await screen.findByTestId('onboarding-error');

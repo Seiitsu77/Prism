@@ -374,3 +374,26 @@
   - [FilterBar.tsx](../../frontend/src/components/FilterBar.tsx)：增加安全兜底，若服务端 `/chat` 或 `/session` 返回了当前领域标准词表之外的活动标签，仍将其渲染为可见可取消的选中芯片，杜绝不可取消的隐藏筛选。
 - **回归测试**：在 `phase24d.test.tsx` 新增双向跨频道切换测试（`动作/纪录/惊悚/剧情`、`校园/治愈/心理博弈` 与共享 `科幻/奇幻/喜剧`，含助手历史与收藏/喜欢状态保持、片长/集数隔离），同步更新 `phase24b.test.tsx` 断言。
 - **验证**：`npm test` **13 passed / 93 passed**；`typecheck`、`build`、`check_scope.py` 结果见提交记录。
+
+## 15. Phase 2.5A 完成：Personalized Onboarding UX（电影偏好初始化）
+- **基线同步**：已 fast-forward 至 `origin/main`（`9139ec5`）。
+- **核心改动**：
+  1. **电影偏好初始化三步引导（`OnboardingFlow.tsx`, `App.tsx`, `phase23c.css`）**：
+     - 保留 Anime 原有 2 步引导与跨频道会话行为不变。
+     - 电影频道新增 `STEP 2 / 3`（`data-step="genres"`）类型选择：复用集中式 13 个 `MOVIE_TARGET_GENRES`，支持多选、键盘操作、「不确定口味，直接看看」、「返回重选类型」与「跳过引导」。
+     - **严格语义隔离**：选择类型仅用于调用 `POST /api/v2/recommend` 寻找候选电影，**绝不写入 `/api/v2/feedback` 长期喜欢记录**；只有用户明确点击「喜欢」才会提交反馈。
+     - **完成初始化清理与并发保护**：点击「完成并进入发现空间」时等待任何在途 `Like` 完成，仅在无未处理反馈失败且使用过临时类型筛选时重新调用 `POST /api/v2/recommend`（`themes: []`）清除临时筛选；跳过引导时直接保存本地完成标记且不发多余请求。
+  2. **反馈进度视觉表达（`OnboardingFlow.tsx`, `phase23c.css`）**：
+     - 新增非强制 3 部目标进度条（`data-testid="onboarding-progress-state"`），清晰区分 `empty`（尚未选择）、`partial`（1–2 部）、`ready`（3 部及以上）与提交中（`onboarding-sync-note`）状态，鼓励而非强制挑选 3 部。
+     - 绝不声称已训练模型或已了解用户，绝不展示虚构匹配百分比。
+     - 无候选结果时提供「返回重选类型」与「不限类型重新找片」快捷恢复；错误与重试完整复用现有 `onboarding-error` 单横幅机制。
+  3. **看板个性化清晰度（`DashboardView.tsx`, `LibraryDrawer.tsx`, `App.tsx`）**：
+     - `personalization-note` 在存在已喜欢记录时变为可点击入口（`查看已喜欢`），点击直达 `LibraryDrawer` 的「已喜欢」标签页，便于随时查看与撤销。
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**14 passed / 96 passed**（`8.07s`；新增 `phase25a.test.tsx` 3 项测试覆盖 13 类型选择零 feedback 写入、键盘选择、0→1→3 进度态、返回保留选择、完成清除临时筛选、在途 Like 禁用完成/跳过、空候选放宽类型恢复、跳过不发多余请求及 `personalization-note` 直达已喜欢标签；同步适配 `phase23c.test.tsx` 中电影引导多出类型步的交互）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-0s7mlThW.js` `362.83 kB` / `107.00 kB` gzip，`index-DPwemxyR.css` `66.11 kB` / `12.13 kB` gzip，`RecommendationLab-BWXvSBgT.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **限制**：
+  - 引导完成状态继续仅在浏览器本地保存无敏感信息的 `prism.onboarding.completed.v1 = 'true'` 标记。
+  - 未修改后端、推荐模块或共享契约，未引入 `dislike` / `exclude` API。

@@ -349,6 +349,103 @@
   color: var(--ink-muted);
 }
 
+/* Phase 2.5A · Movie Onboarding Genre Picker & Feedback Progress */
+.onboarding-genre-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.onboarding-genre-chip {
+  min-height: 36px;
+  padding: 7px 13px;
+  font-size: 12.5px;
+}
+
+.onboarding-seed-filter-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  width: fit-content;
+}
+
+.onboarding-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-subtle);
+  background: rgba(8, 12, 22, 0.56);
+}
+
+.onboarding-progress--partial {
+  border-color: var(--accent-border);
+}
+
+.onboarding-progress--ready {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.onboarding-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.onboarding-progress-label {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.onboarding-progress--ready .onboarding-progress-label {
+  color: #a7f3d0;
+}
+
+.onboarding-progress-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.onboarding-progress-track {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.onboarding-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-gradient);
+  transition: width 280ms var(--ease-prism);
+}
+
+.onboarding-progress--ready .onboarding-progress-fill {
+  background: linear-gradient(90deg, #34d399 0%, #38bdf8 100%);
+}
+
+button.personalization-note {
+  cursor: pointer;
+  transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+button.personalization-note:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--ink-primary);
+}
+
 /* Dashboard truthful personalization context note */
 .personalization-note {
   display: inline-flex;

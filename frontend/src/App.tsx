@@ -39,7 +39,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { DashboardView, type RequestErrorSource } from './components/DashboardView';
 import { AssistantPanel } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
-import { LibraryDrawer } from './components/LibraryDrawer';
+import { LibraryDrawer, type LibraryTab } from './components/LibraryDrawer';
 import { ChooseThisDialog } from './components/ChooseThisDialog';
 import type { OnboardingStep } from './components/OnboardingFlow';
 
@@ -202,6 +202,7 @@ export function App({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
+  const [libraryInitialTab, setLibraryInitialTab] = useState<LibraryTab>('saved');
   const [labOpen, setLabOpen] = useState<boolean>(false);
   // Strictly in-memory local-only final selection ("就看这个") — never persisted or sent to backend.
   const [chooseDraft, setChooseDraft] = useState<{ item: Item; domain: Domain } | null>(null);
@@ -210,6 +211,8 @@ export function App({
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('domain');
   const [onboardingInProgress, setOnboardingInProgress] = useState<boolean>(false);
   const [onboardingDomain, setOnboardingDomain] = useState<Domain>('anime');
+  const [onboardingSelectedGenres, setOnboardingSelectedGenres] = useState<string[]>([]);
+  const [onboardingActiveSeedGenres, setOnboardingActiveSeedGenres] = useState<string[]>([]);
   const [onboardingSubmittingKeys, setOnboardingSubmittingKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -234,6 +237,8 @@ export function App({
   const onboardingQueueEpochRef = useRef<number>(0);
   const onboardingQueueAbortedEpochRef = useRef<number>(-1);
   const onboardingInFlightCountRef = useRef<number>(0);
+  const onboardingSeedGenresRef = useRef<string[]>([]);
+  const onboardingHadFeedbackFailureRef = useRef<boolean>(false);
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -937,13 +942,63 @@ export function App({
     (chosenDomain: Domain) => {
       setOnboardingDomain(chosenDomain);
       setOnboardingInProgress(true);
+      setError(null);
+      setErrorSource(null);
+      setPendingRetry(null);
+      onboardingHadFeedbackFailureRef.current = false;
+
+      if (chosenDomain === 'movie') {
+        // Movie onboarding lets users pick optional seed genres first (UI-only, zero feedback writes).
+        onboardingSeedGenresRef.current = [];
+        setOnboardingActiveSeedGenres([]);
+        setOnboardingStep('genres');
+        return;
+      }
+
+      // Anime keeps its streamlined 2-step flow.
+      onboardingSeedGenresRef.current = [];
+      setOnboardingActiveSeedGenres([]);
+      setOnboardingSelectedGenres([]);
       setOnboardingStep('preferences');
       const payload: RecommendRequest = {
         request_id: createId(),
         state_version: sessionRef.current.state_version,
         filters: {
-          domain: chosenDomain,
+          domain: 'anime',
           themes: [],
+        },
+        limit: 6,
+      };
+      void executeRecommend(payload);
+    },
+    [executeRecommend],
+  );
+
+  const handleOnboardingToggleGenre = useCallback((genre: string) => {
+    setOnboardingSelectedGenres((prev) =>
+      prev.includes(genre) ? prev.filter((g) => g !== genre) : [...prev, genre],
+    );
+  }, []);
+
+  const handleOnboardingDiscoverWithGenres = useCallback(
+    (genres: string[]) => {
+      const uniqueGenres = Array.from(new Set(genres.map((g) => g.trim()).filter(Boolean)));
+      onboardingSeedGenresRef.current = uniqueGenres;
+      setOnboardingActiveSeedGenres(uniqueGenres);
+      setOnboardingSelectedGenres(uniqueGenres);
+      setOnboardingInProgress(true);
+      setOnboardingStep('preferences');
+      setError(null);
+      setErrorSource(null);
+      setPendingRetry(null);
+      onboardingHadFeedbackFailureRef.current = false;
+
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: sessionRef.current.state_version,
+        filters: {
+          domain: 'movie',
+          themes: uniqueGenres,
         },
         limit: 6,
       };
@@ -1005,11 +1060,15 @@ export function App({
           };
 
           const ok = await executeFeedback(payload, item.title, { manageLoading: false });
-          if (!ok) {
+          if (ok) {
+            onboardingHadFeedbackFailureRef.current = false;
+          } else {
+            onboardingHadFeedbackFailureRef.current = true;
             onboardingQueueAbortedEpochRef.current = myEpoch;
           }
         })
         .catch(() => {
+          onboardingHadFeedbackFailureRef.current = true;
           onboardingQueueAbortedEpochRef.current = myEpoch;
         })
         .finally(releaseItemKey);
@@ -1017,23 +1076,81 @@ export function App({
     [executeFeedback, showToast],
   );
 
-  const handleOnboardingFinish = useCallback(() => {
+  const handleOnboardingComplete = useCallback(async () => {
+    // Never overwrite session state while any onboarding Like is still in flight.
+    if (onboardingInFlightCountRef.current > 0) {
+      await sequentialQueueRef.current;
+    }
+
+    const usedSeedGenres = onboardingSeedGenresRef.current.length > 0;
+    const latest = sessionRef.current;
+    const shouldClearSeedFilters =
+      usedSeedGenres &&
+      !onboardingHadFeedbackFailureRef.current &&
+      latest.filters.domain === 'movie' &&
+      latest.filters.themes.length > 0;
+
     writeOnboardingCompleted();
     setOnboardingCompleted(true);
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
+    onboardingSeedGenresRef.current = [];
+    setOnboardingActiveSeedGenres([]);
+    setOnboardingSelectedGenres([]);
+
+    if (shouldClearSeedFilters) {
+      const payload: RecommendRequest = {
+        request_id: createId(),
+        state_version: latest.state_version,
+        filters: {
+          domain: 'movie',
+          themes: [],
+        },
+        limit: 10,
+      };
+      void executeRecommend(payload, '已完成初始化，已清除临时类型筛选');
+    }
+  }, [executeRecommend]);
+
+  const handleOnboardingSkip = useCallback(() => {
+    if (onboardingInFlightCountRef.current > 0) {
+      return;
+    }
+    writeOnboardingCompleted();
+    setOnboardingCompleted(true);
+    setOnboardingInProgress(false);
+    setOnboardingStep('domain');
+    onboardingSeedGenresRef.current = [];
+    onboardingHadFeedbackFailureRef.current = false;
+    setOnboardingActiveSeedGenres([]);
+    setOnboardingSelectedGenres([]);
   }, []);
 
   const handleOnboardingBackToDomain = useCallback(() => {
     setError(null);
     setErrorSource(null);
     setPendingRetry(null);
+    onboardingHadFeedbackFailureRef.current = false;
+    onboardingSeedGenresRef.current = [];
+    setOnboardingActiveSeedGenres([]);
     setOnboardingStep('domain');
   }, []);
 
+  const handleOnboardingBackToGenres = useCallback(() => {
+    setError(null);
+    setErrorSource(null);
+    setPendingRetry(null);
+    onboardingHadFeedbackFailureRef.current = false;
+    setOnboardingStep('genres');
+  }, []);
+
   const handleOnboardingRetryDiscover = useCallback(() => {
-    handleOnboardingChooseDomain(onboardingDomain);
-  }, [handleOnboardingChooseDomain, onboardingDomain]);
+    if (onboardingDomain === 'movie') {
+      handleOnboardingDiscoverWithGenres(onboardingSeedGenresRef.current);
+      return;
+    }
+    handleOnboardingChooseDomain('anime');
+  }, [handleOnboardingChooseDomain, handleOnboardingDiscoverWithGenres, onboardingDomain]);
 
   const handleResetSession = useCallback(() => {
     const fresh = client.resetMockSession();
@@ -1044,12 +1161,16 @@ export function App({
     onboardingQueueEpochRef.current += 1;
     onboardingQueueAbortedEpochRef.current = -1;
     onboardingInFlightCountRef.current = 0;
+    onboardingSeedGenresRef.current = [];
+    onboardingHadFeedbackFailureRef.current = false;
     setHasLastFeedback(false);
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
+    setOnboardingSelectedGenres([]);
+    setOnboardingActiveSeedGenres([]);
     setOnboardingSubmittingKeys(new Set());
     setDetailItem(null);
     setLibraryOpen(false);
@@ -1106,6 +1227,7 @@ export function App({
         }}
         onOpenLibrary={() => {
           setDetailItem(null);
+          setLibraryInitialTab('saved');
           setLibraryOpen(true);
         }}
         onSetFaultMode={handleSetFaultMode}
@@ -1160,13 +1282,23 @@ export function App({
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
+            onboardingSelectedGenres={onboardingSelectedGenres}
+            onboardingActiveSeedGenres={onboardingActiveSeedGenres}
             onboardingSubmittingKeys={onboardingSubmittingKeys}
             onOnboardingChooseDomain={handleOnboardingChooseDomain}
+            onOnboardingToggleGenre={handleOnboardingToggleGenre}
+            onOnboardingDiscoverWithGenres={handleOnboardingDiscoverWithGenres}
             onOnboardingLikeItem={handleOnboardingLikeItem}
             onOnboardingBackToDomain={handleOnboardingBackToDomain}
+            onOnboardingBackToGenres={handleOnboardingBackToGenres}
             onOnboardingRetryDiscover={handleOnboardingRetryDiscover}
-            onOnboardingComplete={handleOnboardingFinish}
-            onOnboardingSkip={handleOnboardingFinish}
+            onOnboardingComplete={() => void handleOnboardingComplete()}
+            onOnboardingSkip={handleOnboardingSkip}
+            onOpenLikedLibrary={() => {
+              setDetailItem(null);
+              setLibraryInitialTab('liked');
+              setLibraryOpen(true);
+            }}
             chosenItem={chosenSelection}
             onChooseItem={(item) => setChooseDraft({ item, domain: session.filters.domain })}
             onClearChosenItem={() => setChosenSelection(null)}
@@ -1286,6 +1418,7 @@ export function App({
       {/* Lightweight Personal Library & Preference Management Drawer */}
       <LibraryDrawer
         isOpen={libraryOpen}
+        initialTab={libraryInitialTab}
         entries={libraryEntries}
         activityEvents={displayedHistory}
         activeEventIds={activeEventIds}
