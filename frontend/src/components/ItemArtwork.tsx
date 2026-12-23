@@ -139,6 +139,21 @@ function EditorialMotif({
   );
 }
 
+function buildEditorialMonogram(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return '';
+  // Strip leading quotation marks, brackets, or punctuation before taking glyphs.
+  const cleaned = trimmed.replace(/^[^\p{L}\p{N}]+/u, '') || trimmed;
+  if (/^\p{Script=Latin}/u.test(cleaned)) {
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    return words
+      .slice(0, 2)
+      .map((w) => Array.from(w)[0]?.toLocaleUpperCase() ?? '')
+      .join('');
+  }
+  return Array.from(cleaned)[0] ?? '';
+}
+
 /**
  * Reusable media artwork component supporting:
  * 1. Future approved poster URLs (https:// or same-origin relative only) with error fallback
@@ -345,15 +360,7 @@ export function ItemArtwork({
   if (domain === 'movie') {
     const palette = resolveGenrePalette(tags, domain, title);
     const primaryLabel = tags.find((t) => t.trim().length > 0)?.trim() ?? null;
-    const trimmedTitle = title.trim();
-    const isAsciiStart = /^[A-Za-z0-9]/.test(trimmedTitle);
-    const monogram = isAsciiStart
-      ? trimmedTitle
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((w) => w[0]?.toUpperCase() ?? '')
-          .join('')
-      : trimmedTitle.slice(0, 1);
+    const monogram = buildEditorialMonogram(title);
 
     return (
       <div

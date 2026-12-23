@@ -798,16 +798,24 @@ export function App({
                 (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
               )
             : true;
+          const removedFromCurrentList =
+            payload.action !== 'save' &&
+            !data.items.some((it) => it.item_key === payload.item_key);
           const actionLabels: Record<DirectFeedbackAction, string> = {
-            watched: '已标记看过',
-            save: '已收藏',
-            like: '已喜欢',
-            skip: '已跳过',
+            watched: '已标记看过，后续将不再重复推荐',
+            save: '已收藏，已加入待看片库',
+            like: removedFromCurrentList
+              ? '已喜欢，已从当前推荐中移出'
+              : '已喜欢，已加入明确偏好',
+            skip: '已跳过，暂不出现在当前列表',
           };
+          const toastText = options?.isDuplicateProbe
+            ? '重复反馈已幂等处理，未影响其他作品'
+            : itemTitle
+              ? `《${itemTitle}》${actionLabels[payload.action]}`
+              : actionLabels[payload.action];
           showToast(
-            options?.isDuplicateProbe
-              ? '重复反馈已幂等处理，未影响其他作品'
-              : `${actionLabels[payload.action]}${itemTitle ? `《${itemTitle}》` : ''}`,
+            toastText,
             options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
           );
         }

@@ -46,7 +46,10 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
       '恐怖',
     ];
     expect(AVAILABLE_THEMES).toEqual(expected);
-    expect(MOVIE_PROMINENT_THEMES).toContain('悬疑');
+    expect(MOVIE_PROMINENT_THEMES).toContain('剧情');
+    expect(MOVIE_PROMINENT_THEMES).toContain('纪录');
+    expect(MOVIE_PROMINENT_THEMES).toContain('动作');
+    expect(MOVIE_PROMINENT_THEMES).toContain('惊悚');
     expect(MOVIE_PROMINENT_THEMES).toContain('科幻');
     expect(MOVIE_PROMINENT_THEMES).toContain('犯罪');
 

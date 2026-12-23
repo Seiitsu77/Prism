@@ -331,3 +331,37 @@
   - 真实 Wikidata 电影目录导入与最终规范化类型词表映射（待 Codex 完成 `WikidataMovieAdapter` 后单点更新 `frontend/src/constants/catalog.ts`）。
   - 后端展示资料只读接口（`original_title`、`release_year` 等）评审上线后，可通过既有 `MetadataProvider` 适配器无缝接入。
   - 若未来需展示经授权海报 URL，后端返回安全 `https://` 或同源相对路径即可由 `ItemArtwork` 直接渲染并在失败时自动回退至电影排版视觉卡。
+
+## 14. Phase 2.4D 完成：真实电影看板就绪（5,000 部电影接入前准备）
+- **开发分支**：`feature/frontend`（基线 `b91cd8e`，与 `origin/main` 最新 `2e51352` 保持一致）。
+- **核心改动**：
+  1. **电影 13 个目标类型优先筛选（`constants/catalog.ts`, `presentation/genrePalette.ts`）**：
+     - 新增 `MOVIE_TARGET_GENRES`（按顺序优先展示）：`剧情、喜剧、纪录、恐怖、动作、冒险、奇幻、犯罪、恋爱、科幻、历史、战争、惊悚`。
+     - 保留 `AVAILABLE_THEMES` / `ANIME_PROMINENT_THEMES` 原有 Anime 筛选词表不变（不混入 `纪录`/`动作`/`剧情`/`惊悚`）。
+     - 为新增 4 类电影类型（`剧情`、`纪录`、`动作`、`惊悚`）补齐确定性影院色板与几何纹样。
+     - 其余词（如 `心理博弈`、`悬疑`、`推理` 等）在电影频道下收进 `更多`，一旦选中仍保持可见；所有词表集中维护，待正式审核后可单点调整。
+  2. **真实数据缺失与多语言标题健壮性（`components/ItemArtwork.tsx`）**：
+     - 新增 `buildEditorialMonogram`：支持中文、英文、带重音拉丁语系（如 `Été 85`）、日文（`東京物語`）、西里尔文（`Сталкер`）及前导引号/标点剥离，按 Unicode 码点安全提取字标。
+     - 在无中文片名、无海报、无评分、无简介、无片长时均优雅展示；绝不渲染虚构评分、内部推荐 `score`、百分比、虚构简介或虚构理由。
+  3. **清晰的反馈影响说明（`App.tsx`）**：
+     - 更新 `Like` / `Watched` / `Skip` / `Save` 的 Toast 反馈文案：
+       - `like`：若作品已从当前列表移除，提示 `已喜欢，已从当前推荐中移出`；否则提示 `已喜欢，已加入明确偏好`。
+       - `watched`：`已标记看过，后续将不再重复推荐`。
+       - `skip`：`已跳过，暂不出现在当前列表`。
+       - `save`：`已收藏，已加入待看片库`。
+  4. **新增回归测试（`frontend/src/test/phase24d.test.tsx`，3 项）**：
+     - 覆盖 13 个目标电影类型顺序与 Anime 词表隔离、4 种新类型色板。
+     - 覆盖多语言与缺失元数据卡片（无中文名/无海报/无评分/无简介/无片长/带前导引号）。
+     - 覆盖 `Like`、`Watched`、`Skip`、`Why this`（诚实回退）、多轮对话与 `503` 重试、空结果、切换领域及反馈影响提示。
+     - 同步更新 `phase24b.test.tsx` 中因电影目标词表升级而调整的断言。
+- **契约差异与未支持项声明（重要）**：
+  - 当前 `contracts/README.md` v2 `POST /api/v2/feedback` 仅定义 `action: watched | save | like | skip | undo`，**不包含 `dislike` 或持久 `exclude` 动作**。
+  - 按规范未擅自修改共享契约或后端代码，也未伪造前端假的 `dislike`/`exclude` 后端请求；如后端评审确认新增相应 `action`，前端可通过既有集中式 `executeFeedback` 管道低成本接入。
+- **验证结果**：
+  - `npm --prefix frontend test`：**13 passed / 92 passed**（`7.82s`）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-CFsVRyEi.js` `356.10 kB` / `105.08 kB` gzip，`index-VSA7mM72.css` `64.46 kB` / `11.91 kB` gzip，`RecommendationLab-BEd5zE6o.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **限制**：
+  - 未直接读取 Wikidata 原始数据，未自行实现推荐算法，未依赖尚未上线的 API 字段。
+  - 真实 5,000 部电影导入后端后的端到端联调待集成侧完成导入并启动服务后验证。
