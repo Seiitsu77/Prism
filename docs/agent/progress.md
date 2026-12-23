@@ -2,7 +2,7 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。
 
-Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此做了修正。**500 部试运行已准备好，还没有批准。** 真实数据没有导入数据库，也没有提交到仓库。接口和推荐结果没有变化。
+Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)。真实数据只在本机，没有导入数据库，也没有提交到仓库。接口和推荐结果没有变化。
 
 Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完成，还没有合并。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
@@ -25,9 +25,19 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 - **再次导入、审核、导出或导入向量之前，要先用 `allow` 登记来源**，自编数据也一样。各演示文档已加上这条命令，`seed` 会自己登记那三部示例作品。
 - 登记表里没有任何真实来源。**Wikidata 的各项许可要由产品负责人决定后登记**，程序没有预填。
 
+## Phase 2.4B 试运行：500 部
+
+2026-12-22 经批准执行，[完整的汇总](wikidata-acquisition.md#试运行结果)。只改了文档，没有改程序。
+
+- **两组各 250 部都取满，没有相同的电影**，两份文件检查通过。共 133 次请求，1 次连接超时，重试后成功。十年一次的查询都在 60 秒内完成，最慢 55.9 秒。
+- **约四分之三的电影没有中文标签**，约一半没有片长，一成左右有主题，一成多有评分。
+- **资料是否齐全主要取决于知名度**：有 10 个以上维基页面的约 2.2 万部电影，类型和片长几乎都有，八成以上有中文标签。
+- **排除了 10 部色情片，标记了 14 部待复核。** 其中 2 部因为属于子类而排除，清单没有写出子类名称，要人工核对。
+- [接下来要决定的](wikidata-acquisition.md#接下来要决定的)：第一批的范围、由谁复核、评分能否使用。
+
 ## Phase 2.4B 修正：五部试取之后
 
-试取的汇总结果见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。以下改动只用自编数据和本机的模拟服务验证，**没有再联网**。
+试取的汇总结果见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。以下改动先用自编数据和本机的模拟服务验证，再用于[试运行](#phase-24b-试运行500-部)。
 
 - **片名不再丢失**：电影的标签和别名保留全部语言，`P1476` 全部保留，语言条目增加 `P424`。没有中文或英文片名、甚至没有片名的电影都照收，数量写进清单。
 - **[片名规则](wikidata-adapter-handoff.md#片名怎样选)与推荐模块对齐**：以他们已实现的 `wikidata-movie-2` 为准。用自编数据试过，格式兼容。另请他们补三处，其中一处仍会丢掉作品：没有标签，而原名有多个不同的值。
@@ -42,7 +52,6 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 
 - 旧版本命令留下的断点不能接着用，已完成的文件仍可检查和使用。
 - 清单的格式有变：`per_range` 改为 `strata`，`requests` 从数字改为汇总和逐次记录。
-- 十年一次的查询在真实数据量下能否在 60 秒内完成，还没有验证。
 
 ## Phase 2.4B：Wikidata 取数命令
 
@@ -53,11 +62,11 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 - **半份文件不会冒充完整文件**：正式名称在最后一步才出现，此前先重读核对，并写好带 SHA-256 的清单。
 - **断点**：每个有效响应先落盘再使用。中断后重新执行同一条命令就接着做，已有的响应不会重复请求。
 - **编号稳定**：条目被合并后，作品沿用原来的 `item_id`。用 `--previous` 更新同一批电影，编号不变。
-- **更正**：以前的文档写“Wikidata 没有评分”，这不准确。它有可选的评分声明，但覆盖率和适用性还没有核实。
+- **更正**：以前的文档写“Wikidata 没有评分”，这不准确。它有可选的评分声明，适用性还没有核实。
 - **`referenced` 增加了内容**：主题、演员、奖项，以及评分的来源和方法。只增不减，[格式](wikidata-adapter-handoff.md#相关条目)仍兼容。
 - **没有做的事**：没有编写转换程序或类型词表，没有登记许可。
 
-500 部试运行之前要决定的事见[同一文档的末尾](wikidata-acquisition.md#500-部试运行之前)。
+还要决定的事见[同一文档的末尾](wikidata-acquisition.md#接下来要决定的)。
 
 ## Phase 2.4A：Wikidata 转换程序的交接
 
@@ -347,7 +356,7 @@ HTTP 路由 main.py
 - `app/infra/compose.yaml` 只通过了官方 Compose 规范的格式校验，没有启动过容器。
 - 没有与前端联调 PostgreSQL 模式。
 - 目录只用自编的合成记录测试过，最大一批 50,000 条。没有导入过真实来源的数据。
-- Wikidata 取数命令只联网取过 5 部，而且是在这次修正之前。每十年一次的查询、按知名度分层和各字段的覆盖率，都要到试运行才知道，见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。
+- 取来的 500 部真实电影没有经过转换、导入和推荐，也没有人工抽查。见 [wikidata-acquisition.md](wikidata-acquisition.md#试运行结果)。
 - 语义检索只用自编向量测试过，没有真实模型的数据。检索质量要等模型选定后由推荐模块评估。
 - 导出的文本没有用真实编码模型跑通过。用推荐模块的示例编码器（`ml.research.fixture`，不是真实模型）试过一次：读取导出文件、编码、导入都成功，与它自带的示例向量一致。
 - 性能只在一台开发机上测过，见 [performance.md](performance.md#没有测的) 和 [serving-readiness.md](serving-readiness.md#没有测的)。没有测试数据库主备切换。
@@ -396,7 +405,7 @@ HTTP 路由 main.py
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
 - **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)请再补三处，并继续原样带上 `provenance.review`。
 - 没有许可登记的来源无法导入。
-- 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**覆盖率和适用性还没有核实**，取数命令会原样保留它们供你们分析。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
+- 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**估计只有一成多的电影有，而且集中在知名电影**，适用性请你们分析。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -445,7 +454,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。接下来由产品负责人决定是否批准[500 部试运行](wikidata-acquisition.md#500-部试运行之前)，由推荐模块补上[片名规则](wikidata-adapter-handoff.md#片名怎样选)并核对词表。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。500 部试运行也已完成。接下来由产品负责人[决定第一批的范围和复核人](wikidata-acquisition.md#接下来要决定的)，由推荐模块补上[片名规则](wikidata-adapter-handoff.md#片名怎样选)并核对词表。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

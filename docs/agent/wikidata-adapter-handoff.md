@@ -5,7 +5,7 @@
 - **输入**：[取数命令](wikidata-acquisition.md)写出的 `entities.jsonl`，每行一部电影。
 - **输出**：`catalog.jsonl`（作品记录）和 `presentations.jsonl`（展示资料），由后端导入。
 - `Media`、`to_database_record()` 和 `normalize(row, *, snapshot)` 都**不需要改动**，已有测试锁定。
-- 取数命令已完成，并经批准[试取过 5 部](wikidata-acquisition.md#五部试取)。500 部试运行还没有批准，Wikidata 的许可也没有登记。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
+- 取数命令已完成，并经批准取过 [500 部](wikidata-acquisition.md#试运行结果)，数据只在本机。Wikidata 的许可还没有登记。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
 - **2026-12-22 更新**：片名保留全部语言，语言条目增加 `P424`，来源信息可能带有 `review`，[片名规则](#片名怎样选)改写。都是只增加内容，外层格式仍是版本 1。
 
 格式依据：[Wikibase JSON 说明](https://doc.wikimedia.org/Wikibase/master/php/docs_topics_json.html)、[`wbgetentities` 说明](https://www.wikidata.org/w/api.php?action=help&modules=wbgetentities)和[电影属性表](https://www.wikidata.org/wiki/Wikidata:WikiProject_Movies/Properties)，查阅于 2026-12-22。
@@ -127,7 +127,7 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 | `snaktype` 为 `somevalue` 或 `novalue` | 没有 `datavalue`，按未知处理 |
 | 时间 `+2019-00-00T00:00:00Z` | 月和日可以是 `00`，`date.fromisoformat` 会报错，所以现有的 `_year` 不能直接用。只取年份，`precision` 小于 9 时按未知处理 |
 | 数量 `"+6210"` | 是带符号的小数文本，不是数字，要按 `unit` 换算 |
-| 评分 `P444` | 是文本，如 `"87%"` 或 `"7.4/10"`，不同来源不能直接比较。**小数点可能是逗号**，如 `"2,5/5"`。来源、方法和时间在限定词里，试取的 5 部都没有方法和时间 |
+| 评分 `P444` | 是文本，如 `"87%"` 或 `"7.4/10"`，不同来源不能直接比较。**小数点可能是逗号**，如 `"2,5/5"`。也有字母和文字评语。来源、方法和时间在限定词里，试运行的 363 条中有 307 条带日期 |
 | 评分声明的引用 | 引用里的 `P813` 是查阅日期，不是评分日期 |
 | 语言代码 | 标签用 `zh-hans`、`mul` 这类小写代码，不是 BCP 47 的大小写 |
 | [`mul`](https://www.wikidata.org/wiki/Help:Default_values_for_labels_and_aliases) | “多语言默认值”。人名常常只有它，没有 `zh` 或 `en` |
@@ -234,7 +234,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | `minutes` | `P2047` | 正整数。秒 `Q11574`、分 `Q7727`、时 `Q25235` 换算后向上取整，其他单位按未知处理。0 按未知处理 |
 | `release_year` | `P577` | 取最早的年份 |
 | `family_id` | `P179` | 系列的编号。多个不同的值时写 `null` |
-| `quality_prior` `rating_count` | — | **目前写 `null`**。Wikidata 有可选的评分声明（`P444`、`P7887`），但覆盖率和适用性还没有核实，由推荐模块分析后再决定 |
+| `quality_prior` `rating_count` | — | **目前写 `null`**。Wikidata 有可选的评分声明（`P444`、`P7887`），[估计只有一成多的电影有评分](wikidata-acquisition.md#各项内容的覆盖率)，而且集中在知名电影，适用性由推荐模块分析后再决定 |
 | `popularity` | — | `null`，直到推荐模块决定用什么信号。它目前不影响排序 |
 | `episodes` | — | `null`，电影不允许有值 |
 | `metadata_json` | — | `{}`，或一个 JSON 对象。不放原始响应 |
@@ -331,6 +331,22 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 - 可以增加新词，例如“动作”“纪录”。**请在交付时给出完整词表**，后端据此扩充对话助手。在那之前，助手听不懂这些新词。
 - 前端目前只提供“心理博弈”一个可选主题，而真实电影很可能没有这个主题。前端也需要这份词表。
 
+### 试运行中的常见类型
+
+500 部中出现的次数，供核对词表时参考。两组的抽样都放大了知名电影，**不是真实比例**。名称是 Wikidata 的英文标签，中文写法由推荐模块决定：
+
+| 编号 | 名称 | 次数 | 编号 | 名称 | 次数 |
+|---|---|---|---|---|---|
+| `Q130232` | drama film | 156 | `Q471839` | science fiction film | 20 |
+| `Q157443` | comedy film | 62 | `Q1054574` | romance film | 20 |
+| `Q93204` | documentary film | 58 | `Q1200678` | mystery film | 15 |
+| `Q200092` | horror film | 37 | `Q842256` | musical film | 13 |
+| `Q188473` | action film | 36 | `Q645928` | biographical film | 13 |
+| `Q2484376` | thriller film | 33 | `Q859369` | comedy drama | 12 |
+| `Q319221` | adventure film | 28 | `Q369747` | war film | 10 |
+| `Q959790` | crime film | 26 | `Q17013749` | historical film | 10 |
+| `Q157394` | fantasy film | 26 | `Q1146335` | teen film | 10 |
+
 ## 交付前的检查
 
 不需要数据库。两条命令分别检查两份输出，列出每条被拒绝的记录和原因：
@@ -366,8 +382,8 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 | `WikidataMovieAdapter` 和 `ml/ingest.py` 的补充已在 `feature/recommendation` 完成，**还没有合并** | 主分支上没有可导入的文件 | 推荐模块提交，负责人合并 |
 | [片名规则还差三处](#片名怎样选) | 少数作品会被丢掉，或显示英文名而不是中文名 | 推荐模块 |
 | 词表里的真实编号还没有人工核对。目前 4 个类型和 3 个主题只是候选，不会生效 | 真实电影的 `genres` 和 `themes` 全部为空 | 推荐模块准备，由人审核 |
-| 500 部试运行没有批准 | 只有 5 部真实数据，看不出覆盖率。**不影响转换程序开发** | 产品负责人，见[试运行之前](wikidata-acquisition.md#500-部试运行之前) |
-| 带 `review` 标记的作品由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
+| 词表要先覆盖哪些类型 | 试运行的 500 部有 108 种类型，最常见的 20 种覆盖了有类型的 393 部中的 358 部，见[常见类型](#试运行中的常见类型) | 推荐模块 |
+| 带 `review` 标记的作品（试运行中有 14 部）由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
 | Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
 | 没有核实过的质量先验 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
