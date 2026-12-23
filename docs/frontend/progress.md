@@ -397,3 +397,38 @@
 - **限制**：
   - 引导完成状态继续仅在浏览器本地保存无敏感信息的 `prism.onboarding.completed.v1 = 'true'` 标记。
   - 未修改后端、推荐模块或共享契约，未引入 `dislike` / `exclude` API。
+
+## 16. Phase 2.5B 完成：Product Experience and Agent UI
+- **基线同步**：已 fast-forward 至 `origin/main`（`28e05a8`）。
+- **核心改动**：
+  1. **修复引导跳过与返回时的临时类型筛选残留（`App.tsx`, `DashboardView.tsx`）**：
+     - 定位并修复两个真实问题：
+       - `handleOnboardingSkip` 原先未清除已在服务端生效的电影临时筛选（`themes`），用户在选择电影类型并点击「找候选电影」后再点「跳过引导」，临时筛选会被错误带入 Dashboard。
+       - 用户拉取带临时筛选的候选电影后若点击「重选类型 → 重选频道」，`DashboardView.tsx` 原先只在 `session.items.length === 0 && !hasFilters` 时渲染第 1 步 `OnboardingFlow`，导致页面直接掉回带临时筛选的 Dashboard 且引导状态未结束。
+     - 修复方案：新增 `hasServerSeedFilterRef`，将完成与跳过统一收敛到 `finishOnboarding(reason)`；仅在确实向服务端应用过电影临时筛选、无未处理反馈失败且当前仍处于电影带筛选态时，基于最新 `state_version` 重新发起 `POST /api/v2/recommend`（`themes: []`），完整保留已提交的 `Like` 反馈；未应用服务端临时筛选（如仅在 UI 勾选或「不确定口味」模式）时绝不发送多余请求；`handleOnboardingBackToDomain` 保留 `hasServerSeedFilterRef`，保证「返回 → 跳过」同样清理干净。
+     - `DashboardView.tsx` 在 `onboardingStep === 'domain' && (session.items.length > 0 || hasFilters)` 时也保持展示 `OnboardingFlow`，确保返回第 1 步流程连续完整。
+  2. **优化常驻 Agent 界面（`AssistantPanel.tsx`, `phase25b.css`）**：
+     - 上下文标签栏新增严格来源于 `session.items.length` 的 `当前推荐 N 部` / `当前无结果` 提示（`data-testid="assistant-result-count"`）。
+     - 助手消息携带 `snapshot_id` 时展示轻量的 `已同步列表` 关联提示（`data-testid="assistant-sync-cue"`），保持回复简洁且不伪造模型运行状态或 Gemini 声明。
+     - 扩充电影/动漫快捷偏好表达芯片并增加 `role="group"` 无障碍语义；移动端抽屉聚焦状态下支持 `Escape` 关闭（桌面端不误折叠）；移动端优化芯片最小点击高度并遵循 `prefers-reduced-motion`。
+  3. **准备未来语音交互组件骨架（`VoiceInputControl.tsx`, `phase25b.css`）**：
+     - 实现完整 5 态受控组件：`idle` / `listening` / `processing` / `speaking` / `error`，具备完整的无障碍标签、`aria-live` 与错误 `role="alert"` 提示、取消与重试回调。
+     - **严格默认隐藏**：`enabled` 默认为 `false`（直接返回 `null`），在 `App.tsx` 中保持未启用状态，确保正式用户绝不会看到尚未接入真实语音服务的虚假可用麦克风入口。
+- **变更文件**：
+  - `frontend/src/App.tsx`
+  - `frontend/src/components/DashboardView.tsx`
+  - `frontend/src/components/AssistantPanel.tsx`
+  - `frontend/src/components/VoiceInputControl.tsx`（新增）
+  - `frontend/src/styles/phase25b.css`（新增）
+  - `frontend/src/main.tsx`
+  - `frontend/src/test/phase25b.test.tsx`（新增）
+  - `docs/frontend/progress.md`
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**15 passed / 102 passed**（`5.62s`；新增 `phase25b.test.tsx` 6 项测试，覆盖：带临时电影筛选与已提交 Like 跳过引导、返回第 1 步后跳过引导、UI 勾选未拉取及「不确定口味」跳过零多余请求、`AssistantPanel` 结果与同步提示/快捷芯片/移动端 `Escape`/无 Gemini 与无默认语音控件、`VoiceInputControl` 默认隐藏及全部 5 态 mock 交互、真实 HTTP 模式空白首页/无海报长英文片名/Like 移除/切频道/刷新恢复/撤销恢复）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-BTO7-mfN.js` `368.07 kB` / `108.43 kB` gzip，`index-CgqG_QRa.css` `68.00 kB` / `12.39 kB` gzip，`RecommendationLab-Cq0C78O9.js` `582.80 kB` / `162.97 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **限制**：
+  - 语音交互目前仅完成前端组件骨架与 mock 验证，未接入真实语音识别/合成服务，正式页面默认隐藏。
+  - 未修改后端、推荐模块或共享契约，未合并或部署。
+  - 真实后端联调下端到端流转与多端视觉核验待后续联调环境启动后补充。
