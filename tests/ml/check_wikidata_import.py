@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.catalog.presentations import PresentationRecord
 from app.catalog.records import parse, parse_records
+from ml.wikidata_fixture import claim, film, year
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,12 +19,47 @@ def cli(module, *args):
     return proc.stdout, proc.stderr
 
 
+def smoke(root, options):
+    """Five invented titles with conflicting originals and missing metadata."""
+    rows = []
+    for number, code in enumerate(("zh", "en", "ja", "mul", "fr"), 1):
+        row = film(number, P1476=[{"text": "First"}, {"text": "Second"}],
+                   P577=[year(2000)], P136=["Q888888"])
+        row["entity"]["labels"] = {code: {"language": code, "value": f"Film {number}"}}
+        if code == "ja":
+            row["entity"]["claims"]["P364"] = [claim("P364", "Q9")]
+            row["referenced"]["Q9"] = {"claims": {"P218": [claim("P218", "ja")]}}
+            row["entity"]["labels"]["mul"] = {"value": "Other"}
+        if number <= 3:
+            raw = ("3/5", "2.5/5", "2,5/5")[number - 1]
+            row["entity"]["claims"]["P444"] = [claim("P444", raw, P447=["Q4"], P459=["Q5"])]
+        rows.append(row)
+    path = root / "smoke.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    batch = root / "smoke"
+    cli("ml.ingest", "wikidata", path, *options, "--output-dir", batch)
+    works, bad = parse_records((batch / "catalog.jsonl").read_bytes().splitlines())
+    cards, errors = parse((batch / "presentations.jsonl").read_bytes().splitlines(),
+                          PresentationRecord, lambda m: (m.item_key, m.source))
+    assert not bad and not errors and len(works) == len(cards) == 5
+    assert {v.media.item_key for v in cards} == {v.media.item_key for v in works}
+    assert {v.media.title for v in works} == {f"Film {i}" for i in range(1, 6)}
+    assert all(v.media.original_title is None and v.media.quality_prior is None
+               and v.media.rating_count is None for v in works)
+    report = json.loads(cli("ml.wikidata_audit", path, *options, "--vocabulary",
+                            ROOT / "ml/wikidata_vocabulary.json")[0])
+    assert report["valid"] == report["unmapped"][0]["films"] == 5
+    assert report["features"]["rating"]["missing"] == 2
+    print("Five synthetic movies, 5 catalog rows, 5 presentations, 0 rejected, 0 orphans")
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         path = root / "entities.jsonl"
         path.write_bytes(cli("ml.wikidata_fixture")[0])
         options = ["--snapshot", "synthetic-wikidata-v1"]
+        smoke(root, options)
         for name in ("first", "again"):
             _, log = cli("ml.ingest", "wikidata", path, *options, "--output-dir", root/name)
             stats = json.loads(log)

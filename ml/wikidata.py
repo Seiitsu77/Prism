@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from backend.domains.media import Media, clean
 
-ADAPTER_VERSION = "wikidata-movie-1"
+ADAPTER_VERSION = "wikidata-movie-2"
 ZH = ("zh-hans", "zh-cn", "zh-sg", "zh-my", "zh", "zh-hant", "zh-tw", "zh-hk", "zh-mo")
 LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?")
 RESEARCH = re.compile(r"movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass", re.I)
@@ -41,20 +41,46 @@ class Vocabulary:
     genres: MappingProxyType
     themes: MappingProxyType
     adapter: str
+    proposals: frozenset[tuple[str, str]] = frozenset()
 
     @classmethod
     def load(cls, path):
         data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=distinct_keys)
-        if not isinstance(data, dict) or set(data) != {"P136", "P921"}:
-            raise ValueError("expected genre and theme maps")
+        if not isinstance(data, dict):
+            raise ValueError("expected vocabulary object")
+        legacy = set(data) == {"P136", "P921"}
+        if not legacy and (set(data) != {"version", "P136", "P921"}
+                           or type(data["version"]) is not int or data["version"] < 1):
+            raise ValueError("expected positive vocabulary version and property maps")
+        verified = {"P136": {}, "P921": {}}
+        proposals = set()
         for prop, words in (("P136", GENRES), ("P921", THEMES)):
-            if not isinstance(data[prop], dict) or any(
-                not qid(k) or v not in words for k, v in data[prop].items()
-            ):
-                raise ValueError("unknown vocabulary term or invalid QID")
+            if not isinstance(data[prop], dict):
+                raise ValueError("expected property map")
+            for key, entry in data[prop].items():
+                # Legacy trusted maps contain only approved strings, never review objects.
+                if legacy:
+                    term = entry
+                else:
+                    entry = obj(entry)
+                    status = entry.get("status")
+                    required = {"term", "status", "basis"}
+                    if status == "verified":
+                        required.add("reviewer")
+                    if (status not in ("proposed", "verified") or set(entry) != required
+                            or not all(text(entry[k]) for k in required)):
+                        raise ValueError("missing mapping review information")
+                    term = entry["term"]
+                    if status == "proposed":
+                        proposals.add((prop, key))
+                if not qid(key) or term not in words:
+                    raise ValueError("unknown vocabulary term or invalid QID")
+                if (prop, key) not in proposals:
+                    verified[prop][key] = term
         digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-        return cls(MappingProxyType(data["P136"]), MappingProxyType(data["P921"]),
-                   ADAPTER_VERSION + "+" + digest)
+        revision = "" if legacy else f"+v{data['version']}"
+        return cls(MappingProxyType(verified["P136"]), MappingProxyType(verified["P921"]),
+                   ADAPTER_VERSION + revision + "+" + digest, frozenset(proposals))
 
 
 FIXTURE = Vocabulary(MappingProxyType(FIXTURE_GENRES), MappingProxyType(FIXTURE_THEMES), ADAPTER_VERSION)
@@ -136,6 +162,26 @@ def label(entity, languages):
         if name and entry.get("language", lang) == lang:
             return name
     return None
+
+
+def valid_labels(entity):
+    """Keep the original language keys, including Wikibase variant codes."""
+    for code in sorted(obj(entity.get("labels"))):
+        if (re.fullmatch(r"[a-z]{2,3}(?:-[a-zA-Z0-9]{1,8})*|simple", code)
+                and code not in ("und", "zxx") and (name := label(entity, (code,)))):
+            yield code, name
+
+
+def display_title(entity, refs, original):
+    labels = {code.lower(): name for code, name in valid_labels(entity)}
+    preferred = (*ZH, *sorted(k for k in labels if k.startswith("zh-")),
+                 "en", *sorted(k for k in labels if k.startswith("en-")))
+    localized = next((labels[k] for k in preferred if k in labels), None)
+    if localized or original:
+        return localized or original
+    code = (language(entity, refs) or "").lower()
+    return (labels.get(code) or labels.get(code.partition("-")[0]) or labels.get("mul")
+            or labels.get(min(labels, default="")))
 
 
 def names(entity, refs, prop):

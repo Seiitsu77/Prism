@@ -2,7 +2,7 @@
 
 ## Wikidata 转换契约
 
-实现遵循[交接规格](../agent/wikidata-adapter-handoff.md)与[许可边界](../agent/source-permissions.md)。本阶段只验证自编记录，不下载真实条目。原 `Media`、`normalize(row, *, snapshot)`、`to_database_record()`、公开排序与 `MODEL_VERSION` 保持原样。入口为 `ml.adapters.WikidataMovieAdapter`，Wikibase 语句读取和词表见 `ml/wikidata.py`。适配器版本 `wikidata-movie-1`。
+实现遵循[交接规格](../agent/wikidata-adapter-handoff.md)与[许可边界](../agent/source-permissions.md)。本阶段只验证自编记录，不下载真实条目。原 `Media`、`normalize(row, *, snapshot)`、`to_database_record()`、公开排序与 `MODEL_VERSION` 保持原样。入口为 `ml.adapters.WikidataMovieAdapter`，Wikibase 语句读取和词表见 `ml/wikidata.py`。适配器版本 `wikidata-movie-2`。本版按五片冒烟测试的新要求扩展展示标题回退，取代旧交接中的标题顺序。
 
 在仓库根目录运行。PowerShell 用 ASCII 写入仅含 JSON 转义的合成样例，避免旧版重定向默认 UTF-16。示例目录为一次性本地临时目录。
 
@@ -11,6 +11,7 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $dir | Out-Null
 python -S -m ml.wikidata_fixture | Set-Content -Encoding ASCII -LiteralPath "$dir\entities.jsonl"
 python -S -m ml.ingest wikidata "$dir\entities.jsonl" --snapshot synthetic-wikidata-v1 --output-dir "$dir\batch"
+python -S -m ml.wikidata_audit "$dir\entities.jsonl" --snapshot synthetic-wikidata-v1
 python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-wikidata-v1 --as-of 2026-12-22
 ```
 
@@ -25,7 +26,7 @@ python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-
 
 | 输入 | 输出及冲突处理 |
 | --- | --- |
-| labels、P1476、aliases | 标题按 zh-hans、zh-cn、zh-sg、zh-my、zh、zh-hant、zh-tw、zh-hk、zh-mo 顺序，再用唯一原名。多个不同原名则 original_title 为空。没有主标题时跳过，普通英文标签不代替原名。仅保留最多 200 字符的中文别名 |
+| labels、P1476、aliases | 标题按 zh-hans、zh-cn、zh-sg、zh-my、zh、zh-hant、zh-tw、zh-hk、zh-mo、其他 zh 变体、en、其他 en 变体、唯一 P1476、原语言标签（先完整代码再基础语言）、mul、剩余合法语言标签选取。变体和最终回退按小写代码字典序。跳过空白、语言声明与键不一致、und、zxx 及格式无效的标签。多个不同原名则 original_title 为空，仍允许其他展示标题。无可用标题才跳过。不翻译或拼接片名。仅保留最多 200 字符的中文别名 |
 | P136、P921 | 分别查独立的类型、主题编号表。仅输出 v1 受控词。不会从片名、类型或主创猜主题，未知项不转成 tags。description、episodes 为空，tags、platforms、relations 为空列表，无语义文本 |
 | P57、P272、P161 | 导演进入 creators，制作公司进入 studios。引用名依中文优先级、mul、en 取值，无名字跳过，公司名不超过 200 字符。演员编号另存 metadata_json.cast_ids，不混入导演 |
 | P179 | 唯一系列编号进入 family_id。多个不同编号置空。不推断前传、续集或改编关系 |
@@ -33,7 +34,7 @@ python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-
 | P2047 | 秒 Q11574、分 Q7727、小时 Q25235 用精确有理数换算后向上取整，取有效剪辑中的最大值，减少超时风险。未知单位、非正数或超出 32 位正整数按未知处理 |
 | P364 | 单一语言条目的 P305 优先，无可用声明时用 P218。只接受语言、可选文字和地区的严格大小写形式。多个语言、不同代码、zxx、und、mul 或格式无效置空 |
 | P166、P345 | 去重获奖条目编号存 metadata_json.award_ids。唯一有效 IMDb 作品编号（tt 加至少七位数字）存 imdb_id。只留标识，不跨来源请求或拼接数据 |
-| P444 及限定符 | 仅离线诊断，不写分值、投票数或提供方到模型。quality_prior、rating_count、popularity 一律为空，不把无评分当低质量 |
+| P444 及限定符 | 仅离线诊断。分数接受显式分母或百分号，分子的小数点可为点或逗号，不解释千位分隔符。不写分值、投票数或提供方到模型。quality_prior、rating_count、popularity 一律为空，不把无评分当低质量 |
 
 展示资料严格只有 schema_version、item_key、source、original_title、original_language、release_year 和 provenance。原名用规范化结果，长度上限 300，年份为 1870 至当前 UTC 年的下一年。越界字段单独置空，三项全空时不写。正常批次在相同规则和年度边界下可逐字节重现。年度跨越可能改变未来年份的展示资格，目录不受此限制。
 
@@ -62,7 +63,15 @@ python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-
 | Q900216 | 动画 | Q900616 | 犯罪 |
 | — | — | Q900617 | 恐怖 |
 
-两类词可以同名，只有相应属性的证据才能分别写入。同一字段不超过 20 项，每词不超过 50 字符。相对助手现有 18 词，新增动作、纪录、剧情、动画。真实编号对照尚待审核。以后可显式传 `--vocabulary <文件>` 完全替换示例对照。该文件必须是本地可信 JSON，只含两个属性映射，如 `{"P136":{"Q900200":"悬疑"},"P921":{"Q900600":"心理博弈"}}`。示例编号仍为虚构。重复键、非法 QID 或词表外词会拒绝整个配置。适配器版本追加规范化映射的 SHA-256，两份文件同步记录。不可从实体自身注入映射。更改转换规则或内置词表需要发布新 adapter 版本。
+两类词可以同名，只有相应属性的证据才能分别写入。同一字段不超过 20 项，每词不超过 50 字符。相对助手现有 18 词，新增动作、纪录、剧情、动画。真实编号对照尚待审核。显式传 `--vocabulary <文件>` 完全替换示例对照，诊断和转换须使用同一版本。不能从实体自身注入映射。
+
+### 可审核的编号表
+
+[词表草案](../../ml/wikidata_vocabulary.json)含正整数 version、P136 和 P921 两个独立对象。每个 QID 的 term 必须属于对应词表，basis 记录审核依据或待核对事项。proposed 只进入核对清单。verified 另需非空 reviewer，审核人核对本地条目定义、修订号、属性、中文等价范围和反例，写入依据及审核角色，将 version 递增后提交评审。程序只校验格式，不代替人工判断。
+
+- v1 草案有 4 个 P136 和 3 个 P921 候选，全部未核验。即使标签完全同名也不启用。显式加载草案后可用映射为零，不能用它替换合成基准词表来复现合成结果。
+- 保留旧版显式可信文件 `{"P136":{"Q900200":"悬疑"},"P921":{"Q900600":"心理博弈"}}` 的已审核字符串语义。编号为虚构。新审核流程不应使用该简写。两种格式不可混写。重复键、非法 QID、未知状态、缺审核字段或越界词会拒绝整个配置。
+- 两份输出均记录 adapter。新表版本形如 `wikidata-movie-2+v1+<规范化 JSON 的 SHA-256>`，包括提案变化。旧表保留仅追加摘要的形式。转换规则或内置表变更需更新适配器版本。未映射多语言清单、分层和缺失统计的命令见[离线审计](wikidata_missingness.md)。
 
 ### 无评分可选策略
 

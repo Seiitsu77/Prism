@@ -151,7 +151,7 @@ class WikidataMovieAdapter:
         entity = wd.validate(row, snapshot)
         refs = row.get("referenced", {})
         original = wd.unique(wd.text(wd.obj(v).get("text")) for v in wd.values(entity, "P1476"))
-        title = wd.label(entity, wd.ZH) or original
+        title = wd.display_title(entity, refs, original)
         if not title:
             return None
         mapping = self.vocabulary or wd.vocabulary(row)

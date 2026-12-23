@@ -1,3 +1,27 @@
+# Phase 2.4B 补充 · 五片兼容修复与候选资格审计
+
+从干净的 feature/recommendation、`b3df58d` 开始，执行 `git status -sb`、`git branch --show-current`。按本轮离线要求使用已有本地引用，不额外 fetch。只向指定功能分支普通推送。不接触真实电影、数据库、线上服务或 MovieLens 实验。
+
+## 完成与文件
+
+- `ml/adapters.py`、`ml/wikidata.py` 和 `ml/wikidata_vocabulary.json` 实现 wikidata-movie-2 多语标题回退和版本化审核。保留冲突原名为空的作品，未核验编号不参与匹配。仅更新转换器版本，Media、公开接口、模型版本及线上策略均未改。
+- `ml/wikidata_diagnostics.py` 识别两种小数分隔符，分开提供方、方法、量表、冲突、日期和检索时间。`ml/wikidata_audit.py` 导出未映射编号、标签、频次、分组层级、缺失率和两两共缺计数。`ml/missingness_benchmark.py` 为离线原型和三路对照。层级只用于统计。
+- `tests/ml/test_wikidata.py`、`tests/ml/test_wikidata_diagnostics.py`、`tests/ml/test_wikidata_audit.py`、`tests/ml/check_wikidata_import.py` 覆盖输入变体、审核隔离、分层、资格及后端双解析。文档包括本页、[字段规则](schema.md)、[来源](data_sources.md)、[交接示例](phase24b_results.md)、[审计方法和完整结果](wikidata_missingness.md)。
+
+## 复现和结果
+
+沿用下节记录的 v23、离线与单线程设置。历史套件仅运行原有合成测试。
+
+- `python -m pytest -q tests/ml` 通过 126 项及 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 68 项。`python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 通过 24 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v`、`python -m unittest discover -s tests/ml/selection -v` 分别通过 8、12、11、13、14 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 通过。新五片合成输入全部接收，5 条作品与 5 条展示无孤立记录或拒收。旧七行样例仍为 6 条作品、3 条展示，跳过 1 条，两次转换逐字节一致。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python -S -m ml.missingness_benchmark` 首跑发现对照脚本只按类型检查指定词，误报 49 次违规。按契约同时检查类型、主题和标签后重跑，144 次请求无违规或系列重复。240 部合成电影中 180 部同时缺五项信号。开放请求的 120 个位置中，第三层在冷启动、零填充、缺失感知下分别占 0、3、54 个。平均类型数分别 6、1.83、1，不能据此推荐上线。
+- 首次批量写文件超过 Windows 命令长度上限，分批写入成功。`python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat` 及暂存文件类型和凭据模式检查通过。仅 ML 所属目录，无原始数据、权重、凭据或生成报告。
+
+## 限制与下一步
+
+没有共享契约变更请求。需后端在获准的本地文件上运行审计，核对引用标签与源端裁剪。7 个真实编号候选均为未核验草案，需按属性审核、记录修订和依据，再固定版本重算覆盖。完整评分方法分类仍限虚构样例。分层阈值、软偏好与中性回退均为实验假设，合成统计不解决 MNAR，也不能证明真实相关性。没有生产分层过滤或模型激活。
+
 # Phase 2.4B · Wikidata 特征工程与无评分冷启动
 
 起点 `2e51352505f59fb91dff9431be68d0a51bf295ce`。读取 AGENTS、架构、职责、交接、许可和 ML 选型文档，执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only --no-stat origin/main`。干净的 `feature/recommendation` 快进至集成基线。本轮仅自编合成数据，未运行新的 MovieLens 实验，未请求 Wikidata 或其他外部数据。未动生产默认排序、Media、app、前端、共享契约、部署或数据库。

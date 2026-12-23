@@ -33,6 +33,9 @@ class WikidataTest(unittest.TestCase):
         stats = ingest(stream([entity]), source="wikidata", output=out, presentations=display,
                        snapshot=entity["provenance"]["snapshot"], errors=io.StringIO())
         self.assertEqual((stats["accepted"], stats["presentations"]), (1, 1))
+        # The handoff pins the previous adapter revision. All other fields are unchanged.
+        for example in (catalog, shown):
+            example["provenance"]["adapter"] = "wikidata-movie-2"
         self.assertEqual((json.loads(out.getvalue()), json.loads(display.getvalue())), (catalog, shown))
 
     def test_redirect_and_provenance_priority(self):
@@ -50,7 +53,7 @@ class WikidataTest(unittest.TestCase):
         self.assertEqual(c["provenance"]["semantic_fields"], [])
         self.assertEqual(c["provenance"]["dataset"], "wikidata")
         self.assertEqual(c["provenance"]["extra"], row["provenance"]["extra"])
-        self.assertEqual(p["provenance"], dict(row["provenance"], adapter="wikidata-movie-1"))
+        self.assertEqual(p["provenance"], dict(row["provenance"], adapter="wikidata-movie-2"))
         self.assertEqual((media.creators, media.studios), (("云舟",), ("纸城工作室",)))
         self.assertEqual((media.genres, media.themes, media.tags), (("悬疑",), ("心理博弈",), ()))
         for k in ("quality_prior", "rating_count", "popularity", "episodes", "description"):
@@ -100,10 +103,12 @@ class WikidataTest(unittest.TestCase):
     def test_title_order_and_sparse_presentation(self):
         row = film(4, P1476=[{"text": "Cafe\u0301  Film"}], P577=[year(1800)])
         e = row["entity"]
-        e["labels"] = {"en": {"value": "Not a title fallback"}}
-        self.assertEqual(normalize(row).title, "Café Film")
+        e["labels"] = {"en": {"value": "English title"}}
+        self.assertEqual(normalize(row).title, "English title")
+        self.assertEqual(normalize(row).original_title, "Café Film")
         e["claims"]["P1476"].append(claim("P1476", {"text": "Another"}))
-        self.assertIsNone(normalize(row))
+        self.assertEqual(normalize(row).title, "English title")
+        self.assertIsNone(normalize(row).original_title)
         e["labels"].update({k: {"value": k} for k in ("zh", "zh-tw", "zh-cn", "zh-hans")})
         e["aliases"] = {"zh": [{"value": "A"}, {"value": " A "}, {"value": "a"*201}]}
         m = normalize(row)
@@ -111,6 +116,27 @@ class WikidataTest(unittest.TestCase):
         self.assertIsNone(exports(row, m)[1])
         e["claims"]["P1476"] = [claim("P1476", {"text": "a"*301})]
         self.assertIsNone(exports(row, normalize(row))[1])
+
+    def test_multilingual_fallback_and_conflicting_originals(self):
+        row = film(8, P364=["Q6"], P1476=[{"text": "Original"}, {"text": " Original "}])
+        row["referenced"]["Q6"] = {"claims": {"P305": [claim("P305", "pt-BR")]}}
+        entity = row["entity"]
+        labels = entity["labels"] = {k: {"value": k} for k in
+                                     ("fr", "de", "mul", "pt", "pt-br", "en", "zh-hant")}
+        labels.update({"not_a_tag": {"value": "bad"}, "aa": {"language": "de", "value": "bad"},
+                       "es": {"value": "  "}, "zh": {"value": 1}})
+        for expected in ("zh-hant", "en"):
+            self.assertEqual(normalize(row).title, expected)
+            del labels[expected]
+        self.assertEqual(normalize(row).title, "Original")
+        entity["claims"]["P1476"].append(claim("P1476", {"text": "Conflict"}))
+        for expected in ("pt-br", "pt", "mul", "de", "fr"):
+            m = normalize(row)
+            self.assertEqual(m.title, expected)
+            self.assertIsNone(m.original_title)
+            self.assertIsNone(exports(row, m)[1]["original_title"])
+            del labels[expected]
+        self.assertIsNone(normalize(row))
 
     def test_language_limits_and_conflicts(self):
         row = film(5, P364=["Q6"], P577=[year(2000)])
@@ -167,7 +193,7 @@ class WikidataTest(unittest.TestCase):
             c, p = json.loads(out.getvalue()), json.loads(shown.getvalue())
             self.assertEqual((c["genres"], c["themes"], c["tags"]), (["恋爱"], ["校园"], []))
             self.assertEqual(stats["unmapped_P136:Q900201"], 1)
-            self.assertTrue(mapping.adapter.startswith("wikidata-movie-1+"))
+            self.assertTrue(mapping.adapter.startswith("wikidata-movie-2+"))
             self.assertEqual(c["provenance"]["adapter"], mapping.adapter)
             self.assertEqual(p["provenance"]["adapter"], mapping.adapter)
             for malformed in ('{"P136":{"Q1":"未知"},"P921":{}}', '{"P136":{},"P136":{},"P921":{}}',

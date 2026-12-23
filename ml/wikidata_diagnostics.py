@@ -20,22 +20,35 @@ NON_EDITIONS = {"commonswiki", "specieswiki", "metawiki", "mediawikiwiki", "wiki
 
 
 def editions(entity):
+    links = entity.get("sitelinks")
+    if not isinstance(links, dict) or any(
+        not isinstance(v, dict) or v.get("site", k) != k for k, v in links.items()
+    ):
+        return None
     return sum(bool(re.fullmatch(r"[a-z]{2,3}(?:_[a-z0-9]+)*wiki|simplewiki", key))
-               and key not in NON_EDITIONS and isinstance(link, dict)
-               and link.get("site", key) == key
-               for key, link in wd.obj(entity.get("sitelinks")).items())
+               and key not in NON_EDITIONS for key in links)
+
+
+def award_count(entity):
+    found = wd.ids(entity, "P166")
+    if found:
+        return len(found)
+    claims = wd.statements(entity, "P166")
+    if claims and all(wd.obj(s.get("mainsnak")).get("snaktype") == "novalue" for s in claims):
+        return 0
+    return None
 
 
 def score_format(raw):
     """Validate explicit scales. Do not combine or rescale scores."""
     if not isinstance(raw, str):
         return None
-    match = re.fullmatch(r"([0-9]{1,6}(?:\.[0-9]{1,6})?)\s*(%|/\s*[0-9]{1,6})", raw.strip())
+    match = re.fullmatch(r"([0-9]{1,6}(?:[.,][0-9]{1,6})?)\s*(%|/\s*[0-9]{1,6})", raw.strip())
     if not match:
         return None
     scale = match[2]
     denominator = 100 if scale == "%" else int(scale[1:])
-    number = Decimal(match[1])
+    number = Decimal(match[1].replace(",", "."))
     if denominator > 0 and number <= denominator:
         return number, denominator, scale == "%"
     return None
@@ -67,12 +80,19 @@ def qualifier(statement, prop, decode, issues):
     return next(iter(values), None)
 
 
-def ratings(entity, as_of):
+def qualifier_ids(statement, prop):
+    """Keep conflicting IDs visible for review without attributing the rating to any."""
+    entries = wd.array(wd.obj(statement.get("qualifiers")).get(prop))
+    return tuple(sorted({key for s in entries if (key := wd.item_id(wd.value(s, prop)))}))
+
+
+def ratings(entity, as_of, *, contexts=None):
     """Return film-level indicators and statement counts, with no raw ratings."""
     flags, providers, kinds = set(), set(), set()
     issues, freshness = Counter(), Counter()
     seen = set()
     groups = defaultdict(set)
+    observations = []
     for statement in wd.statements(entity, "P444"):
         raw = wd.value(statement.get("mainsnak"), "P444")
         if raw is None:
@@ -82,6 +102,8 @@ def ratings(entity, as_of):
         provider = qualifier(statement, "P447", wd.item_id, errors)
         method = qualifier(statement, "P459", wd.item_id, errors)
         count = qualifier(statement, "P7887", votes, errors)
+        # Only a P585 qualifier on this statement dates the observation.
+        # Reference snaks (including P813) and envelope timestamps never do.
         point = qualifier(statement, "P585", day, errors)
         score = score_format(raw)
         kind = METHODS.get(method)
@@ -102,6 +124,9 @@ def ratings(entity, as_of):
             issues["duplicate"] += 1
             continue
         seen.add(identity)
+        if contexts is not None:
+            scale = None if score is None else ("%" if score[2] else f"/{score[1]}")
+            observations.append((statement, provider, method, point, kind, scale, errors))
         issues.update(errors)
         if errors:
             flags.add("ambiguous")
@@ -123,10 +148,16 @@ def ratings(entity, as_of):
             freshness["within_365_days" if (as_of-point).days <= 365 else "older"] += 1
         if provider and method:
             groups[provider, method, point].add((score, count))
-    for observations in groups.values():
-        if len(observations) > 1:
+    for scores in groups.values():
+        if len(scores) > 1:
             issues["inconsistent_same_context"] += 1
             flags.add("ambiguous")
+    for statement, provider, method, point, kind, scale, errors in observations:
+        if scale and len(groups.get((provider, method, point), ())) > 1:
+            errors.add("inconsistent_same_context")
+        conflicts = tuple((prop, qualifier_ids(statement, prop)) for prop in ("P447", "P459")
+                          if "ambiguous_" + prop in errors)
+        contexts[provider, method, kind, scale, tuple(sorted(errors)), conflicts] += 1
     return flags, providers, kinds, issues, freshness
 
 
@@ -136,6 +167,7 @@ def diagnose(rows, *, snapshot, as_of):
     counts, providers, kinds, issues, fresh = (Counter() for _ in range(5))
     by_year, by_genre = defaultdict(Counter), defaultdict(Counter)
     fields, awards, languages = Counter(), Counter(), Counter()
+    contexts = Counter()
     seen = set()
     adapter = WikidataMovieAdapter()
     for row in rows:
@@ -144,7 +176,7 @@ def diagnose(rows, *, snapshot, as_of):
             continue
         seen.add(item.item_key)
         entity = row["entity"]
-        flags, sources, methods, errors, ages = ratings(entity, as_of)
+        flags, sources, methods, errors, ages = ratings(entity, as_of, contexts=contexts)
         counts.update(flags)
         providers.update(sources)
         kinds.update(methods)
@@ -155,8 +187,8 @@ def diagnose(rows, *, snapshot, as_of):
             group["films"] += 1
             group["rated"] += int("rated" in flags)
             group["votes"] += int("votes" in flags)
-        awards[str(len(wd.ids(entity, "P166")))] += 1
-        languages[str(editions(entity))] += 1
+        for counter, value in ((awards, award_count(entity)), (languages, editions(entity))):
+            counter["unknown" if value is None else str(value)] += 1
         for field in ("title", "original_title", "genres", "themes", "creators", "studios",
                       "release_year", "minutes", "family_id"):
             fields[field] += int(bool(getattr(item, field)))
@@ -171,6 +203,11 @@ def diagnose(rows, *, snapshot, as_of):
                 providers={k: coverage(v) for k, v in providers.items()},
                 methods={k: coverage(v) for k, v in kinds.items()},
                 freshness_statements=fresh, issues=issues, by_year=by_year, by_genre=by_genre,
+                statement_contexts=[
+                    dict(provider=provider, method=method, kind=kind, scale=scale,
+                         issues=list(errors), statements=total, conflicting_ids=dict(conflicts))
+                    for (provider, method, kind, scale, errors, conflicts), total in contexts.items()
+                ],
                 observed_awards=awards, wikipedia_editions=languages,
                 completeness={k: coverage(v) for k, v in fields.items()})
 
