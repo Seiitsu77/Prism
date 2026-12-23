@@ -25,6 +25,7 @@ from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import research_only
 from app.db.connection import reading
 from app.db.tables import catalog_entries, catalog_revisions
+from app.files import publish
 
 logger = logging.getLogger("prism.catalog")
 
@@ -96,7 +97,7 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
     a failure leaves none behind, and there is no file either if nothing may be exported.
     """
     check_representation()
-    if os.path.lexists(path):  # Only saves the work: another program can still create it until `_publish`.
+    if os.path.lexists(path):  # Only saves the work: another program can still create it until `publish`.
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path))
     unfinished, digest = path.with_name(f"prism-export-{secrets.token_hex(8)}.partial"), hashlib.sha256()
     file = unfinished.open("xb")  # Fails if there is such a file, so from here on it is ours to delete.
@@ -122,7 +123,7 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
             file.flush()
             os.fsync(file.fileno())  # Otherwise a power failure could leave an empty file under the final name.
         if report.exported:
-            _publish(unfinished, path)
+            publish(unfinished, path)
             report.written, report.sha256 = True, digest.hexdigest()
     finally:
         try:
@@ -130,20 +131,6 @@ def export_texts(engine: Engine, path: Path, *, domain: str | None = None, sourc
         except OSError as exc:  # It changes nothing about the export, and must not hide why that failed.
             logger.warning("Please delete %s, which this export could not: %s", unfinished, exc.strerror)
     return report
-
-
-def _publish(unfinished: Path, path: Path) -> None:
-    """Gives the finished file its name in a single step, which fails if anything has that name already.
-
-    `rename` replaces an existing file on Linux, and a hard link does so nowhere. Some file systems have
-    none, such as FAT. The export fails there, because every other way could cost somebody a file.
-    """
-    try:
-        os.link(unfinished, path)
-    except FileExistsError:
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path)) from None
-    except OSError as exc:
-        raise OSError(exc.errno, f"{exc.strerror} (the file system has to support hard links)", str(path)) from exc
 
 
 def _line(found: ApprovedText) -> dict[str, Any]:

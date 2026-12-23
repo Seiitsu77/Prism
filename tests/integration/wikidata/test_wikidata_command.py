@@ -1,0 +1,148 @@
+"""The command line. Nothing here leaves this computer."""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+import pytest
+
+from app.wikidata import __main__ as command
+from app.wikidata.client import Answer
+from tests.integration.wikidata.conftest import rows
+
+YEARS = ("--years", "1980-1989", "--years", "2000")
+CONTACT = ("--contact", "https://prism.test/contact")
+
+
+@pytest.fixture
+def run(world, monkeypatch, capsys):
+    """The command with the made-up Wikidata behind it: exit code, what it printed, and the messages."""
+    real = command.Client
+    monkeypatch.setattr(command, "Client", lambda agent, **options: real(
+        agent, **{**options, "send": world.send, "sleep": world.slept.append, "clock": lambda: sum(world.slept)}))
+
+    def start(*args):
+        try:
+            code = command.main([str(arg) for arg in args])
+        except SystemExit as exc:
+            code = exc.code
+        out, err = capsys.readouterr()
+        return code, json.loads(out) if code == 0 else out, err
+    return start
+
+
+@pytest.fixture
+def today(monkeypatch):
+    def on(day):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2027, 1, day, 23, 30, tzinfo=timezone.utc)
+        monkeypatch.setattr(command, "datetime", Clock)
+    on(15)
+    return on
+
+
+def test_a_file_from_start_to_finish(run, world, tmp_path):
+    output = tmp_path / "new" / "films.jsonl"
+    code, report, messages = run("acquire", output, "--count", 9, *YEARS, *CONTACT, "--seed", "x")
+    assert (code, report["films"], len(rows(output))) == (0, 9, 9)
+    assert report["requests"] == len(world.asked) and report["report"]["per_range"] == {"1980-1989": 5, "2000-2000": 4}
+    assert world.headers["User-Agent"].startswith("PrismCatalogBot/1.0 (https://prism.test/contact) Python-urllib/")
+    assert "classes: Q11424 film" in messages and "prism.test" not in messages
+    assert run("verify", output)[:2] == (0, json.loads((tmp_path / "new" / "films.jsonl.manifest.json").read_bytes()))
+    code, _, _ = run("acquire", output, "--count", 9, *YEARS, *CONTACT)
+    assert "exists already" in code
+
+
+def test_a_dry_run_asks_nobody_and_writes_nothing(run, world, tmp_path):
+    code, plan, _ = run("acquire", tmp_path / "new" / "films.jsonl", "--dry-run", "--count", 120, "--years", "1990-1999")
+    assert (code, plan["dry_run"], world.asked, list(tmp_path.iterdir())) == (0, True, [], [])
+    assert plan["user_agent"] == "not possible yet: --contact is missing"
+    assert plan["at_least_requests"]["query.wikidata.org"] == 11 and plan["at_least_requests"]["www.wikidata.org"] == 4
+    assert "SELECT DISTINCT ?item ?number" in plan["first_query"] and '"1990-01-01T00:00:00Z"' in plan["first_query"]
+    assert plan["selection"]["years"] == [[1990, 1999]]
+
+
+def test_the_defaults_are_500_films_of_all_decades(run, today, tmp_path):
+    _, plan, _ = run("acquire", tmp_path / "films.jsonl", "--dry-run")
+    chosen = plan["selection"]
+    assert (chosen["count"], chosen["snapshot"], chosen["min_minutes"]) == (500, "wikidata-2027-01-15", 40)
+    assert chosen["years"] == [*([y, y + 9] for y in range(1950, 2020, 10)), [2020, 2027]]
+    assert (chosen["include"], chosen["exclude"]) == (["Q11424", "Q24869", "Q29168811"], ["Q24862", "Q506240", "Q21191270"])
+
+
+@pytest.mark.parametrize("args, message", [
+    ((), "Wikimedia asks for a way to contact"), (("--contact", ""), "Wikimedia asks for a way to contact"),
+    (("--contact", "somebody"), "--contact: expected"), (("--contact", "https://prism.test\r\nX: 1"), "--contact: expected"),
+    (("--contact", "https://prism.test/)x"), "--contact: expected"), ((*CONTACT, "--user-agent", "Prism"), "--user-agent: expected"),
+    ((*CONTACT, "--user-agent", "Mozilla/5.0 (X)"), "--user-agent: expected"), ((*CONTACT, "--interval", "0"), "--interval of at least"),
+    ((*CONTACT, "--interval", "nan"), "--interval of at least"), ((*CONTACT, "--attempts", "0"), "--attempts of at least"),
+    ((*CONTACT, "--count", "0"), "count: expected"), ((*CONTACT, "--years", "1999-1990"), "years: expected"),
+    ((*CONTACT, "--snapshot", "mal-1"), "snapshot: expected"), ((*CONTACT, "--include-class", "film"), "include: expected"),
+])
+def test_mistakes_are_named_before_anybody_is_asked(run, world, tmp_path, args, message):
+    code, _, _ = run("acquire", tmp_path / "films.jsonl", *args)
+    assert message in code and code.startswith("Nothing was fetched")
+    assert (world.asked, list(tmp_path.iterdir())) == ([], [])
+
+
+def test_the_contact_can_come_from_the_environment(run, world, tmp_path, monkeypatch):
+    monkeypatch.setenv("PRISM_WIKIDATA_CONTACT", "team@prism.test")
+    assert run("acquire", tmp_path / "films.jsonl", "--count", 1, "--years", "1990")[0] == 0
+    assert "(team@prism.test)" in world.headers["User-Agent"]
+
+
+def test_a_stopped_run_says_how_to_go_on_and_keeps_its_day(run, world, today, tmp_path):
+    output, args = tmp_path / "films.jsonl", ("--count", 9, *YEARS, *CONTACT)
+    world.faults = {8: Answer(403, {}, b"")}
+    code, _, messages = run("acquire", output, *args)
+    assert (code, output.exists()) == (1, False)
+    assert "HTTP 403" in messages and "Nothing is finished" in messages and "The same command goes on from there" in messages
+    today(16)
+    assert run("acquire", output, *args, "--dry-run")[1]["resumes_run_of"] == "2027-01-15"
+    code, _, messages = run("acquire", output, "--count", 10, *YEARS, *CONTACT)
+    assert code == 1 and "different settings (count)" in messages
+    assert run("acquire", output, *args)[1]["snapshot"] == "wikidata-2027-01-15"
+    assert len(world.asked) == len(set(world.asked)) + 1
+
+
+def test_an_interrupted_run_says_so(run, world, tmp_path):
+    world.faults = {3: KeyboardInterrupt}
+    code, _, messages = run("acquire", tmp_path / "films.jsonl", "--count", 9, *YEARS, *CONTACT)
+    assert code == 130 and "Interrupted" in messages and not (tmp_path / "films.jsonl").exists()
+
+
+def test_an_earlier_file_can_be_refreshed_or_extended(run, world, tmp_path):
+    first, again, more = (tmp_path / f"{name}.jsonl" for name in ("first", "again", "more"))
+    run("acquire", first, "--count", 9, *YEARS, *CONTACT)
+    ids = [row["item_id"] for row in rows(first)]
+    world.asked = []
+    assert run("acquire", again, "--previous", first, *CONTACT)[0] == 0
+    assert [row["item_id"] for row in rows(again)] == ids and not any("sparql" in url for url in world.asked)
+    assert run("acquire", more, "--previous", first, "--count", 20, *YEARS, *CONTACT)[0] == 0
+    assert [row["item_id"] for row in rows(more)][:9] == ids and len(rows(more)) == 20
+    # A part of the file would make the other films disappear without a word.
+    first.write_bytes(b"".join(first.read_bytes().splitlines(keepends=True)[:-1]))
+    assert "first.jsonl is not usable: 8 films, not 9" in run("acquire", tmp_path / "x", "--previous", first, *CONTACT)[0]
+    more.with_name("more.jsonl.manifest.json").unlink()
+    assert "Failed: " in run("acquire", tmp_path / "x", "--previous", more, *CONTACT)[0]
+
+
+def test_verify_names_the_problem(run, tmp_path):
+    output = tmp_path / "films.jsonl"
+    run("acquire", output, "--count", 9, *YEARS, *CONTACT)
+    output.write_bytes(output.read_bytes()[:-1])
+    assert run("verify", output)[0] == "Not usable: line 9 is not a complete line"
+    assert "Failed: " in run("verify", tmp_path / "nothing.jsonl")[0]
+
+
+def test_it_needs_nothing_but_python(tmp_path):
+    """No package, no database, and not the API either. -S leaves out everything that was installed."""
+    code = ("import sys, app.wikidata.__main__ as c; c.main(sys.argv[1:]); "
+            "print(sorted(m for m in sys.modules if m.startswith('app.') and not m.startswith('app.wikidata')), file=sys.stderr)")
+    done = subprocess.run([sys.executable, "-S", "-c", code, "acquire", str(tmp_path / "f.jsonl"), "--dry-run"],
+                          capture_output=True, text=True, env={**os.environ, "PYTHONPATH": os.getcwd()})
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.strip() == "['app.files']"

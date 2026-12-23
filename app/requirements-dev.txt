@@ -3,3 +3,4 @@ httpx>=0.29,<0.30
 # pytest 9.2 crashes on CPython 3.10.0.
 pytest>=8.4,<9; python_version < "3.11"
 pytest>=9.2,<10; python_version >= "3.11"
+rdflib>=7.1,<8  # Runs the Wikidata queries on a made-up graph.

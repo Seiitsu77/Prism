@@ -2,10 +2,10 @@
 
 更新于 2026-12-22，分支 `feature/agent-backend`。写给实现 `WikidataMovieAdapter` 的推荐模块（Codex）。
 
-- **输入**：取数程序写出的 `entities.jsonl`，每行一部电影。
+- **输入**：[取数命令](wikidata-acquisition.md)写出的 `entities.jsonl`，每行一部电影。
 - **输出**：`catalog.jsonl`（作品记录）和 `presentations.jsonl`（展示资料），由后端导入。
 - `Media`、`to_database_record()` 和 `normalize(row, *, snapshot)` 都**不需要改动**，已有测试锁定。
-- 还没有取过真实数据，也没有登记 Wikidata 的许可。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
+- 取数命令已完成，但还没有联网取过真实数据，也没有登记 Wikidata 的许可。文中的影片、人名和 Q 编号都是占位，与真实条目无关。
 
 格式依据：[Wikibase JSON 说明](https://doc.wikimedia.org/Wikibase/master/php/docs_topics_json.html)、[`wbgetentities` 说明](https://www.wikidata.org/w/api.php?action=help&modules=wbgetentities)和[电影属性表](https://www.wikidata.org/wiki/Wikidata:WikiProject_Movies/Properties)，查阅于 2026-12-22。
 
@@ -91,16 +91,29 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 |---|---|
 | `schema_version` | 外层格式的版本，整数 1 |
 | `item_id` | **用来组成作品键的编号** |
-| `entity` | `wbgetentities` 返回的条目。`claims` 和 `sitelinks` 不裁剪；标签和别名只保留中文各变体、`mul` 和 `en`；不含 `descriptions` |
-| `referenced` | 条目里 `P136`、`P57`、`P272`、`P179`、`P364` 指向的条目，按编号索引。有 `labels`，语言条目另有 `P305`、`P218`。取不到的编号不出现 |
+| `entity` | `wbgetentities` 返回的条目，只有上例中的八个键，每个都在。`claims` 和 `sitelinks` 不裁剪，限定词、等级、引用和顺序都保留；标签和别名默认只保留中文各变体、`mul` 和 `en`；不含 `descriptions` |
+| `referenced` | 按编号索引的相关条目，见[下表](#相关条目)。有 `labels`，语言条目另有 `claims`，只含 `P305`、`P218`。取不到的编号不出现 |
 | `provenance` | 来源信息，**原样抄进两份输出** |
 
 取数程序保证：
 
-- `item_id` 不重复，所有记录的 `snapshot` 相同。文件要么完整，要么不存在。
-- 每行都已按选片条件确认是电影，转换程序不需要判断子类关系。
+- `item_id` 和 `entity.id` 都不重复，所有记录的 `snapshot` 相同。文件要么完整，要么不存在，可以用 `python -m app.wikidata verify` 检查。
+- 新选的每一行都已确认是上映过的电影，转换程序不需要判断子类关系。用 `--previous` 保留的旧作品不再核对，条目可能已经改变。
 - **条目被合并后，`item_id` 仍是我们以前用的编号**，`entity.id` 才是新编号。两者可能不同，所以作品键只能用 `item_id`。
-- 已删除的条目不会出现，由取数程序另行报告。
+- 已删除的条目不会出现，列在取数清单的 `missing` 里。
+
+### 相关条目
+
+条目里的值大多只是编号。为了能读懂它们，`referenced` 附上这些属性所指条目的名称，各种等级都包括：
+
+| 属性 | 含义 |
+|---|---|
+| `P136` `P921` | 类型、主题 |
+| `P57` `P161` `P272` | 导演、演员、制作公司 |
+| `P179` `P364` `P166` | 系列、原始语言、奖项 |
+| `P444` 和 `P7887` 的限定词 `P447`、`P459` | 评分由谁给出、用什么方法 |
+
+`P921`、`P161`、`P166` 和评分的限定词是 2026-12-22 新增的，只增加内容，按原来的约定写的程序不受影响。限定词 `P585`（时间）和 `P345`（IMDb 编号）本身就有值，直接在 `claims` 里。
 
 ### 读取时容易出错的地方
 
@@ -110,6 +123,7 @@ Wikidata ─取数（后端）─▶ entities.jsonl ─转换（推荐模块）�
 | `snaktype` 为 `somevalue` 或 `novalue` | 没有 `datavalue`，按未知处理 |
 | 时间 `+2019-00-00T00:00:00Z` | 月和日可以是 `00`，`date.fromisoformat` 会报错，所以现有的 `_year` 不能直接用。只取年份，`precision` 小于 9 时按未知处理 |
 | 数量 `"+6210"` | 是带符号的小数文本，不是数字，要按 `unit` 换算 |
+| 评分 `P444` | 是文本，如 `"87%"` 或 `"7.4/10"`，不同来源不能直接比较。来源、方法和时间在限定词里 |
 | 语言代码 | 标签用 `zh-hans`、`mul` 这类小写代码，不是 BCP 47 的大小写 |
 | [`mul`](https://www.wikidata.org/wiki/Help:Default_values_for_labels_and_aliases) | “多语言默认值”。人名常常只有它，没有 `zh` 或 `en` |
 
@@ -179,7 +193,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | `minutes` | `P2047` | 正整数。秒 `Q11574`、分 `Q7727`、时 `Q25235` 换算后向上取整，其他单位按未知处理。0 按未知处理 |
 | `release_year` | `P577` | 取最早的年份 |
 | `family_id` | `P179` | 系列的编号。多个不同的值时写 `null` |
-| `quality_prior` `rating_count` | — | `null`，Wikidata 没有评分 |
+| `quality_prior` `rating_count` | — | **目前写 `null`**。Wikidata 有可选的评分声明（`P444`、`P7887`），但覆盖率和适用性还没有核实，由推荐模块分析后再决定 |
 | `popularity` | — | `null`，直到推荐模块决定用什么信号。它目前不影响排序 |
 | `episodes` | — | `null`，电影不允许有值 |
 | `metadata_json` | — | `{}`，或一个 JSON 对象。不放原始响应 |
@@ -306,15 +320,14 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 
 | 阻碍 | 影响 | 由谁解决 |
 |---|---|---|
-| 本文档和 `0005` 还在 `feature/agent-backend`，不在 `main` | 推荐模块的分支看不到格式和检查命令 | 集成负责人合并 |
 | 没有 `WikidataMovieAdapter`、词表和 `ml/ingest.py` 的两处补充 | 没有可导入的文件 | 推荐模块 |
-| 取数程序还没写 | 没有真实的 `entities.jsonl`。**不影响转换程序开工**，它可以用自编记录开发 | 后端 |
+| 取数命令已完成，但没有联网运行过 | 没有真实的 `entities.jsonl`。**不影响转换程序开工**，它可以用自编记录开发 | 产品负责人同意后由后端执行 |
 | 没有项目联系地址 | 不能向 Wikimedia 发第一个请求 | 产品或部署负责人 |
-| 选片条件没有定：约 500 部怎么选，是否包括短片和电视电影 | 取数程序无法决定取哪些 | 产品负责人 |
+| 选片条件有了默认值，还没有确认：是否要求中文片名，成人影片如何处理 | 可能取到不想展示的电影，见[试运行之前](wikidata-acquisition.md#500-部试运行之前) | 产品负责人 |
 | Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
-| 没有质量先验 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
+| 没有核实过的质量先验 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
 | `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |
 | 前端的可选主题只有“心理博弈” | 用户在界面上选不到真实电影的类型 | 前端，需要先有词表 |
 
-前两项解决后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。
+第一项解决后，就能用自编的 `entities.jsonl` 在测试数据库里走通全流程，不需要联网。
