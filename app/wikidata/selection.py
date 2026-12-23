@@ -25,10 +25,11 @@ PORNOGRAPHIC = ("Q185529", "Q291")
 PENDING = ("Q2292320", "Q141693752")
 # A subject or genre whose English name has a word that begins like this is shown to a person before the public
 # sees the film. It is not a reason to leave the film out.
-SENSITIVE = ("child abuse", "child grooming", "child molest", "child pornography", "child sexual", "erotic", "hentai",
-             "human trafficking", "incest", "paedophil", "pedophil", "porn", "rape", "self-harm", "sex trafficking",
-             "sexual abuse", "sexual assault", "sexual exploitation", "sexual harassment", "sexual slavery",
-             "sexual violence", "suicid", "torture")
+SENSITIVE = ("child abuse", "child grooming", "child molest", "child pornography", "child sexual", "domestic abuse",
+             "emotional abuse", "erotic", "hentai", "human trafficking", "incest", "paedophil", "pedophil", "porn",
+             "psychological abuse", "rape", "self-harm", "sex abuse", "sex trafficking", "sexual abuse",
+             "sexual assault", "sexual exploitation", "sexual harassment", "sexual slavery", "sexual violence",
+             "spousal abuse", "spouse abuse", "suicid", "torture")
 # How many Wikimedia projects have a page: from, to. Nearly all of these pages are Wikipedia articles.
 VISIBILITY = ((0, 0), (1, 2), (3, 9), (10, 29), (30, None))
 # These end in "wiki" like the Wikipedias, and are none.

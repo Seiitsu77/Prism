@@ -240,9 +240,11 @@ def test_a_class_that_nobody_has_decided_about_stays_out_and_is_listed_on_its_ow
 
 @pytest.mark.parametrize("name, expected", [
     *((name, True) for name in ("pedophilia", "child grooming", "Child sexual abuse", "suicide", "suicidal ideation", "rape",
-                                "pornography", "gay pornographic film", "erotic thriller", "history of torture", "incest", "Erotic thriller", "RAPE")),
+                                "pornography", "gay pornographic film", "erotic thriller", "history of torture", "incest", "Erotic thriller", "RAPE",
+                                "sex abuse scandal", "spouse abuse", "spousal abuse", "domestic abuse", "psychological abuse", "emotional abuse")),
     *((name, False) for name in ("drama film", "homosexuality", "LGBTQ-related film", "sexuality", "coming of age", "war",
-                                 "drug addiction", "psychotherapeutic drama", "grape harvest", "homoerotic", "childhood", "")),
+                                 "drug addiction", "psychotherapeutic drama", "grape harvest", "homoerotic", "childhood", "",
+                                 "substance abuse", "abuse of power", "sex comedy", "prostitution", "splatter film", "genocide")),
 ])
 def test_which_topics_need_a_look(name, expected):
     assert is_sensitive(name, SENSITIVE) is expected
