@@ -1,3 +1,17 @@
+# Phase 2.4C 后续 · 生产词表审核提案
+
+从干净的 `feature/recommendation`、`ef05128` 开始，执行 `git status -sb`、`git branch --show-current`。只使用既有文档、属性汇总及授权的本地只读试点文件。未联网补采，未调用外部评分，未运行排序或模型实验。
+
+- [类型审核表](genre_review.md)按已验收报告顺序列出前 20 个 P136。建议批准 12 项，修订 5 项，暂缓 3 项。首批如获批，两组分别可覆盖 168/250、175/250。扩词优先处理惊悚，单独新增可再覆盖 1、5 部。歌舞与音乐分开，剧情喜剧不拆分。
+- [题材审核表](topic_review.md)仅使用 P921。列出 89 个已观察编号和 3 个未出现的旧候选。12 个具体题材若独立扩词获批，分别可覆盖 6/250、17/250。其余暂缓。两组分别去重，类型与题材不交叉推导。
+- `tests/ml/check_vocabulary_review.py` 校对前 20 顺序、标签、分组计数和条件覆盖。运行时受控词表、适配器、排序、契约均无改动。标签不能替代原始定义和修订证据。没有新增 verified 或审核人。下一步在正式审批前逐项取得定义和反例，新增词另行协调助手和前端。当前没有共享契约请求。
+
+验证沿用本页 v23 离线环境。无失败项。
+
+- `python -S -m tests.ml.check_vocabulary_review ..\prism-claude\data` 通过，先核对四个文件 SHA-256，再按属性和作品键复核覆盖。
+- `python -S -m unittest tests.ml.test_wikidata tests.ml.test_wikidata_diagnostics tests.ml.test_wikidata_cohorts tests.ml.test_wikidata_audit.AuditTests.test_local_review_queue_and_conflicting_labels tests.ml.test_wikidata_audit.AuditTests.test_verified_only_with_version_review_and_property_scope` 通过 27 项。本轮仅做词表与元数据相关测试。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat`、文件清单和凭据模式检查通过。仅两份审核表、一个只读检查脚本及本页，无影片记录或采集文件。
+
 # Phase 2.4C · 真实电影元数据质量和生产词表准备
 
 起点 `d2cf097`，执行 `git status -sb`、`git branch --show-current`、`git show ecae080:docs/agent/catalog-5000-plan.md`。在 feature/recommendation 使用用户指定的两份只读文件和各自清单。分析前按计划对四个文件逐一执行 `Get-FileHash -Algorithm SHA256 -LiteralPath $file`，四项匹配，完整摘要见[分析报告](phase24c_results.md)。没有其他取数、修改 Claude 工作区、运行 MovieLens 实验、写库、改变线上行为、合并或部署。
