@@ -68,7 +68,7 @@ def examples(base, requests):
     return names, np.vstack(xs), np.concatenate(ys), groups
 
 
-def fit(data):
+def fit(data, *, primary_only=False):
     if data is None:
         return {}, {}
     names, x, y, groups = data
@@ -80,6 +80,8 @@ def fit(data):
                     num_threads=4, deterministic=True, force_col_wise=True, verbosity=-1)
     models, costs = {}, {}
     for label, removed in OMIT.items():
+        if primary_only and label != "ltr":
+            continue
         if label == "ltr_no_recvae" and REC not in names:
             continue
         keep = [i for i, key in enumerate(names)
