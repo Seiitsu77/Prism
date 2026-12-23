@@ -1,3 +1,33 @@
+# Phase 2.6A · 多领域语义检索准备
+
+从干净的 `feature/recommendation`、`7ca4b59` 执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only origin/main`，同步至 `28e05a8`。与 2.5A 对照，结构化策略、排序、冷启动文件完全不变。
+
+- [评估及选型](phase26a_semantic.md)覆盖三种预训练模型、三语证据、内存成本、已有 pgvector 和权限流程。首选 E5-small 的 384 维对称编码，保留 BGE-M3 作为后续质量对照。线上无需新增模型依赖。只查阅公开模型说明和论文，未下载模型或外部数据集。
+- [交接文档](embedding_handoff.md)包含实测命令。新增 `ml/semantic_pipeline.py`、`ml/local_e5.py`、`ml/requirements-semantic.txt`。直接读取后端导出，预检全批、去重和增量复用，发布完整 JSONL 1.0。复用既有编码协议和缓存逻辑，独立缓存文件及版本空间。仅限 synthetic。真实 Wikidata 仅批准 store 和 display，本轮依据既有汇总分析，无真实逐片内容读取、文本外发、编码、训练、数据库写入或应用接入。
+- 新增 `tests/ml/semantic/test_semantic_pipeline.py`、`tests/ml/semantic/test_local_e5.py` 和 `tests/ml/check_semantic_pipeline.py`。后端导出序列化与导入解析的四领域离线联调通过，首次计算 4 条，重跑 0 条，输出逐字节一致。其余改动为本页和上述两份文档。
+- 下列检查通过。向量与编码测试 12 项，推荐模块顶层与应用交接回归 234 项、1,564 个子测试，unittest 101 项（有重叠）。范围检查通过，无测试失败。未执行 MovieLens 实验或数据库套件。实际 CPU 和 CUDA 路径只跑临时微型模型，没有验证预训练权重吞吐或语义表现。
+
+```powershell
+$py = '.\ml\raw\v23\Scripts\python.exe'
+$appPy = '.\ml\.venv\Scripts\python.exe'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:HF_HOME = "$PWD\ml\raw\hf"
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:OMP_NUM_THREADS = '1'
+& $appPy -m tests.ml.check_semantic_pipeline --encoder-python $py
+& $py -m pytest -q -p no:cacheprovider tests/ml/semantic tests/ml/research/test_embedding.py
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $appPy -m pytest -q -p no:cacheprovider @($suite.FullName) tests/integration/test_embedding_records.py tests/integration/test_semantic_texts.py tests/agent/test_strategies.py
+& $appPy -m unittest discover -s tests/ml
+& $appPy scripts/check_scope.py
+git diff --exit-code 7ca4b59 -- backend/domains/structured.py backend/domains/ranking.py backend/domains/cold_start.py
+git diff --cached --check
+```
+
+**后续**　先做原创三语匹配与负例评测。真实目录需要逐项补齐 embed、redistribute、字段和批次导出许可，再单独审核入口。当前真实电影缺少剧情简介，不能将类型复述当成新增语义。尚无共享契约请求。TV、Game 的来源、产品筛选和应用端检索需后续协同。
+
 # Phase 2.5A · 电影结构化个性化排序 V2
 
 从干净的 `feature/recommendation`、`10490bb` 开始，执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge-base --is-ancestor 9139ec5 origin/main`、`git merge --ff-only origin/main`。快进到 `9139ec5`。只读应用和已正式转换目录，先核对摘要及六字段覆盖，再固定[离线协议](phase25a_protocol.md)。
