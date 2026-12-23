@@ -18,7 +18,7 @@
 | 本分支合并进 `main` | 迁移 `0006`、接收检查和 `--sha256` 都在 `feature/agent-backend`，未合并 | 集成负责人 |
 | 13 个电影类型逐项签核，另存为**第 4 版**词表 | **已完成**。`10490bb` 记录产品负责人批准了全部 13 项，见推荐模块的 `docs/ml/genre_signoff.md` | — |
 | 正式转换，并通过[接收检查](#3-接收) | **已完成**，结果只在本机 | — |
-| 产品负责人批准 Wikidata 的 `store` 和 `display` | 未登记 | 产品负责人 |
+| 产品负责人批准 Wikidata 的 `store` 和 `display` | **已批准**（2026-12-23），导入时在[第 6 步](#6-登记许可)登记 | — |
 | 决定新用户的列表按什么排列 | 没有评分时全部并列，按作品编号排列 | 推荐模块提出，产品负责人确认 |
 | 决定上线时怎样处理示例作品 | 见[第 9 步](#9-撤下示例作品)。**撤下后动漫频道是空的** | 产品负责人 |
 | 数据文件有备份 | **只有取数那台电脑上的一份**，重新取不会得到相同的文件 | 产品负责人 |
@@ -27,7 +27,7 @@
 
 ### 最小许可登记
 
-只登记两种用途，其余四种不登记。**没有登记就是不允许**，不需要再写一条拒绝。
+产品负责人在 2026-12-23 批准了 `store` 和 `display`，**只有这两种**。其余四种没有批准，也不登记。**没有登记就是不允许**，不需要再写一条拒绝。
 
 | 用途 | 登记 | 依据 |
 |---|---|---|
@@ -39,7 +39,7 @@
 
 **CC0 只覆盖结构化数据。** 转换程序只读结构化声明、标签和别名，不读维基百科正文，也不读图片。评分虽然在 Wikidata 里，但往往出自第三方网站，它只保留在 `metadata_json` 里供诊断，不展示，也不参与排序。
 
-以上是工程上的整理，不是法律意见。登记的人要亲自打开条款页面确认，`--terms-dated` 填当天看到的页面日期。
+以上是工程上的整理，不是法律意见。2026-12-23 打开条款页面核对过，上面写明结构化数据以 CC0 发布。当时的版本是 [2548950862](https://www.wikidata.org/w/index.php?title=Wikidata:Licensing&oldid=2548950862)，最后编辑于 2026-09-24。
 
 ## 二、导入
 
@@ -161,10 +161,10 @@ app\.venv\Scripts\python -m app.db check
 
 ### 6. 登记许可
 
-把日期换成当天看到的条款页面日期：
+**登记只对当前这个数据库有效**，演练用的和正式的要各执行一次。`--terms-dated` 是条款页面的最后编辑日期。执行前再看一眼页面底部，如果又编辑过，先确认仍是 CC0，再换成新的日期：
 
 ```powershell
-app\.venv\Scripts\python -m app.db allow --source wikidata --use store display --basis "Wikidata 结构化数据以 CC0 1.0 发布，只用于存储和展示" --decided-by "产品负责人" --terms-url https://www.wikidata.org/wiki/Wikidata:Licensing --terms-dated 2026-12-23
+app\.venv\Scripts\python -m app.db allow --source wikidata --use store display --basis "产品负责人 2026-12-23 批准。Wikidata 结构化数据以 CC0 1.0 发布，只用于存储和展示" --decided-by "产品负责人" --terms-url https://www.wikidata.org/wiki/Wikidata:Licensing --terms-dated 2026-09-24
 ```
 
 ```powershell

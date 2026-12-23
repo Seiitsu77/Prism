@@ -412,7 +412,7 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 |---|---|---|
 | `WikidataMovieAdapter`、`ml.catalog_5000` 和签核过的词表已在 `feature/recommendation` 完成（`10490bb`），**还没有合并** | 主分支上不能重新转换，也没有接收检查要用的词表 | 推荐模块提交，负责人合并 |
 | 带 `review` 标记的作品（首批 5,000 部之外有 141 部）由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
-| Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
+| Wikidata 的许可还没有写入数据库 | `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#6-登记许可)。在那之前导入会被拒绝，这是有意的。`embed` 没有批准，不能生成向量 | 执行导入的人 |
 | 没有质量先验。评分只用于诊断，知名度也不能代替质量 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
 | 作品键 `movie:wikidata:Q…` 没有正式确认 | 发布后不能再改，因为反馈和快照会一直引用它 | 产品负责人、契约负责人 |
 | `include=metadata` 还没有评审 | 展示资料能存，但用户看不到 | 契约负责人、前端 |

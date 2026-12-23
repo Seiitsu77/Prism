@@ -5,7 +5,7 @@
 - **许可登记**：每个来源可以用来做什么，由人逐项决定并留下依据。**没有登记的用途一律拒绝。**
 - **展示资料**：原名、原始语言和年份，只给人看，不参与推荐。每个来源分开存放，可以一次全部删除。
 
-目前没有接口返回展示资料，[元数据契约](movie-catalog-integration.md#五元数据契约提案)还在评审。登记表里也没有任何真实来源，程序不替人做决定。Wikidata 的最小登记方案见 [wikidata-import-plan.md](wikidata-import-plan.md#最小许可登记)，尚未执行。
+目前没有接口返回展示资料，[元数据契约](movie-catalog-integration.md#五元数据契约提案)还在评审。登记表里也没有任何真实来源，程序不替人做决定。Wikidata 的 `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#最小许可登记)。
 
 ## 许可登记
 
@@ -40,7 +40,7 @@ app\.venv\Scripts\python -m app.db permissions
 | `--use` | 一个或多个用途 |
 | `--basis` | **必填**，为什么可以或不可以 |
 | `--decided-by` | **必填**，由哪个职责决定，如“产品负责人”。不要写人名 |
-| `--terms-url` `--terms-dated` | 条款链接，以及条款的日期 |
+| `--terms-url` `--terms-dated` | 条款链接，以及条款的日期，例如页面的最后编辑日期 |
 | `--valid-until` | 只用于 `allow`。最后有效的一天（UTC），过后自动失效 |
 | `--max-age-days` `--notice` | 只用于 `allow`。最长保存天数，以及必须原样显示的声明。**登记后这项用途仍会被拒绝**，见下文 |
 
