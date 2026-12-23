@@ -25,6 +25,15 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 - **再次导入、审核、导出或导入向量之前，要先用 `allow` 登记来源**，自编数据也一样。各演示文档已加上这条命令，`seed` 会自己登记那三部示例作品。
 - 登记表里没有任何真实来源。**Wikidata 的各项许可要由产品负责人决定后登记**，程序没有预填。
 
+## 首批 5,000 部：准备中
+
+产品负责人已决定[首批的组成](catalog-5000-plan.md#已经决定的)：页面数 30 以上 2,000 部，10–29 共 2,500 部，3–9 共 500 部，各组按年代分层。**没有联网，没有改程序，下载还没有批准。**
+
+- [取数计划](catalog-5000-plan.md)写明了配额规则、预计的请求、存储和用时，以及程序要改什么。
+- 预计约 350–500 次请求、15–20 分钟、0.5 GB。如果连演员姓名也取，约 1,000–1,700 次、35–50 分钟。
+- **正在等推荐模块**用试运行的两份文件分析资格和缺失情况。文件能被他们的 `d2cf097` 读取，已试过。
+- **类型词表还没有核实，500 部没有一部映射出类型。** 所以 3–9 组的条件应按原始编号判断。
+
 ## Phase 2.4B 试运行：500 部
 
 2026-12-22 经批准执行，[完整的汇总](wikidata-acquisition.md#试运行结果)。只改了文档，没有改程序。
@@ -33,14 +42,14 @@ Wikidata 转换程序由推荐模块编写，已在 `feature/recommendation` 完
 - **约四分之三的电影没有中文标签**，约一半没有片长，一成左右有主题，一成多有评分。
 - **资料是否齐全主要取决于知名度**：有 10 个以上维基页面的约 2.2 万部电影，类型和片长几乎都有，八成以上有中文标签。
 - **排除了 10 部色情片，标记了 14 部待复核。** 其中 2 部因为属于子类而排除，清单没有写出子类名称，要人工核对。
-- [接下来要决定的](wikidata-acquisition.md#接下来要决定的)：第一批的范围、由谁复核、评分能否使用。
+- [接下来要决定的](wikidata-acquisition.md#接下来要决定的)：由谁复核带标记的电影。第一批的范围和评分的用途已决定。
 
 ## Phase 2.4B 修正：五部试取之后
 
 试取的汇总结果见 [wikidata-acquisition.md](wikidata-acquisition.md#五部试取)。以下改动先用自编数据和本机的模拟服务验证，再用于[试运行](#phase-24b-试运行500-部)。
 
 - **片名不再丢失**：电影的标签和别名保留全部语言，`P1476` 全部保留，语言条目增加 `P424`。没有中文或英文片名、甚至没有片名的电影都照收，数量写进清单。
-- **[片名规则](wikidata-adapter-handoff.md#片名怎样选)与推荐模块对齐**：以他们已实现的 `wikidata-movie-2` 为准。用自编数据试过，格式兼容。另请他们补三处，其中一处仍会丢掉作品：没有标签，而原名有多个不同的值。
+- **[片名规则](wikidata-adapter-handoff.md#片名怎样选)与推荐模块对齐**：以他们已实现的 `wikidata-movie-2` 为准。用自编数据试过，格式兼容。另请他们补三处，已在 `d2cf097` 完成。
 - **排除明确的色情片**：查 `P31` 和 `P136`，连同全部子类，没有选项可以关闭。
 - **敏感题材只标记，不排除**：标记写进 `provenance.review`。**`approve --source` 和 `import --approve` 会拒绝带标记的作品**，要由人看过再用 `--item` 点名。
 - **按需要取条目**：要 5 部先取 5 部，之后按合格率决定每批的数量。
@@ -403,9 +412,9 @@ HTTP 路由 main.py
 - 主题匹配规则若有变化（目前是规范化后精确匹配 `themes`、`genres`、`tags`），请提前告知。后端的 SQL 按同一规则预筛候选，规则放宽而 SQL 不改就会漏掉作品。随机对照测试能发现这种不一致。
 - 个性化依赖 `recommend_from` 的 `score` 参数、`ranking.features`、`ranking.prior` 和 `Score`，相似度与 `TagSimilarity` 一致，有测试对照。请评估[权重](personalization.md#打分)，或提供自己的打分策略代替 `TasteScore`。
 - 有偏好时逐个候选打分，是个性化的主要开销，也是 50,000 部作品时不达标的原因。请考虑提供批量打分，或先召回再排序，见 [serving-readiness.md](serving-readiness.md#阻碍)。列表过窄也需要在排序里解决。
-- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)请再补三处，并继续原样带上 `provenance.review`。
+- **Wikidata 转换程序请按 [wikidata-adapter-handoff.md](wikidata-adapter-handoff.md) 编写。** `wikidata-movie-2` 已兼容新的输入。[片名规则](wikidata-adapter-handoff.md#片名怎样选)的三处已在 `d2cf097` 补上，请继续原样带上 `provenance.review`。
 - 没有许可登记的来源无法导入。
-- 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**估计只有一成多的电影有，而且集中在知名电影**，适用性请你们分析。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
+- 第一批真实目录用 Wikidata，它有可选的评分声明（`P444`、`P7887`），**估计只有一成多的电影有，而且集中在知名电影**，已决定只用于诊断。知名度也不能代替质量。上线前请决定用什么作质量先验，否则新用户的列表会按作品编号排列，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度)。
 - 语义检索依赖 `Media.semantic_text` 的拼接方式。它若改变，受影响的作品要重新审核并补算向量，请提前告知。建议由推荐模块定义文本格式的编号。
 - 生成向量时读取[导出的文本文件](semantic-retrieval.md#导出审核过的文本)，不要自己构造 `Media`。`model_version` 要包含池化、截断长度等编码方式，否则换了编码方式后程序只能发现一部分。
 - 目前的编码程序只读前 128 个 token，放行简介之前请先评估截断的影响。
@@ -454,7 +463,7 @@ HTTP 路由 main.py
 1. 在有 Docker 的机器上按 [database.md](database.md) 启动一次 compose，再跑数据库测试。
 2. 与前端联调 `PRISM_STORAGE=postgres`，重点看重启后的收藏、喜欢和撤销。
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
-4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。500 部试运行也已完成。接下来由产品负责人[决定第一批的范围和复核人](wikidata-acquisition.md#接下来要决定的)，由推荐模块补上[片名规则](wikidata-adapter-handoff.md#片名怎样选)并核对词表。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
+4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，待合并。500 部试运行也已完成。接下来由推荐模块分析试运行的数据并核对词表，后端按[首批 5,000 部的计划](catalog-5000-plan.md)改取数程序，再由产品负责人批准联网。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，解决列表过窄和打分速度。
 6. 实现 Gemini 版 `IntentParser`，加超时和回退到规则解析器，再用 100 个对话案例评估。Phase 1.1 的非命令语料应一并作为评估集。
 7. 公开部署前加上限流和过期数据清理。

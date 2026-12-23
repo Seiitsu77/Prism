@@ -274,7 +274,7 @@ app\.venv\Scripts\python -m app.persona_evaluation --rounds 5 --likes 1 3
 | 权重没有评估过 | 不能说开启后更好 | 推荐模块离线评估 |
 | 冷启动时第 1 次请求慢 | 5 万部时超过 1 秒 | 后端，本阶段没有改 |
 | 过载时没有保护 | 不出错，但等待时间没有上限，测到 5 秒 | 后端和部署 |
-| 真实目录的评分没有核实过：Wikidata 有可选的评分声明，[估计只有一成多的电影有](wikidata-acquisition.md#各项内容的覆盖率)，适用性未知。来源的许可也没有登记 | 新用户的默认排序失去依据，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度) | 产品负责人和推荐模块 |
+| 真实目录的评分没有核实过：Wikidata 有可选的评分声明，[估计只有一成多的电影有](wikidata-acquisition.md#各项内容的覆盖率)，已决定只用于诊断。来源的许可也没有登记 | 新用户的默认排序失去依据，见 [movie-catalog-integration.md](movie-catalog-integration.md#评分和热度) | 产品负责人和推荐模块 |
 
 ## 建议
 
