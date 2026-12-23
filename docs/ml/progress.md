@@ -1,3 +1,26 @@
+# Phase 2.4B · 片名兼容与双批次诊断准备
+
+起点 `4f4c5c2`，执行 `git status -sb` 和 `git branch --show-current` 确认 feature/recommendation 干净。只读本地已提交的后端采集与交接版本 `3084fb1`，未切换工作区或修改后端文件。只用自编输入和已有离线回归，不联网取数，不运行新的模型实验，不合并或部署。
+
+## 交付与决策
+
+- `ml/adapters.py`、`ml/wikidata.py` 升至 wikidata-movie-3。无可用标签且有多个不同 P1476 时，按 P364 对应语言、有效语言代码、规范化文本稳定选取展示名，original_title 仍为空。中文标签优先于中文原名，中文原名优先于英文标签。P424 参与查找标签，展示语言仍使用 P305、P218。作品和展示输出沿用完整 provenance 合并规则，原样保留 review 标记。
+- `ml/wikidata_cohorts.py` 和 `ml/wikidata_diagnostics.py` 分开诊断年代样本和维基项目页面数样本。检查清单、修订号、审核标记、种子及身份重叠。两个样本独立计算覆盖与缺失，禁用合成评分方法映射。未更改线上排序或契约。
+- 测试在 `tests/ml/test_wikidata.py`、`tests/ml/test_wikidata_cohorts.py`、`tests/ml/check_wikidata_import.py`。文档更新本页、[字段规则](schema.md)、[来源说明](data_sources.md)、[双批次复现和限制](wikidata_missingness.md)以及[交接示例](phase24b_results.md)。
+
+## 离线验证
+
+沿用本文 v23 环境、离线与单线程设置。下列测试均通过，无失败项。
+
+- `python -m pytest -q tests/ml` 通过 134 项和 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 76 项。`python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 通过 32 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 通过。五片样例作品和展示各 5 条，两类解析结果均保留 review。旧样例 6 条作品、3 条展示，无拒绝或孤立行。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- 使用 PilotTests 生成临时合成文件和清单，运行两次 `python -S -m ml.wikidata_cohorts --years years.jsonl --visibility visibility.jsonl --as-of 2026-12-22`（文件参数为临时目录下的完整路径）。输出逐字节相同，两个样本各 250 行，分别覆盖 8 个年代段与 5 个页面数区间。无合并统计。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat` 和暂存文件清单、凭据模式检查通过。没有提交原始文件、清单、模型或生成报告。
+
+## 待接入
+
+待取数方提供获准的两份本地文件及独立清单后再做真实分析。本轮不报告真实覆盖。P424 仅做本地语法与标签查找，不验证外部语言注册。真实映射草案仍未核验，使用时固定词表摘要。审核标记仍需人工处理，无新增契约请求。
+
 # Phase 2.4B 补充 · 五片兼容修复与候选资格审计
 
 从干净的 feature/recommendation、`b3df58d` 开始，执行 `git status -sb`、`git branch --show-current`。按本轮离线要求使用已有本地引用，不额外 fetch。只向指定功能分支普通推送。不接触真实电影、数据库、线上服务或 MovieLens 实验。

@@ -2,6 +2,20 @@
 
 本轮没有读取五部真实电影。用五条自编信封模拟冲突原名、不同展示语言、缺少元数据和三种分数写法。另用七条基础信封核对统计分母，用 240 部合成电影观察排序。没有采集、外部模型、训练、入库或线上开关。
 
+## 250 + 250 双批次离线诊断
+
+待采集端提供两份经批准的本地 JSONL 和各自的同名附加 `.manifest.json` 清单后执行。依据后端采集实现 `3084fb1`。示例使用 PowerShell，`$asOf` 应设为分析约定的固定日期（YYYY-MM-DD）。命令只读文件，向标准输出打印 JSON。不请求网络、不导入数据库、不运行排名或训练。原始文件、清单和含引用标签的报告保持在受控目录。
+
+```powershell
+python -S -m ml.wikidata_cohorts --years .\data\pilot-years.jsonl --visibility .\data\pilot-visibility.jsonl --as-of $asOf --vocabulary ml/wikidata_vocabulary.json
+```
+
+- 读取 `pilot-years.jsonl.manifest.json`、`pilot-visibility.jsonl.manifest.json`。检查每组实际行数及清单计数均为 250，核对内容 SHA-256、各自快照、revision 与 lastrevid、逐部 review 与清单的对应关系。两组可以同名快照，种子必须不同。A 组无页面分层，B 组使用约定五档。组内、组间都检查 item_id 和重定向后的 entity.id，重叠或校验失败时不输出部分报告。摘要用于一致性检查，不验证清单签发者。
+- 顶层只含 `years` 与 `visibility` 两个独立报告。各自保存文件摘要、快照、抽样种子、采集清单分层统计 acquisition_strata 及转换器和词表摘要。bands 在 A 组按转换得到的最早有效 P577 年份划分十年段，B 组按**全部维基项目**页面数分 0、1–2、3–9、10–29、30 以上，缺值单列 unknown。百科语言版数量另算。年代归一化与采集端对上映日期精度的判断可能不同，以清单为抽样记录。
+- bands 的 films 计该层全部输入，包含无可用片名的记录。其余列是各项计数，缺省的层级为零。review 统计有待复核标记的作品，display_title 为可显示标题，chinese_label 只计中文标签。raw_genre 为原始有效 P136 编号覆盖，mapped_genre 与 runtime 要求有可用作品，rated 计格式可解析的 P444。以该层 films 为分母。复核标记不会自动变成拒绝、授权或质量信号。
+- 每组 metadata 复用缺失、分层及未映射报告，ratings 统计可用作品的评分格式、提供方、方法、歧义、票数和时效。评分报告的 films 可以少于 250。双批次入口使用同一份显式词表，默认加载仓库的待审草案，当前没有核验通过的真实映射。方法编号保留，禁用合成评分方法分类。与下文独立的合成评分命令分开。
+- 不合并两组的分母。两种分层都改变了样本分布，B 组还排除了 A 组。未加权样本比例不能代表总体。已用两组各 250 条合成信封及配套清单做回归和命令行复现，真实样本结果尚不可用。
+
 ## 复现与词表审核
 
 按[转换说明](schema.md)生成合成 entities.jsonl 和临时目录后，在仓库根目录执行以下命令。

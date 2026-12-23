@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from backend.domains.media import Media, clean
 
-ADAPTER_VERSION = "wikidata-movie-2"
+ADAPTER_VERSION = "wikidata-movie-3"
 ZH = ("zh-hans", "zh-cn", "zh-sg", "zh-my", "zh", "zh-hant", "zh-tw", "zh-hk", "zh-mo")
 LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?")
 RESEARCH = re.compile(r"movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass", re.I)
@@ -164,24 +164,51 @@ def label(entity, languages):
     return None
 
 
+def label_code(code):
+    """Wikimedia label key, not a language value for the presentation contract."""
+    if (isinstance(code, str) and re.fullmatch(r"[a-z]{2,3}(?:-[a-zA-Z0-9]{1,8})*|simple", code)
+            and code.partition("-")[0] not in ("und", "zxx")):
+        return code.lower()
+    return None
+
+
 def valid_labels(entity):
     """Keep the original language keys, including Wikibase variant codes."""
     for code in sorted(obj(entity.get("labels"))):
-        if (re.fullmatch(r"[a-z]{2,3}(?:-[a-zA-Z0-9]{1,8})*|simple", code)
-                and code not in ("und", "zxx") and (name := label(entity, (code,)))):
+        if label_code(code) and (name := label(entity, (code,))):
             yield code, name
 
 
-def display_title(entity, refs, original):
+def titles(entity, refs):
+    """Separate the choice of display text from certainty about the original."""
+    originals = []
+    for claim in values(entity, "P1476"):
+        if name := text(obj(claim).get("text")):
+            originals.append((label_code(claim.get("language")), name))
+    original = unique(name for _, name in originals)
     labels = {code.lower(): name for code, name in valid_labels(entity)}
-    preferred = (*ZH, *sorted(k for k in labels if k.startswith("zh-")),
-                 "en", *sorted(k for k in labels if k.startswith("en-")))
-    localized = next((labels[k] for k in preferred if k in labels), None)
-    if localized or original:
-        return localized or original
-    code = (language(entity, refs) or "").lower()
-    return (labels.get(code) or labels.get(code.partition("-")[0]) or labels.get("mul")
-            or labels.get(min(labels, default="")))
+    languages = title_languages(entity, refs)
+
+    def preference(pair):
+        code, name = pair
+        # Code and NFC text break ties independently of source statement order.
+        rank = languages.index(code) if code in languages else len(languages)
+        return rank, code is None, code or "", name
+
+    if not labels:
+        return (min(originals, key=preference)[1] if originals else None), original
+
+    chinese = (*ZH, *sorted(k for k in labels if k.startswith("zh-")))
+    english = ("en", *sorted(k for k in labels if k.startswith("en-")))
+    zh_originals = [(code, name) for code, name in originals
+                    if code and code.partition("-")[0] == "zh"]
+    display = (next((labels[k] for k in chinese if k in labels), None)
+               or (min(zh_originals, key=preference)[1] if zh_originals else None)
+               or next((labels[k] for k in english if k in labels), None)
+               or original
+               or next((labels[k] for k in languages if k in labels), None)
+               or labels.get("mul") or labels[min(labels)])
+    return display, original
 
 
 def names(entity, refs, prop):
@@ -199,21 +226,47 @@ def aliases(entity):
                 yield alias
 
 
-def language(entity, refs):
+def language_ref(entity, refs):
     choices = values(entity, "P364")
     if not choices or not all(map(item_id, choices)):
         return None
     key = unique(map(item_id, choices))
     if not key:
         return None
-    ref = obj(refs.get(key))
-    codes = [text(v) for v in values(ref, "P305") if v is not None]
+    return obj(refs.get(key))
+
+
+def standard_code(raw):
+    codes = [text(v) for v in raw if v is not None]
     if not codes:
-        codes = [text(v) for v in values(ref, "P218") if v is not None]
+        return None
     code = unique(codes)
-    if code and all(codes) and LANGUAGE.fullmatch(code) and code not in ("zxx", "und", "mul"):
+    if (code and all(codes) and LANGUAGE.fullmatch(code)
+            and code.partition("-")[0] not in ("zxx", "und", "mul")):
         return code
     return None
+
+
+def language(entity, refs):
+    """Presentation metadata still requires an unambiguous standard language code."""
+    ref = language_ref(entity, refs)
+    if ref:
+        preferred = [v for v in values(ref, "P305") if v is not None]
+        return standard_code(preferred or values(ref, "P218"))
+    return None
+
+
+def title_languages(entity, refs):
+    """Look up labels using Wikimedia keys first, then standard language aliases."""
+    ref = language_ref(entity, refs)
+    if not ref:
+        return ()
+    codes = sorted({code for raw in values(ref, "P424")
+                    if (code := label_code(raw)) and code.partition("-")[0] != "mul"})
+    for prop in ("P305", "P218"):
+        if code := standard_code(values(ref, prop)):
+            codes.append(code.lower())
+    return tuple(dict.fromkeys([*codes, *(code.partition("-")[0] for code in codes)]))
 
 
 def time_parts(v):

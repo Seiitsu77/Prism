@@ -4,7 +4,7 @@
 
 ## 输入输出
 
-[交接示例](../agent/wikidata-adapter-handoff.md)的两份期望对象除 adapter 升至 wikidata-movie-2 外逐字段一致。五片修复和候选分层另见[缺失诊断](wikidata_missingness.md)。Q900001 的两个年份取 2019，6,210 秒向上取整为 104 分，主标题“灯塔里的钟”，原名“The Lighthouse Clock”，导演“林远”，类型“悬疑”，系列 Q900400，语言 en。下面另给出一条由实际适配器生成的独立示例。每段为完整的一行 JSONL。
+[交接示例](../agent/wikidata-adapter-handoff.md)的两份期望对象除 adapter 升至 wikidata-movie-3 外逐字段一致。五片修复和候选分层另见[缺失诊断](wikidata_missingness.md)。Q900001 的两个年份取 2019，6,210 秒向上取整为 104 分，主标题“灯塔里的钟”，原名“The Lighthouse Clock”，导演“林远”，类型“悬疑”，系列 Q900400，语言 en。下面另给出一条由实际适配器生成的独立示例。每段为完整的一行 JSONL。
 
 ### entities.jsonl
 
@@ -15,13 +15,13 @@
 ### catalog.jsonl
 
 ```json
-{"item_key":"movie:wikidata:Q910008","title":"纸城910008","provenance":{"snapshot":"synthetic-wikidata-v1","retrieved_at":"2026-12-20T00:00:00Z","revision":"910008","license":"synthetic","adapter":"wikidata-movie-2","semantic_fields":[],"dataset":"wikidata","source_revision":"synthetic-wikidata-v1"},"domain":"movie","source":"wikidata","external_id":"Q910008","original_title":null,"alternative_titles":[],"description":null,"genres":["悬疑"],"themes":["心理博弈"],"tags":[],"creators":[],"studios":[],"release_year":2019,"family_id":null,"quality_prior":null,"popularity":null,"rating_count":null,"episodes":null,"minutes":98,"platforms":[],"metadata_json":{},"schema_version":1}
+{"item_key":"movie:wikidata:Q910008","title":"纸城910008","provenance":{"snapshot":"synthetic-wikidata-v1","retrieved_at":"2026-12-20T00:00:00Z","revision":"910008","license":"synthetic","adapter":"wikidata-movie-3","semantic_fields":[],"dataset":"wikidata","source_revision":"synthetic-wikidata-v1"},"domain":"movie","source":"wikidata","external_id":"Q910008","original_title":null,"alternative_titles":[],"description":null,"genres":["悬疑"],"themes":["心理博弈"],"tags":[],"creators":[],"studios":[],"release_year":2019,"family_id":null,"quality_prior":null,"popularity":null,"rating_count":null,"episodes":null,"minutes":98,"platforms":[],"metadata_json":{},"schema_version":1}
 ```
 
 ### presentations.jsonl
 
 ```json
-{"schema_version":1,"item_key":"movie:wikidata:Q910008","source":"wikidata","provenance":{"snapshot":"synthetic-wikidata-v1","retrieved_at":"2026-12-20T00:00:00Z","revision":"910008","license":"synthetic","adapter":"wikidata-movie-2"},"original_title":null,"original_language":null,"release_year":2019}
+{"schema_version":1,"item_key":"movie:wikidata:Q910008","source":"wikidata","provenance":{"snapshot":"synthetic-wikidata-v1","retrieved_at":"2026-12-20T00:00:00Z","revision":"910008","license":"synthetic","adapter":"wikidata-movie-3"},"original_title":null,"original_language":null,"release_year":2019}
 ```
 
 展示资料只有年份可用时仍可输出。若三项都不可用则跳过该展示行。Q900600 的 P921 证据独立提供“心理博弈”，删除 P921 后不保留该主题。

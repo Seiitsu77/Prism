@@ -33,6 +33,8 @@ def smoke(root, options):
         if number <= 3:
             raw = ("3/5", "2.5/5", "2,5/5")[number - 1]
             row["entity"]["claims"]["P444"] = [claim("P444", raw, P447=["Q4"], P459=["Q5"])]
+        if number == 1:
+            row["provenance"]["review"] = ["P921 Q888888 synthetic topic"]
         rows.append(row)
     path = root / "smoke.jsonl"
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -46,6 +48,9 @@ def smoke(root, options):
     assert {v.media.title for v in works} == {f"Film {i}" for i in range(1, 6)}
     assert all(v.media.original_title is None and v.media.quality_prior is None
                and v.media.rating_count is None for v in works)
+    for records in (works, cards):
+        flagged = [v.provenance["review"] for v in records if "review" in v.provenance]
+        assert flagged == [rows[0]["provenance"]["review"]]
     report = json.loads(cli("ml.wikidata_audit", path, *options, "--vocabulary",
                             ROOT / "ml/wikidata_vocabulary.json")[0])
     assert report["valid"] == report["unmapped"][0]["films"] == 5

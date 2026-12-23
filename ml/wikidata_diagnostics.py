@@ -1,4 +1,4 @@
-"""Offline population diagnostics for invented Wikibase envelopes. No serving inputs."""
+"""Offline rating coverage. The standalone CLI uses invented method IDs only."""
 
 import argparse
 import json
@@ -86,7 +86,7 @@ def qualifier_ids(statement, prop):
     return tuple(sorted({key for s in entries if (key := wd.item_id(wd.value(s, prop)))}))
 
 
-def ratings(entity, as_of, *, contexts=None):
+def ratings(entity, as_of, *, contexts=None, method_codes=METHODS):
     """Return film-level indicators and statement counts, with no raw ratings."""
     flags, providers, kinds = set(), set(), set()
     issues, freshness = Counter(), Counter()
@@ -106,7 +106,7 @@ def ratings(entity, as_of, *, contexts=None):
         # Reference snaks (including P813) and envelope timestamps never do.
         point = qualifier(statement, "P585", day, errors)
         score = score_format(raw)
-        kind = METHODS.get(method)
+        kind = method_codes.get(method)
         if not provider:
             errors.add("unknown_provider")
         if not kind:
@@ -164,19 +164,25 @@ def ratings(entity, as_of, *, contexts=None):
 def diagnose(rows, *, snapshot, as_of):
     if not snapshot.startswith("synthetic-"):
         raise ValueError("rating diagnostics require a synthetic snapshot")
+    return rating_report(rows, snapshot=snapshot, as_of=as_of, vocabulary=None, method_codes=METHODS)
+
+
+def rating_report(rows, *, snapshot, as_of, vocabulary, method_codes):
+    """Use explicitly chosen maps so synthetic method IDs cannot classify pilot scores."""
     counts, providers, kinds, issues, fresh = (Counter() for _ in range(5))
     by_year, by_genre = defaultdict(Counter), defaultdict(Counter)
     fields, awards, languages = Counter(), Counter(), Counter()
     contexts = Counter()
     seen = set()
-    adapter = WikidataMovieAdapter()
+    adapter = WikidataMovieAdapter(vocabulary)
     for row in rows:
         item = adapter.normalize(row, snapshot=snapshot)
         if item is None or item.item_key in seen:
             continue
         seen.add(item.item_key)
         entity = row["entity"]
-        flags, sources, methods, errors, ages = ratings(entity, as_of, contexts=contexts)
+        flags, sources, methods, errors, ages = ratings(
+            entity, as_of, contexts=contexts, method_codes=method_codes)
         counts.update(flags)
         providers.update(sources)
         kinds.update(methods)
