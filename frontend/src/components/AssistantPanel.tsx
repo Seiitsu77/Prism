@@ -7,10 +7,11 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatRequest, ChatTranscriptEntry, Domain, SessionState } from '../types/contract';
+import { VoiceInputControl, type VoiceInteractionState } from './VoiceInputControl';
 
 const STARTER_PROMPTS: Record<Domain, string[]> = {
-  anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫'],
-  movie: ['换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
+  anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
+  movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
 };
 
 const FOLLOWUP_PROMPTS: Record<Domain, string[]> = {
@@ -23,6 +24,15 @@ interface AssistantPanelProps {
   messages: ChatTranscriptEntry[];
   busy: boolean;
   activeEventIds: string[];
+  mobileOpen?: boolean;
+  /** Future voice UI scaffold. Disabled by default so unimplemented voice is never shown to users. */
+  voiceEnabled?: boolean;
+  voiceState?: VoiceInteractionState;
+  voiceErrorMessage?: string | null;
+  onVoiceStart?: () => void;
+  onVoiceStop?: () => void;
+  onVoiceCancel?: () => void;
+  onVoiceRetry?: () => void;
   onSendMessage: (message: string) => void;
   onRetryChat: (request: ChatRequest) => void;
   onUndoEvent: (eventId: string) => void;
@@ -34,6 +44,14 @@ export function AssistantPanel({
   messages,
   busy,
   activeEventIds,
+  mobileOpen = false,
+  voiceEnabled = false,
+  voiceState = 'idle',
+  voiceErrorMessage = null,
+  onVoiceStart,
+  onVoiceStop,
+  onVoiceCancel,
+  onVoiceRetry,
   onSendMessage,
   onRetryChat,
   onUndoEvent,
@@ -54,6 +72,13 @@ export function AssistantPanel({
     onSendMessage(trimmed);
   };
 
+  const handleKeyDown = (ev: React.KeyboardEvent<HTMLElement>) => {
+    if (ev.key === 'Escape' && mobileOpen) {
+      ev.stopPropagation();
+      onCloseMobile();
+    }
+  };
+
   const activeDomain = session.filters.domain;
   const hasUserMessages = messages.some((m) => m.role === 'user');
   const hasAssistantReply = messages.some((m) => m.role === 'assistant' && m.state_version != null);
@@ -62,9 +87,16 @@ export function AssistantPanel({
     : hasAssistantReply
       ? FOLLOWUP_PROMPTS[activeDomain]
       : [];
+  const itemCountLabel =
+    session.items.length > 0 ? `当前推荐 ${session.items.length} 部` : '当前无结果';
 
   return (
-    <aside className="assistant-panel" aria-label="Prism 常驻对话助手" data-testid="assistant-panel">
+    <aside
+      className="assistant-panel"
+      aria-label="Prism 常驻对话助手"
+      data-testid="assistant-panel"
+      onKeyDown={handleKeyDown}
+    >
       <div className="assistant-head">
         <div className="assistant-head-row">
           <div className="assistant-identity">
@@ -90,12 +122,15 @@ export function AssistantPanel({
 
         <div className="assistant-context-pills">
           <span className="ctx-chip ctx-chip--accent">
-            {session.filters.domain === 'anime' ? '动漫频道' : '电影频道'}
+            {activeDomain === 'anime' ? '动漫频道' : '电影频道'}
           </span>
-          {session.filters.domain === 'anime' && session.filters.max_episodes != null && (
+          <span className="ctx-chip mono-num" data-testid="assistant-result-count">
+            {itemCountLabel}
+          </span>
+          {activeDomain === 'anime' && session.filters.max_episodes != null && (
             <span className="ctx-chip">≤ {session.filters.max_episodes} 集</span>
           )}
-          {session.filters.domain === 'movie' && session.filters.max_minutes != null && (
+          {activeDomain === 'movie' && session.filters.max_minutes != null && (
             <span className="ctx-chip">≤ {session.filters.max_minutes} 分钟</span>
           )}
           {session.filters.themes.map((theme) => (
@@ -111,12 +146,18 @@ export function AssistantPanel({
           const hasEvent = msg.role === 'assistant' && Boolean(msg.event_id);
           const canUndo =
             hasEvent && activeEventIds.includes(msg.event_id as string);
+          const syncedList = msg.role === 'assistant' && Boolean(msg.snapshot_id);
 
           return (
             <div key={msg.id} className={`msg-row msg-row--${msg.role}`}>
               <div className="msg-bubble">{msg.text}</div>
               <div className="msg-meta">
                 <span className="mono-num">{msg.timestamp}</span>
+                {syncedList && (
+                  <span className="msg-sync-cue" data-testid="assistant-sync-cue">
+                    已同步列表
+                  </span>
+                )}
                 {canUndo && msg.event_id && (
                   <button
                     type="button"
@@ -165,9 +206,9 @@ export function AssistantPanel({
           data-testid={hasUserMessages ? 'assistant-followups' : 'assistant-starters'}
         >
           <span className="assistant-suggestions-label">
-            {hasUserMessages ? '继续追问' : '试试这样问'}
+            {hasUserMessages ? '继续追问' : '快捷表达'}
           </span>
-          <div className="assistant-suggestion-row">
+          <div className="assistant-suggestion-row" role="group" aria-label="快捷偏好表达">
             {suggestions.map((prompt) => (
               <button
                 key={prompt}
@@ -183,6 +224,16 @@ export function AssistantPanel({
       )}
 
       <form className="assistant-composer" onSubmit={handleSubmit}>
+        <VoiceInputControl
+          enabled={voiceEnabled}
+          state={voiceState}
+          errorMessage={voiceErrorMessage}
+          disabled={busy}
+          onStart={onVoiceStart}
+          onStop={onVoiceStop}
+          onCancel={onVoiceCancel}
+          onRetry={onVoiceRetry}
+        />
         <input
           type="text"
           className="composer-input"

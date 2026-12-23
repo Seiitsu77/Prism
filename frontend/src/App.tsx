@@ -238,6 +238,7 @@ export function App({
   const onboardingQueueAbortedEpochRef = useRef<number>(-1);
   const onboardingInFlightCountRef = useRef<number>(0);
   const onboardingSeedGenresRef = useRef<string[]>([]);
+  const hasServerSeedFilterRef = useRef<boolean>(false);
   const onboardingHadFeedbackFailureRef = useRef<boolean>(false);
   const lastFeedbackRef = useRef<{ payload: FeedbackRequest; itemTitle?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -984,6 +985,9 @@ export function App({
     (genres: string[]) => {
       const uniqueGenres = Array.from(new Set(genres.map((g) => g.trim()).filter(Boolean)));
       onboardingSeedGenresRef.current = uniqueGenres;
+      if (uniqueGenres.length > 0) {
+        hasServerSeedFilterRef.current = true;
+      }
       setOnboardingActiveSeedGenres(uniqueGenres);
       setOnboardingSelectedGenres(uniqueGenres);
       setOnboardingInProgress(true);
@@ -1076,61 +1080,70 @@ export function App({
     [executeFeedback, showToast],
   );
 
+  const finishOnboarding = useCallback(
+    async (reason: 'complete' | 'skip') => {
+      // Never overwrite session state or lose already-submitted Likes while a request is in flight.
+      if (onboardingInFlightCountRef.current > 0) {
+        if (reason === 'skip') {
+          return;
+        }
+        await sequentialQueueRef.current;
+      }
+
+      const usedServerSeedFilters = hasServerSeedFilterRef.current;
+      const hadFeedbackFailure = onboardingHadFeedbackFailureRef.current;
+      const latest = sessionRef.current;
+      const shouldClearSeedFilters =
+        usedServerSeedFilters &&
+        !hadFeedbackFailure &&
+        latest.filters.domain === 'movie' &&
+        latest.filters.themes.length > 0;
+
+      writeOnboardingCompleted();
+      setOnboardingCompleted(true);
+      setOnboardingInProgress(false);
+      setOnboardingStep('domain');
+      onboardingSeedGenresRef.current = [];
+      hasServerSeedFilterRef.current = false;
+      onboardingHadFeedbackFailureRef.current = false;
+      setOnboardingActiveSeedGenres([]);
+      setOnboardingSelectedGenres([]);
+
+      if (shouldClearSeedFilters) {
+        const payload: RecommendRequest = {
+          request_id: createId(),
+          state_version: latest.state_version,
+          filters: {
+            domain: 'movie',
+            themes: [],
+          },
+          limit: 10,
+        };
+        void executeRecommend(
+          payload,
+          reason === 'skip'
+            ? '已跳过引导，已清除临时类型筛选'
+            : '已完成初始化，已清除临时类型筛选',
+        );
+      }
+    },
+    [executeRecommend],
+  );
+
   const handleOnboardingComplete = useCallback(async () => {
-    // Never overwrite session state while any onboarding Like is still in flight.
-    if (onboardingInFlightCountRef.current > 0) {
-      await sequentialQueueRef.current;
-    }
-
-    const usedSeedGenres = onboardingSeedGenresRef.current.length > 0;
-    const latest = sessionRef.current;
-    const shouldClearSeedFilters =
-      usedSeedGenres &&
-      !onboardingHadFeedbackFailureRef.current &&
-      latest.filters.domain === 'movie' &&
-      latest.filters.themes.length > 0;
-
-    writeOnboardingCompleted();
-    setOnboardingCompleted(true);
-    setOnboardingInProgress(false);
-    setOnboardingStep('domain');
-    onboardingSeedGenresRef.current = [];
-    setOnboardingActiveSeedGenres([]);
-    setOnboardingSelectedGenres([]);
-
-    if (shouldClearSeedFilters) {
-      const payload: RecommendRequest = {
-        request_id: createId(),
-        state_version: latest.state_version,
-        filters: {
-          domain: 'movie',
-          themes: [],
-        },
-        limit: 10,
-      };
-      void executeRecommend(payload, '已完成初始化，已清除临时类型筛选');
-    }
-  }, [executeRecommend]);
+    await finishOnboarding('complete');
+  }, [finishOnboarding]);
 
   const handleOnboardingSkip = useCallback(() => {
-    if (onboardingInFlightCountRef.current > 0) {
-      return;
-    }
-    writeOnboardingCompleted();
-    setOnboardingCompleted(true);
-    setOnboardingInProgress(false);
-    setOnboardingStep('domain');
-    onboardingSeedGenresRef.current = [];
-    onboardingHadFeedbackFailureRef.current = false;
-    setOnboardingActiveSeedGenres([]);
-    setOnboardingSelectedGenres([]);
-  }, []);
+    void finishOnboarding('skip');
+  }, [finishOnboarding]);
 
   const handleOnboardingBackToDomain = useCallback(() => {
     setError(null);
     setErrorSource(null);
     setPendingRetry(null);
     onboardingHadFeedbackFailureRef.current = false;
+    // Keep hasServerSeedFilterRef intact so skipping from the domain step still clears server-side temp filters.
     onboardingSeedGenresRef.current = [];
     setOnboardingActiveSeedGenres([]);
     setOnboardingStep('domain');
@@ -1162,6 +1175,7 @@ export function App({
     onboardingQueueAbortedEpochRef.current = -1;
     onboardingInFlightCountRef.current = 0;
     onboardingSeedGenresRef.current = [];
+    hasServerSeedFilterRef.current = false;
     onboardingHadFeedbackFailureRef.current = false;
     setHasLastFeedback(false);
     setSession(fresh);
@@ -1335,6 +1349,7 @@ export function App({
             messages={messages}
             busy={loading}
             activeEventIds={activeEventIds}
+            mobileOpen={mobileDrawerOpen}
             onSendMessage={handleSendMessage}
             onRetryChat={(req) => void executeChat(req, { skipUserBubble: true })}
             onUndoEvent={handleUndoEvent}

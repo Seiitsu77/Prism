@@ -200,7 +200,10 @@ export function DashboardView({
         ? '已按当前筛选条件展示'
         : null;
   const isOnboardingStepActive =
-    showOnboarding && (onboardingStep === 'genres' || onboardingStep === 'preferences');
+    showOnboarding &&
+    (onboardingStep === 'genres' ||
+      onboardingStep === 'preferences' ||
+      (onboardingStep === 'domain' && (session.items.length > 0 || hasFilters)));
 
   return (
     <div className="prism-main-inner">
