@@ -19,7 +19,7 @@ from backend.domains.media import TEXT_FIELDS, Domain
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.catalog.approval import approve, overview, withdraw
+from app.catalog.approval import approve, overview, withdraw, withdrawn_in
 from app.catalog.embeddings import coverage, import_embeddings
 from app.catalog.importer import ImportReport, import_records
 from app.catalog.permissions import USES, NotPermitted, Terms, decide
@@ -93,6 +93,9 @@ def main(argv: list[str] | None = None) -> int:
         selection = command.add_mutually_exclusive_group(required=True)
         selection.add_argument("--source", help="everything from this source")
         selection.add_argument("--item", dest="items", nargs="+", metavar="ITEM_KEY")
+        if command is approving:
+            selection.add_argument("--withdrawn-in", type=int, metavar="REVISION",
+                                   help="undo one withdrawal: everything that it stopped serving")
         command.add_argument("--basis", required=True, type=_basis, help="why, for the record")
     commands.add_parser("catalog", help="what is imported and what is served")
     measuring = commands.add_parser("metadata-quality", help="how fit the metadata is for semantic use, in numbers")
@@ -136,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "withdraw":
             report = asdict(withdraw(engine, basis=args.basis, source=args.source, items=args.items))
         elif args.command == "approve":
-            result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=args.items,
+            items = args.items if args.withdrawn_in is None else withdrawn_in(engine, args.withdrawn_in)
+            result = approve(engine, basis=args.basis, source=args.source, snapshot=args.snapshot, items=items,
                              semantic_fields=args.semantic_fields, allow_export=args.allow_export)
             report, refused = asdict(result), bool(result.refused)
         elif args.command in ("allow", "deny"):

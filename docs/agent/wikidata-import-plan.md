@@ -1,0 +1,322 @@
+# 首批 5,000 部电影：导入方案
+
+更新于 2026-12-23，分支 `feature/agent-backend`。
+
+**状态：方案，尚未执行。** 没有登记真实来源的许可，没有导入真实电影，也没有改动任何现有数据库。[下面的命令](#二导入)已用自编数据在独立的临时 PostgreSQL 上逐条执行过，测试 `tests/integration/postgres/test_pg_import_plan.py` 会从本文读出它们再执行一遍，所以命令和程序不会不一致。
+
+- 范围只有 [`catalog-5000.jsonl`](catalog-5000-plan.md#给推荐模块的数据) 的 5,000 部，包括负责人确认保留的 3 部。
+- **`catalog-5000.review.jsonl` 的 141 部不转换、不导入。** 即使误导入，按来源审核也会拒绝它们。
+- 许可只登记 `store` 和 `display`。不生成向量，不导出，不训练，没有图片。
+
+## 一、开始之前
+
+缺任何一项都不要开始：
+
+| 条件 | 现状 | 由谁解决 |
+|---|---|---|
+| 转换程序 `WikidataMovieAdapter` 合并进 `main` | 在 `feature/recommendation`，未合并 | 推荐模块、集成负责人 |
+| 13 个电影类型的词表审核通过，`status` 改为 `verified` | 全部还是 `proposed`，**现在转换出来没有任何类型** | 审核人 |
+| 产品负责人批准 Wikidata 的 `store` 和 `display` | 未登记 | 产品负责人 |
+| 决定新用户的列表按什么排列 | 没有评分时全部并列，按作品编号排列 | 推荐模块提出，产品负责人确认 |
+| 决定上线时怎样处理示例作品 | 见[第 8 步](#8-撤下示例作品)。**撤下后动漫频道是空的** | 产品负责人 |
+| 数据文件有备份 | **只有取数那台电脑上的一份**，重新取不会得到相同的文件 | 产品负责人 |
+
+前两项没有完成时，可以演练，但不要导入正式使用的数据库：词表一改，5,000 部都要重新转换、导入和审核。
+
+### 最小许可登记
+
+只登记两种用途，其余四种不登记。**没有登记就是不允许**，不需要再写一条拒绝。
+
+| 用途 | 登记 | 依据 |
+|---|---|---|
+| `store` | 允许 | Wikidata 的结构化数据以 CC0 1.0 发布，见其[许可说明](https://www.wikidata.org/wiki/Wikidata:Licensing) |
+| `display` | 允许 | 同上。CC0 不要求署名，所以不填 `--notice`。界面仍建议注明来源 |
+| `embed` | 不登记 | 本阶段不生成向量 |
+| `redistribute` | 不登记 | 不导出，也不对外提供数据包 |
+| `train` `image` | 不登记 | 不训练，不使用图片 |
+
+**CC0 只覆盖结构化数据。** 转换程序只读结构化声明、标签和别名，不读维基百科正文，也不读图片。评分虽然在 Wikidata 里，但往往出自第三方网站，它只保留在 `metadata_json` 里供诊断，不展示，也不参与排序。
+
+以上是工程上的整理，不是法律意见。登记的人要亲自打开条款页面确认，`--terms-dated` 填当天看到的页面日期。
+
+## 二、导入
+
+在仓库根目录的 PowerShell 里执行。先按 [database.md](database.md#本地启动windows-powershell) 第 4 步读入 `PRISM_DATABASE_URL`。
+
+**先在一个单独的数据库里完整做一遍，再做正式的。** 新建一个，并让当前窗口指向它，把 `CHANGE_ME` 换成 `app\infra\.env` 里的密码：
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db createdb -U prism prism_rehearsal
+```
+
+```powershell
+$env:PRISM_DATABASE_URL = "postgresql://prism:CHANGE_ME@127.0.0.1:15432/prism_rehearsal"
+```
+
+每条 `app.db` 命令成功时退出码为 0，用 `$LASTEXITCODE` 查看。**不是 0 就停下**，先看输出，不要接着做下一步。
+
+### 1. 核对文件
+
+```powershell
+app\.venv\Scripts\python -m app.wikidata verify .\data\catalog-5000.jsonl .\data\catalog-5000.review.jsonl
+```
+
+校验值要与[记录的](catalog-5000-plan.md#给推荐模块的数据)一致。
+
+### 2. 转换
+
+由推荐模块的程序完成，不联网，不连数据库。目标目录必须还不存在。
+
+```powershell
+app\.venv\Scripts\python -m ml.ingest wikidata .\data\catalog-5000.jsonl --snapshot wikidata-2026-12-23 --vocabulary ml\wikidata_vocabulary.json --output-dir .\data\catalog-5000-converted
+```
+
+最后一行是统计。`accepted` 和 `presentations` 都要是 5000，`skipped`、`malformed` 和 `duplicate` 都是 0。
+
+### 3. 备份
+
+单独的演练库可以跳过。备份写在容器里再复制出来，因为 PowerShell 5.1 的 `>` 会改坏二进制文件。
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db pg_dump -U prism -d prism -Fc -f /tmp/before-wikidata.dump
+```
+
+```powershell
+docker compose -f app/infra/compose.yaml cp db:/tmp/before-wikidata.dump .\data\before-wikidata.dump
+```
+
+用 `pg_restore --list` 确认能读，再继续：
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db pg_restore --list /tmp/before-wikidata.dump
+```
+
+### 4. 升级表结构
+
+```powershell
+app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
+```
+
+```powershell
+app\.venv\Scripts\python -m app.db check
+```
+
+预期 `Database is ready.`。新迁移 `0006` 只加一列，不改动已有内容。旧版本的服务与新表结构不兼容，要和新版本一起更换。
+
+### 5. 登记许可
+
+把日期换成当天看到的条款页面日期：
+
+```powershell
+app\.venv\Scripts\python -m app.db allow --source wikidata --use store display --basis "Wikidata 结构化数据以 CC0 1.0 发布，只用于存储和展示" --decided-by "产品负责人" --terms-url https://www.wikidata.org/wiki/Wikidata:Licensing --terms-dated 2026-12-23
+```
+
+```powershell
+app\.venv\Scripts\python -m app.db permissions
+```
+
+预期 `wikidata` 的 `store` 和 `display` 为 `true`，其余四种为 `false`，`not_permitted` 为空。
+
+### 6. 导入，仍不可推荐
+
+```powershell
+app\.venv\Scripts\python -m app.db import .\data\catalog-5000-converted\catalog.jsonl --strict
+```
+
+预期 `inserted` 为 5000，`rejected` 和 `skipped_relations` 为空，`approval` 为 `null`。**`--strict` 保证有一条不合格就全部不写。** 不要加 `--approve`。
+
+```powershell
+app\.venv\Scripts\python -m app.db catalog
+```
+
+预期 `wikidata` 的 `imported` 为 5000，`served` 为 0。
+
+### 7. 审核
+
+先核对导入的内容。打开数据库：
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db psql -U prism -d prism
+```
+
+```sql
+SELECT count(*) AS films,
+       count(*) FILTER (WHERE provenance ? 'review') AS marked,
+       count(*) FILTER (WHERE provenance ->> 'snapshot' <> 'wikidata-2026-12-23') AS other_snapshot,
+       count(*) FILTER (WHERE genres = '{}') AS without_genre,
+       count(*) FILTER (WHERE minutes IS NULL) AS without_length
+  FROM media_items WHERE source = 'wikidata';
+```
+
+`films` 要是 5000，**`marked` 和 `other_snapshot` 必须是 0**。如果 13 个类型都按现在的提案通过，`without_genre` 是 542，`without_length` 是 249，见[试转换的结果](#四演练结果)。`without_genre` 接近 5000 说明词表没有生效，停下来，回到第 2 步。
+
+再看各类型的数量，应该只有词表里的词：
+
+```sql
+SELECT genre, count(*) FROM media_items, unnest(genres) AS genre
+ WHERE source = 'wikidata' GROUP BY genre ORDER BY count(*) DESC, genre;
+```
+
+人工抽看若干部之后，审核这一份快照：
+
+```powershell
+app\.venv\Scripts\python -m app.db approve --source wikidata --snapshot wikidata-2026-12-23 --basis "首批 5,000 部，按取数验收标准和词表审核结果批准"
+```
+
+预期 `added` 为 5000，`refused` 为空。**提交后，用这个数据库的服务下一次请求就会推荐它们。** 记下 `revision`。不要加 `--semantic-fields` 或 `--allow-export`，没有登记相应的许可，会被拒绝。
+
+### 8. 撤下示例作品
+
+同一个数据库里如果审核过自编的示例作品，它们会和真实电影混在一起。`catalog` 里 `served` 不为 0 的其他来源都要处理：
+
+```powershell
+app\.venv\Scripts\python -m app.db withdraw --source demo --basis "真实目录上线，不再推荐示例作品"
+```
+
+`synthetic` 等其他自编来源同样处理。**示例作品是目前仅有的动漫，撤下后动漫频道没有内容**，要由产品负责人先决定。
+
+### 9. 写入展示资料
+
+```powershell
+app\.venv\Scripts\python -m app.db import-presentations .\data\catalog-5000-converted\presentations.jsonl --strict
+```
+
+预期 `inserted` 为 5000，`rejected` 为空。目前没有接口返回这些内容，所以界面上看不到变化。
+
+### 10. 启动并验证
+
+```powershell
+$env:PRISM_ENGINE = "domains"; $env:PRISM_CATALOG = "postgres"; $env:PRISM_STORAGE = "postgres"
+```
+
+```powershell
+app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
+
+在界面上，或直接调用接口，逐项确认：
+
+| 做什么 | 预期 |
+|---|---|
+| 13 个类型各查一次 | 都有结果，作品键都以 `movie:wikidata:` 开头 |
+| “想看爱情片” | `filters.themes` 为 `["恋爱"]` |
+| “不要恐怖片” | 回复以“已排除恐怖。”开头，列表里没有恐怖片 |
+| 加上 120 分钟以内 | 每部的 `minutes` 都有值，且不超过 120 |
+| 标记看过、收藏、跳过，再撤销 | 列表相应变化，撤销后恢复 |
+| 停止服务再启动，刷新页面 | 列表、反馈和排除的类型都还在 |
+| 再执行一次第 6、7、9 步 | 全部是 `unchanged`，`revision` 不变 |
+
+```powershell
+app\.venv\Scripts\python -m app.db permissions
+```
+
+预期退出码 0，每个来源的 `not_permitted` 都为空。
+
+## 三、回滚
+
+按影响从小到大选，能用上面的就不用下面的。
+
+| 情况 | 做法 | 影响 |
+|---|---|---|
+| 某一步报错 | 不需要回滚。导入、审核和展示资料各在一个事务里，失败时什么都没有写入，进程被强制结束也一样。改正后重新执行 | 无 |
+| 个别电影有问题 | `withdraw --item movie:wikidata:Q… --basis "…"` | 下一次请求起不再推荐。以后按来源审核也不会把它带回来 |
+| 整批有问题 | [A](#a-停止推荐整批) | 下一次请求起不再推荐，数据还在 |
+| 撤下错了 | [B](#b-撤销一次撤下) | 恢复那一次撤下的作品 |
+| 要删除全部内容 | [C](#c-删除全部内容) | 作品和展示资料都删除。会话历史保留 |
+| 数据库本身有问题 | [D](#d-恢复备份) | 备份之后的会话和反馈都会丢失 |
+
+### A. 停止推荐整批
+
+```powershell
+app\.venv\Scripts\python -m app.db withdraw --source wikidata --basis "首批目录有问题，先停止推荐"
+```
+
+记下输出的 `revision`。用户已经看到的列表不变，下一次请求起为空或只有其他来源的作品。界面会提示没有符合条件的电影，不会报错。
+
+### B. 撤销一次撤下
+
+撤下过的作品，按来源审核时会被拒绝，以免误把下架的作品带回来。所以要指明撤销的是哪一次，把 `2` 换成 A 输出的 `revision`：
+
+```powershell
+app\.venv\Scripts\python -m app.db approve --withdrawn-in 2 --basis "核对后恢复"
+```
+
+只恢复那一次撤下的作品。在别的时候单独撤下的不受影响。恢复的是**现在导入表里的内容**，中间如果重新导入过，就是新的内容。
+
+### C. 删除全部内容
+
+先执行 A 和[第 3 步的备份](#3-备份)，再在 `psql` 里执行。**删除后不能恢复，只能重新导入。**
+
+```sql
+BEGIN;
+SET LOCAL prism.allow_purge = 'on';
+DELETE FROM catalog_entries WHERE split_part(item_key, ':', 2) = 'wikidata';
+DELETE FROM media_items WHERE source = 'wikidata';
+DELETE FROM media_presentations WHERE source = 'wikidata';
+COMMIT;
+```
+
+然后重启服务，清掉进程内存里的副本。会话历史里仍有当时显示的片名。CC0 不要求删除，所以这一步只在有别的理由时才需要。
+
+如果是许可的结论变了，再登记为不允许，这样以后也导入不了：
+
+```powershell
+app\.venv\Scripts\python -m app.db deny --source wikidata --use store display --basis "许可结论改变" --decided-by "产品负责人"
+```
+
+### D. 恢复备份
+
+恢复到一个**新的**数据库，不覆盖现有的。确认内容正确之后，再把 `PRISM_DATABASE_URL` 改过去，然后重启服务。
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db createdb -U prism prism_restored
+```
+
+```powershell
+docker compose -f app/infra/compose.yaml exec db pg_restore -U prism -d prism_restored --exit-on-error /tmp/before-wikidata.dump
+```
+
+容器重建过的话，`/tmp` 里的文件已经不在，先用 `docker compose … cp` 把备份复制回去。备份是在升级表结构之前做的，所以要先再执行一次第 4 步，新版本的服务才能启动。
+
+## 四、演练结果
+
+2026-12-23，临时 PostgreSQL 16.15，只监听本机，用后已删除。
+
+### 自编的 5,000 部
+
+由推荐模块 `98e9bc2` 的转换程序转换，再用真实的进程执行上面的步骤。各步用时只说明在这台电脑上的量级：
+
+| 步骤 | 用时 |
+|---|---|
+| 转换 | 1.4 秒。真实文件大得多，要 18 秒 |
+| 导入、审核、写入展示资料 | 3.2、2.6、2.2 秒 |
+| 数据库大小 | 35 MB |
+
+- **三步各在写到一半时强制结束进程**，数据库里都没有留下任何一行，重新执行即成功。
+- 三步各重复一次，5,000 条全部是 `unchanged`，目录版本不变。
+- 没有登记许可时，导入被拒绝。
+- 另外 141 部带标记的自编电影：`import --approve` 和按来源审核都一部也没有放行。
+- 13 个类型都能通过对话查到。排除恐怖和惊悚后，列表里没有这两类，也没有类型未知的电影。
+- **强制结束服务再启动**，列表、收藏、看过和排除的类型都还在。
+- 整批撤下后下一次请求即为空，撤销后列表与之前相同。升级前的备份能恢复到新数据库。
+
+没有演练到的：`docker compose` 的各条命令。这台电脑没有 Docker，`pg_dump` 和 `pg_restore` 是直接执行的。
+
+### 真实文件只核对了格式
+
+在临时目录里试转换本机的两份真实文件，再用导入程序的校验逐条检查。**没有连接数据库，转换结果已删除。** 试转换把 13 个类型都当作已审核，这只是假设：
+
+| | 5,000 部 | 141 部待复核 |
+|---|---|---|
+| 转换成功 | 5,000 | 141 |
+| 作品记录、展示资料通过校验 | 全部、全部 | 全部、全部 |
+| 带 `review` 标记 | 0 | 141 |
+| 没有类型 | 542 | 8 |
+| 没有片长 | 249 | 2 |
+
+5,000 部里各类型的数量：剧情 2,517、喜剧 959、动作 919、惊悚 634、犯罪 480、冒险 452、恐怖 447、科幻 443、恋爱 417、奇幻 407、战争 264、历史 127、纪录 96。一部电影可以有多个类型。
+
+### 要推荐模块处理的
+
+1. **转换程序还不接受“惊悚”。** `ml/wikidata.py` 的 `GENRES` 里没有这个词，词表里写了就会整份拒绝，报 `unknown vocabulary term`。`Q2484376` 也还没有写进词表。演练时在临时副本里加上了这个词。
+2. **有 80 部电影属于恐怖的细分类型，却没有“恐怖”本身的编号**，如喜剧恐怖 38 部、血浆片 13 部、吸血鬼片 11 部、砍杀片 9 部。用户说“不要恐怖片”时，它们仍可能出现。建议审核词表时把这些编号也对应到恐怖。只按英文名称统计，可能有遗漏。
+3. 5,000 部都没有质量先验，这是预期的。默认排序因此只剩作品编号，见[开始之前](#一开始之前)。

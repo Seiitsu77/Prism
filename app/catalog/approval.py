@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.domains.ranking import features
-from sqlalchemy import ARRAY, Connection, Engine, Text, any_, func, insert, literal, select, text, update
+from sqlalchemy import ARRAY, Connection, Engine, Text, any_, exists, func, insert, literal, select, text, update
 
 from app.catalog.media import content_hash, to_media
 from app.catalog.permissions import NEEDS, Permissions
@@ -160,6 +160,23 @@ def withdraw(engine: Engine, *, basis: str, source: str | None = None,
             return WithdrawalReport(current, 0)
         revision = _new_revision(db, current + 1, "withdraw", basis)
         return WithdrawalReport(revision, _close(db, revision, *selected))
+
+
+def withdrawn_in(engine: Engine, revision: int) -> list[str]:
+    """What this withdrawal stopped serving and nobody has approved since. Approving these by name undoes it.
+
+    Items that were withdrawn at another time are not among them, so an earlier takedown stays one.
+    """
+    entry, later = catalog_entries.c, catalog_entries.alias("later")
+    with engine.begin() as db:
+        found = list(db.scalars(select(entry.item_key).join(
+            catalog_revisions, catalog_revisions.c.revision == entry.to_revision).where(
+            entry.to_revision == revision, catalog_revisions.c.action == "withdraw",
+            ~exists().where(later.c.item_key == entry.item_key, later.c.from_revision > revision),
+        ).order_by(entry.item_key)))
+    if not found:
+        raise ValueError(f"revision {revision} withdrew nothing that is still withdrawn")
+    return found
 
 
 def overview(engine: Engine) -> dict[str, Any]:
