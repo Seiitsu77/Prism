@@ -39,6 +39,7 @@ import { DashboardView, type RequestErrorSource } from './components/DashboardVi
 import { AssistantPanel } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer } from './components/LibraryDrawer';
+import { ChooseThisDialog } from './components/ChooseThisDialog';
 import type { OnboardingStep } from './components/OnboardingFlow';
 
 const ONBOARDING_STORAGE_KEY = 'prism.onboarding.completed.v1';
@@ -201,6 +202,9 @@ export function App({
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [labOpen, setLabOpen] = useState<boolean>(false);
+  // Strictly in-memory local-only final selection ("就看这个") — never persisted or sent to backend.
+  const [chooseDraft, setChooseDraft] = useState<{ item: Item; domain: Domain } | null>(null);
+  const [chosenSelection, setChosenSelection] = useState<{ item: Item; domain: Domain } | null>(null);
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(readOnboardingCompleted);
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('domain');
   const [onboardingInProgress, setOnboardingInProgress] = useState<boolean>(false);
@@ -1034,6 +1038,8 @@ export function App({
     setOnboardingSubmittingKeys(new Set());
     setDetailItem(null);
     setLibraryOpen(false);
+    setChooseDraft(null);
+    setChosenSelection(null);
     setError(null);
     setErrorSource(null);
     setPendingRetry(null);
@@ -1146,6 +1152,9 @@ export function App({
             onOnboardingRetryDiscover={handleOnboardingRetryDiscover}
             onOnboardingComplete={handleOnboardingFinish}
             onOnboardingSkip={handleOnboardingFinish}
+            chosenItem={chosenSelection}
+            onChooseItem={(item) => setChooseDraft({ item, domain: session.filters.domain })}
+            onClearChosenItem={() => setChosenSelection(null)}
             onSwitchDomain={handleDomainSwitch}
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
@@ -1220,11 +1229,43 @@ export function App({
         busy={loading}
         isSaved={detailItem ? savedKeys.includes(detailItem.item_key) : false}
         isLiked={detailItem ? likedKeys.includes(detailItem.item_key) : false}
+        isChosen={detailItem ? chosenSelection?.item.item_key === detailItem.item_key : false}
         activeSaveEventId={detailSaveEventId}
         activeLikeEventId={detailLikeEventId}
         onClose={() => setDetailItem(null)}
         onFeedback={handleCardFeedback}
         onUndoEvent={handleUndoEvent}
+        onChooseItem={(item) => {
+          const parsed = parseDomainFromItemKey(item.item_key);
+          const domain: Domain = parsed === 'unknown' ? session.filters.domain : parsed;
+          setDetailItem(null);
+          setChooseDraft({ item, domain });
+        }}
+      />
+
+      {/* Local-Only "就看这个" Final Selection Confirmation Dialog */}
+      <ChooseThisDialog
+        item={chooseDraft?.item ?? null}
+        domain={chooseDraft?.domain ?? session.filters.domain}
+        metadata={
+          chooseDraft && effectiveMetadataProvider
+            ? effectiveMetadataProvider(chooseDraft.item)
+            : null
+        }
+        isAlreadyChosen={
+          chooseDraft !== null &&
+          chosenSelection?.item.item_key === chooseDraft.item.item_key
+        }
+        onConfirm={(item, domain) => {
+          setChosenSelection({ item, domain });
+          setChooseDraft(null);
+          showToast(`已选定《${item.title}》（仅当前页面有效）`);
+        }}
+        onClearSelection={() => {
+          setChosenSelection(null);
+          setChooseDraft(null);
+        }}
+        onClose={() => setChooseDraft(null)}
       />
 
       {/* Lightweight Personal Library & Preference Management Drawer */}

@@ -6,11 +6,16 @@ import {
   FastForward,
   Heart,
   Layers,
+  Play,
   Sparkles,
 } from 'lucide-react';
 import type { DirectFeedbackAction, Domain, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
-import { uniqueTags } from '../presentation/mediaMetadata';
+import {
+  resolveDisplayTitles,
+  resolveRuntimeMinutes,
+  uniqueTags,
+} from '../presentation/mediaMetadata';
 import { ItemArtwork } from './ItemArtwork';
 
 interface RecommendationCardProps {
@@ -22,8 +27,10 @@ interface RecommendationCardProps {
   busy: boolean;
   isSaved: boolean;
   isLiked: boolean;
+  isChosen?: boolean;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onOpenDetail: (item: Item) => void;
+  onChooseItem?: (item: Item) => void;
 }
 
 export function RecommendationCard({
@@ -35,12 +42,16 @@ export function RecommendationCard({
   busy,
   isSaved,
   isLiked,
+  isChosen = false,
   onFeedback,
   onOpenDetail,
+  onChooseItem,
 }: RecommendationCardProps) {
   const actionsDisabled = busy || !snapshotId;
   const isAnime = domain === 'anime';
 
+  const { primaryTitle, originalTitle } = resolveDisplayTitles(item, metadata);
+  const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
   const evidenceTags = uniqueTags(item.evidence);
@@ -54,12 +65,14 @@ export function RecommendationCard({
     if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
   } else {
     if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
-    if (item.minutes != null) secondaryMetaParts.push(`${item.minutes} 分钟`);
+    if (runtimeMinutes != null) secondaryMetaParts.push(`${runtimeMinutes} 分钟`);
   }
 
   return (
     <article
-      className={`rec-card rec-card--${domain} ${isSaved ? 'is-saved' : ''} ${isLiked ? 'is-liked' : ''}`}
+      className={`rec-card rec-card--${domain} ${isSaved ? 'is-saved' : ''} ${
+        isLiked ? 'is-liked' : ''
+      } ${isChosen ? 'is-chosen' : ''}`}
       data-testid={`rec-card-${item.item_key}`}
       style={{ animationDelay: `${Math.min(rank - 1, 5) * 45}ms` }}
     >
@@ -67,12 +80,18 @@ export function RecommendationCard({
         type="button"
         className="rec-artwork-btn"
         onClick={() => onOpenDetail(item)}
-        aria-label={`查看《${item.title}》详情`}
+        aria-label={`查看《${primaryTitle}》详情`}
       >
         <div className="rec-artwork">
           <span className="rec-rank-badge mono-num">#{rank}</span>
 
           <div className="rec-corner-badges">
+            {isChosen && (
+              <span className="rec-state-badge rec-state-badge--chosen" title="本次已选">
+                <Play size={10} fill="currentColor" />
+                本次已选
+              </span>
+            )}
             {isSaved && (
               <span className="rec-state-badge" title="已收藏">
                 <Bookmark size={10} fill="currentColor" />
@@ -91,18 +110,20 @@ export function RecommendationCard({
                 {item.episodes} 集
               </span>
             )}
-            {!isAnime && item.minutes != null && (
+            {!isAnime && runtimeMinutes != null && (
               <span className="rec-metric-badge mono-num">
                 <Clock size={11} />
-                {item.minutes} 分钟
+                {runtimeMinutes} 分钟
               </span>
             )}
           </div>
 
           <ItemArtwork
+            posterUrl={metadata?.poster_url}
+            posterAlt={metadata?.poster_alt}
             posterKind={metadata?.poster_kind}
             domain={domain}
-            title={item.title}
+            title={primaryTitle}
           />
         </div>
       </button>
@@ -115,12 +136,12 @@ export function RecommendationCard({
               className="rec-title-btn"
               onClick={() => onOpenDetail(item)}
             >
-              <h3 className="rec-title">{item.title}</h3>
+              <h3 className="rec-title">{primaryTitle}</h3>
             </button>
 
-            {metadata?.original_title && (
-              <div className="rec-original-title" title={metadata.original_title}>
-                {metadata.original_title}
+            {originalTitle && (
+              <div className="rec-original-title" title={originalTitle}>
+                {originalTitle}
               </div>
             )}
 
@@ -151,10 +172,10 @@ export function RecommendationCard({
                   ) : (
                     <span>电影</span>
                   )}
-                  {item.minutes != null && (
+                  {runtimeMinutes != null && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="mono-num">{item.minutes} 分钟</span>
+                      <span className="mono-num">{runtimeMinutes} 分钟</span>
                     </>
                   )}
                 </>
@@ -245,6 +266,19 @@ export function RecommendationCard({
             <span>跳过</span>
           </button>
         </div>
+
+        {onChooseItem && (
+          <button
+            type="button"
+            className={`choose-cta-btn ${isChosen ? 'is-chosen' : ''}`}
+            data-testid={`choose-btn-${item.item_key}`}
+            aria-pressed={isChosen}
+            onClick={() => onChooseItem(item)}
+          >
+            <Play size={13} fill="currentColor" aria-hidden="true" />
+            <span>{isChosen ? '已选定 · 查看决定' : '就看这个'}</span>
+          </button>
+        )}
       </div>
     </article>
   );

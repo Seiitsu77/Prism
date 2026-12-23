@@ -276,3 +276,31 @@
 - **回归测试**（`frontend/src/test/phase23c.test.tsx` 新增 3 项，共 11 项）：覆盖个性化移除已喜欢作品（含最后一项清空列表及撤销后回落）、`/feedback` `503` 原 `event_id` 重试 + 队列中止解锁 + 单横幅、`/feedback` `409 STALE_STATE` 刷新会话而不重放 `/recommend`。
 - **验证**：`npm test` **10 passed / 81 passed**；`typecheck` 与双配置生产构建通过；`python scripts/check_scope.py` 返回 `Scope OK: feature/frontend`。
 - **限制**：本次修复未改动后端或共享契约，前端回归测试使用隔离 `fetch` 桩模拟真实个性化排除与 `409`/`503` 响应；真实 300-item FastAPI + PostgreSQL 端到端联调待集成侧复测确认。
+
+## 12. Phase 2.3D 完成：消费者产品就绪评估与电影发现体验
+- **基线同步**：启动前已 fast-forward 至 `origin/main`（`b2331ea`）。
+- **核心交付**：
+  1. **可复用电影元数据展示层**（`types/presentation.ts`, `presentation/mediaMetadata.ts`, `ItemArtwork.tsx`, `MetadataAttribution.tsx`）：
+     - 扩展 `MediaPresentationMetadata` 支持 `localized_title`、`runtime_minutes`、`poster_url`、`poster_alt`、`metadata_source`、`metadata_attribution`。
+     - 新增 `sanitizePosterUrl`（仅允许 `https://` 与同源相对路径 `/...`，拦截 `javascript:` / `http://` / `//...`），`ItemArtwork` 支持懒加载真实海报并在加载失败时自动回退本地棱镜占位图（`useId()` 消除多卡片渐变 ID 冲突）。
+     - 新增 `MetadataAttribution` 署名组件，仅在显式提供来源时展示（mock 模式下明确标示「合成演示数据」，HTTP 无适配器模式下绝不伪造元数据或署名，绝不直连 TMDB 或引入 API 密钥）。
+  2. **决策导向「就看这个」本地原型**（`ChooseThisDialog.tsx`, `phase23d.css`, `RecommendationCard.tsx`, `ItemDetailDrawer.tsx`, `DashboardView.tsx`, `App.tsx`）：
+     - 在推荐卡片与详情抽屉中提供与「喜欢/收藏/看过/跳过」视觉和语义完全独立的 **`就看这个`** 动作按钮。
+     - 确认弹窗复用 `useDialogA11y`（焦点锁定、`Escape` 关闭、焦点回归），显式声明仅保存在当前页面内存（不写 `localStorage`、不发后端事件、不采集统计）。
+     - 确认后在看板展示柔和的 `chosen-banner`（「本次已选定：《…》」），支持随时更换或取消。
+  3. **产品就绪文档**（`docs/frontend/product-readiness.md`, `docs/frontend/metadata-proposal.md`）：
+     - 汇总首访体验审计结论、真实电影目录接入准备度、本地决策原型边界及 Phase 2.4 剩余依赖。
+  4. **新增回归测试**（`frontend/src/test/phase23d.test.tsx`，4 项）：
+     - 安全海报 URL 校验与 `onError` 占位回退、双标题/片长回退逻辑、HTTP 默认无伪造元数据与显式适配器热插拔、`就看这个` 无障碍弹窗与零网络写入/零持久化。
+     - 同时将 `phase23c.test.tsx` 中 `503` 快速连击队列测试的 `20ms` 定时器改为确定性 Promise 门控，消除高负载并行测试下的竞态抖动。
+- **测试、构建与范围验证**：
+  - `npm --prefix frontend test`：**11 passed / 85 passed**（`3.78s`）。
+  - `npm --prefix frontend run typecheck`：通过。
+  - **默认构建（Lab 关闭）**：通过（`index-DzSAUTuZ.js` `342.84 kB` / `101.58 kB` gzip，`index-5seiOFsm.css` `61.88 kB` / `11.44 kB` gzip，`RecommendationLab-a5sDiu20.js` `583.16 kB` / `163.05 kB` gzip）。
+  - **开启构建（`VITE_ENABLE_RECOMMENDATION_LAB=true`）**：通过（`index-h6zOQeXw.js` `342.84 kB` / `101.58 kB` gzip，`RecommendationLab-Dvb-oIPU.js` `583.16 kB` / `163.05 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **Phase 2.4 剩余前端依赖**：
+  - 经批准的后端电影元数据只读字段/端点（详见 `docs/frontend/metadata-proposal.md`）。
+  - 可选跨刷新个人片库摘要端点（`GET /api/v2/library`）。
+  - 如需跨设备持久化「就看这个」决定或引导完成状态，建议评估独立于 `like` / `watched` 的契约字段。
+  - 语音输入按规划预留。

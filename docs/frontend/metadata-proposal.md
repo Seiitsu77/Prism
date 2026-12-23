@@ -25,15 +25,22 @@
 
 | 字段 | 类型 | 适用频道 | 说明 |
 | --- | --- | --- | --- |
+| `localized_title` | `string \| null` | 全部 | 本地化展示标题；缺失时回退服务端 `item.title` |
 | `original_title` | `string \| null` | 全部 | 原文标题（如英文/日文标题），用于多语言作品辨识 |
 | `release_year` | `number \| null` | 全部 | 发行/上映年份（整数） |
 | `release_label` | `string \| null` | 全部 | 可选发行时间标签（如 `2024 年秋季`） |
+| `runtime_minutes` | `number \| null` | 电影 | 电影片长兜底字段（优先使用服务端 `item.minutes`） |
 | `description` | `string \| null` | 全部 | 经审核的作品简介（纯文本，不含 HTML） |
 | `genres` | `string[]` | 全部（电影重点强调） | 作品类型列表（如 `["悬疑", "惊悚"]`） |
 | `themes` | `string[]` | 全部（动漫重点强调） | 主题标签列表（如 `["心理博弈"]`） |
 | `series_info` | `string \| null` | 动漫（未来含剧集） | 连载/形态说明（如 `原创季番 · 已完结`） |
-| `poster_url` | `string \| null` | 全部 | 经授权且同源/可信 CDN 托管的海报 URL；缺失时前端使用本地占位图 |
+| `poster_url` | `string \| null` | 全部 | 经授权且同源/可信 `https://` 托管的海报 URL；缺失或加载失败时前端自动回退本地占位图 |
 | `poster_alt` | `string \| null` | 全部 | 海报无障碍替代文本 |
+| `metadata_source` | `string \| null` | 全部 | 元数据来源名称（如经批准的片库适配器名），用于诚实署名 |
+| `metadata_attribution` | `string \| null` | 全部 | 可选来源署名说明文本（纯文本） |
+
+### 决策动作（可选后续评估）
+Phase 2.3D 中的「就看这个」（Choose this）当前为**纯本地内存原型**，不依赖任何新接口。若后续需跨刷新/跨设备记录用户最终决定，建议独立评审新动作或只读列表接口，**切勿将其混入 `like` 或 `watched` 反馈事件**。
 
 ### 个人片库（Library）增强建议
 当前 `GET /api/v2/session?include=feedback` 返回 `saved_item_keys`、`liked_item_keys` 与 `active_events`（含 `title`）。若后续允许用户**跨会话刷新后直接查看片库完整卡片或点击进入详情**，建议评估：

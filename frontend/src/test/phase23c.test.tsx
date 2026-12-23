@@ -550,6 +550,10 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     ];
     const recommendCalls: unknown[] = [];
     const feedbackCalls: Array<Record<string, unknown>> = [];
+    let resolveFirstFailure!: () => void;
+    const firstFailureGate = new Promise<void>((resolve) => {
+      resolveFirstFailure = resolve;
+    });
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -576,7 +580,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         feedbackCalls.push(body);
         if (feedbackCalls.length === 1) {
-          await new Promise((r) => setTimeout(r, 20));
+          await firstFailureGate;
           return jsonResponse(
             { error: { code: 'SERVICE_UNAVAILABLE', message: '反馈服务暂时繁忙' } },
             503,
@@ -612,9 +616,10 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     await user.click(await screen.findByTestId('onboarding-choose-movie'));
     expect(await screen.findByTestId('onboarding-seed-grid')).toBeInTheDocument();
 
-    // Queue 2 likes rapidly; first fails with 503 -> second MUST NOT fire, buttons MUST unlock
+    // Queue 2 likes rapidly before the first settles; first fails with 503 -> second MUST NOT fire, buttons MUST unlock
     await user.click(screen.getByTestId('onboarding-like-movie:ext:20'));
     await user.click(screen.getByTestId('onboarding-like-movie:ext:21'));
+    resolveFirstFailure();
 
     const errBanner = await screen.findByTestId('onboarding-error');
     // Single banner only (no duplicate outer error-banner!)

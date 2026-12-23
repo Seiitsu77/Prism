@@ -1,17 +1,52 @@
+import { useEffect, useId, useState } from 'react';
 import type { Domain } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
+import { sanitizePosterUrl } from '../presentation/mediaMetadata';
 
 interface ItemArtworkProps {
+  posterUrl?: MediaPresentationMetadata['poster_url'];
+  posterAlt?: MediaPresentationMetadata['poster_alt'];
   posterKind?: MediaPresentationMetadata['poster_kind'];
   domain: Domain;
   title: string;
 }
 
 /**
- * Original local synthetic SVG artwork and graceful missing-poster placeholder.
- * No external URLs, scraping, or copyrighted assets.
+ * Reusable media artwork component supporting:
+ * 1. Future approved poster URLs (https:// or same-origin relative only) with error fallback
+ * 2. Original local synthetic SVG artwork (mock mode only)
+ * 3. Graceful missing-poster local placeholder with unique SVG gradient IDs
+ * No direct TMDB calls, scraping, or copyrighted assets.
  */
-export function ItemArtwork({ posterKind, domain, title }: ItemArtworkProps) {
+export function ItemArtwork({
+  posterUrl,
+  posterAlt,
+  posterKind,
+  domain,
+  title,
+}: ItemArtworkProps) {
+  const safeUrl = sanitizePosterUrl(posterUrl);
+  const [imgFailed, setImgFailed] = useState(false);
+  const uid = useId().replace(/:/g, '');
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeUrl]);
+
+  if (safeUrl && !imgFailed) {
+    return (
+      <img
+        src={safeUrl}
+        alt={posterAlt?.trim() || `${title} 海报`}
+        className="poster-image"
+        loading="lazy"
+        decoding="async"
+        data-testid="poster-image"
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
   if (posterKind === 'origami') {
     return (
       <svg
@@ -178,7 +213,7 @@ export function ItemArtwork({ posterKind, domain, title }: ItemArtworkProps) {
   const secondary = domain === 'anime' ? '#a78bfa' : '#818cf8';
   const bgStart = domain === 'anime' ? '#0d1526' : '#161217';
   const bgEnd = domain === 'anime' ? '#13162a' : '#111426';
-  const gradId = `poster-placeholder-${domain}`;
+  const gradId = `poster-placeholder-${domain}-${uid}`;
 
   return (
     <div
