@@ -8,7 +8,7 @@ import json
 import re
 import shlex
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from sqlalchemy import text
@@ -31,6 +31,19 @@ def command(start):
 
 def sql(start):
     return next(code for kind, code in BLOCKS if kind == "sql" and code.startswith(start))
+
+
+def filled(argument, variables, path=Path):
+    """An argument of a command with its variables filled in, as the system needs it that runs the tests.
+
+    The plan is written for PowerShell. Elsewhere a backslash does not separate a folder from a file.
+    """
+    first, *rest = PureWindowsPath(argument).parts or [argument]
+    if first in variables and rest:
+        return str(path(variables[first], *rest))
+    for name, value in variables.items():
+        argument = argument.replace(name, value)
+    return argument
 
 
 # Every genre alone and with the next one, and films about which little is known.
@@ -88,8 +101,7 @@ class Operator(Shop):
         from app.db.__main__ import main as database
         from app.wikidata.__main__ import main as wikidata
         module, *args = [part.strip('"') for part in shlex.split(line, posix=False)]
-        for name, value in self.variables.items():
-            args = [arg.replace(name, value) for arg in args]
+        args = [filled(arg, self.variables) for arg in args]
         assert not any("$" in arg for arg in args)
         args = [str(self.folder / arg.rpartition("\\")[2]) if arg.startswith(".\\data\\") else arg for arg in args]
         self.capsys.readouterr()
@@ -111,6 +123,24 @@ class Operator(Shop):
             SELECT m.source, count(*) AS imported, count(e.item_key) AS served, count(p.item_key) AS shown
               FROM media_items m LEFT JOIN catalog_entries e ON e.item_key = m.item_key AND e.to_revision IS NULL
               LEFT JOIN media_presentations p ON p.item_key = m.item_key GROUP BY m.source""")}
+
+
+@pytest.mark.parametrize("path, folder, file", [
+    (PurePosixPath, "/tmp/pytest-of-someone/a folder", "/tmp/pytest-of-someone/a folder/catalog.jsonl"),
+    (PureWindowsPath, r"C:\Temp\a folder", r"C:\Temp\a folder\catalog.jsonl")])
+def test_the_paths_of_the_plan_work_on_every_system(path, folder, file):
+    variables = {"$converted": folder, "$signed": folder + "/signed.json", "$catalogSha": "AB12"}
+    assert filled(r"$converted\catalog.jsonl", variables, path) == file
+    # Everything else stays as it is, but for the variables.
+    for argument, expected in (("$converted", folder), ("$signed", folder + "/signed.json"), ("", ""),
+                               ("SHA-256 $catalogSha", "SHA-256 AB12"), ("app/alembic.ini",) * 2,
+                               ("https://www.wikidata.org/wiki/Wikidata:Licensing",) * 2):
+        assert filled(argument, variables, path) == expected
+
+
+def test_no_path_of_the_plan_keeps_a_backslash_on_linux():
+    paths = [part for line in COMMANDS for part in shlex.split(line, posix=False) if part.startswith("$converted\\")]
+    assert len(paths) >= 2 and not any("\\" in filled(part, {"$converted": "/tmp/a"}, PurePosixPath) for part in paths)
 
 
 @pytest.fixture

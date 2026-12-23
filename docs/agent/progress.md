@@ -430,7 +430,7 @@ HTTP 路由 main.py
 | API，PostgreSQL 目录（同一套测试） | 181 通过 | 181 通过 |
 | API，会话和目录都用 PostgreSQL | 181 通过 | 181 通过 |
 | API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 181 通过 | 181 通过 |
-| 数据库专项 `tests/integration/postgres` | 473 通过 | 473 通过 |
+| 数据库专项 `tests/integration/postgres` | 476 通过 | 476 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 253 通过 |
 | 接收转换结果的检查 `tests/integration/test_converted_files.py` | 33 通过，1 跳过 | 33 通过，1 跳过 |
 | 导出时的文件安全 | 30 通过 | 30 通过 |
@@ -439,6 +439,7 @@ HTTP 路由 main.py
 
 2026-12-23 在 Phase 2.4D 收尾的改动之后全部重新运行过。
 
+- **修正了导入方案测试在 Linux 上的失败**：`test_pg_import_plan.py` 执行文档里的 PowerShell 命令时，`$converted\catalog.jsonl` 里的反斜杠在 Linux 上成了文件名的一部分。现在用 `pathlib` 拼接，并按 Linux 和 Windows 的规则各检查一遍。只改了测试工具。开发用的电脑上没有 Linux 环境，**修正后还没有在 Linux 上实际运行过**。
 - **跳过的一项**要用推荐模块的 `ml.catalog_5000`，合并后会自动运行。在临时目录里把两个分支的代码放在一起试过，通过。它确认真实的转换程序写出的内容与后端的测试数据逐条相同。
 - **出现过一次超时**：10 组测试同时运行时，3.13 的 `test_pg_load_test.py` 有一项等待服务响应超过 60 秒。单独重跑整个文件、单独重跑这一项 2 次、6 份同时跑，全部通过，**没有重现，原因没有查明**。这次没有改动服务的代码。后来在验证真实目录时，双进程服务又[出现过一次](real-catalog-validation.md#没有查明的问题)。
 
