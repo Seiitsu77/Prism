@@ -260,7 +260,7 @@ def test_the_shared_module_still_checks_every_condition():
 
 
 @pytest.mark.parametrize("changes, message", [
-    ({"personalization": "on"}, "^Unknown PRISM_PERSONALIZATION: 'on'. Use off or labels or labels_cold_start or semantic$"),
+    ({"personalization": "on"}, "^Unknown PRISM_PERSONALIZATION: 'on'. Use off or labels or labels_cold_start or semantic or structured or structured_mmr$"),
     ({"personalization": "labels", "catalog": "bundled"}, "^PRISM_PERSONALIZATION=labels requires PRISM_CATALOG=postgres"),
     ({"personalization": "semantic"}, "requires PRISM_EMBEDDING_MODEL, PRISM_EMBEDDING_VERSION and PRISM_EMBEDDING_DIM"),
     ({"personalization": "semantic", "embedding_model": "m", "embedding_version": "1"}, "requires PRISM_EMBEDDING_MODEL"),

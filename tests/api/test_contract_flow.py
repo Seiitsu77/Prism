@@ -16,10 +16,10 @@ def test_flow_matches_the_shared_contract_exactly(make_app, sequential_ids, help
     http = helpers.Api(make_app(new_id=sequential_ids)).http
     for step, response in run(http):
         assert response.status_code == 200, response.text
-        assert response.json() == step["response"], step["path"]
+        assert response.json() == helpers.contract(step["response"]), step["path"]
 
 
-def test_flow_does_not_depend_on_example_ids(api):
+def test_flow_does_not_depend_on_example_ids(api, helpers):
     """Same flow with production ids: only the correlation ids may differ."""
     actual = {}
 
@@ -28,7 +28,7 @@ def test_flow_does_not_depend_on_example_ids(api):
                 for k, v in step["request"].items()} if "request" in step else None
 
     for step, response in run(api.http, translate):
-        body, expected = response.json(), dict(step["response"])
+        body, expected = response.json(), dict(helpers.contract(step["response"]))
         for field in ("snapshot_id", "event_id"):
             if field in expected:
                 actual[expected[field]] = body[field]

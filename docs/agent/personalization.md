@@ -13,6 +13,8 @@
 | `off`（默认） | 只看质量先验，反馈只决定隐藏什么 |
 | `labels` | 按主题、类型和标签，把与喜欢的作品相近的排到前面。喜欢过的作品不再推荐 |
 | `labels_cold_start` | 与 `labels` 相同，另外让没有喜欢记录的用户看到类型和年代各不相同的作品，见[冷启动](#冷启动) |
+| `structured` | 电影按类型、导演、公司、年代、片长和系列比较，没有可用的偏好时用冷启动。动漫与 `labels` 相同。见 [structured-ranking.md](structured-ranking.md) |
+| `structured_mmr` | 与 `structured` 相同，另外让一页里的作品各不相同 |
 | `semantic` | 在 `labels` 的基础上，再参考审核过的文本向量 |
 
 - 除 `off` 以外都要求 `PRISM_ENGINE=domains`、`PRISM_CATALOG=postgres` 和 `PRISM_DATABASE_URL`，因为偏好要从审核过的目录算出。会话存储用 `memory` 或 `postgres` 均可，只有后者能在重启后保留偏好。
@@ -102,7 +104,7 @@
 - **所有新用户看到的仍是同一份列表。** 种子只取自筛选条件，不取自用户，所以换一组条件会换一批，换一个人不会。
 - **有了可用的喜欢就结束**，之后与 `labels` 逐项相同。全部撤销后回到冷启动。收藏、看过和跳过不会结束它。
 - **喜欢的作品说明不了口味时也用它**，例如只喜欢过一部没有类型的电影。否则这一次喜欢会把整页换回按编号排的列表。
-- **候选里只要有一部带质量分，就仍按质量分排。** `ColdStart` 不看质量，用它会丢掉已知的信息。演示目录有质量分，所以在那里看不到变化。真实目录导入后，要撤下所有带质量分的示例作品。
+- **候选里只要有一部带质量分，就仍按质量分排。** `ColdStart` 不看质量，用它会丢掉已知的信息。演示目录有质量分，所以在那里看不到变化。真实目录导入后，要撤下所有带质量分的示例作品。**`structured` 和 `structured_mmr` 不受这一条限制**，见[接入的细节](structured-ranking.md#决定之外的细节)。
 - `evidence` 为空，有主题条件时只列命中的条件，不会说成是推荐理由。
 - **隐藏一部会牵动后面的几部**，因为后面的选择取决于前面已有的类型和年代。在 300 部自编电影上隐藏首页的一部，其余 9 部里有 5 到 9 部还在。
 - 版本记为 `cold-start-1`。推荐模块改动 `ColdStart` 后，有一项测试会失败，提醒换版本。
@@ -111,7 +113,7 @@
 
 ## 退路
 
-偏好帮不上忙时，按固定的顺序退回，不报错，相同的输入总是得到相同的结果。设为 `labels_cold_start` 且候选都没有质量分时，下表里“按质量先验排序”都改为冷启动，`strategy` 记为 `cold_start`，原因照写。日志的 `fallback` 写明原因：
+偏好帮不上忙时，按固定的顺序退回，不报错，相同的输入总是得到相同的结果。设为 `labels_cold_start` 且候选都没有质量分时，下表里“按质量先验排序”都改为冷启动，`strategy` 记为 `cold_start`，原因照写。`structured` 和 `structured_mmr` 在电影频道也是这样，不论有没有质量分。日志的 `fallback` 写明原因：
 
 | `fallback` | 情况 | 结果 |
 |---|---|---|
@@ -134,6 +136,8 @@
 | | `prism-prior-2.1.1+taste-2` | 受标签偏好影响 |
 | | `prism-prior-2.1.1+taste-2+semantic` | 至少一部作品因向量而加分 |
 | | `prism-prior-2.1.1+cold-start-1` | 由冷启动排出 |
+| | `prism-prior-2.1.1+structured-movie-2` | 由结构化排序排出 |
+| | `prism-prior-2.1.1+structured-movie-2+mmr-1` | 同上，再经多样性重排 |
 | `config_revision` | `skip_ttl_seconds=86400` | 未开启，与以前相同 |
 | | `skip_ttl_seconds=86400;liked=hidden;personalization=labels` | 当时的配置，`liked=hidden` 表示喜欢过的作品被隐藏 |
 | | `…;personalization=semantic;embedding=["模型", "版本", 64]` | 同时记录向量空间 |
@@ -165,10 +169,10 @@
 
 | 字段 | 含义 |
 |---|---|
-| `strategy` | 实际采用的排序：`prior`、`labels`、`labels_cold_start`、`cold_start` 或 `semantic`。[新策略](ranking-strategies.md#接口)用自己登记过的词 |
+| `strategy` | 实际采用的排序：`prior`、`labels`、`labels_cold_start`、`structured`、`structured_mmr`、`cold_start` 或 `semantic`。[新策略](ranking-strategies.md#接口)用自己登记过的词 |
 | `fallback` | 没有按配置排序的原因，取值见[退路](#退路) |
 | `profile_ms` | 算出偏好的耗时，包括策略为这个人做的准备 |
-| `rerank_ms` | 重排的耗时，包含在 `rank_ms` 里。目前只有冷启动才有 |
+| `rerank_ms` | 重排的耗时，包含在 `rank_ms` 里。冷启动和两种结构化排序才有 |
 | `semantic_ms` `semantic_candidates` | 查找相近作品的耗时和找到的数量。只有真正查询时才有 |
 | `totals.as_configured` `totals.fallbacks` `totals.fallback_rate` | 按配置排序的次数、退回的次数和比例 |
 
@@ -180,7 +184,7 @@
 
 在一台开发机上用自编数据测量，**不是生产性能**。完整的数字、环境和测量方法见 [serving-readiness.md](serving-readiness.md)，真实的 5,000 部电影上的结果见 [real-catalog-validation.md](real-catalog-validation.md)。
 
-- **新用户没有额外开销**，与默认排序相同。`labels_cold_start` 除外，见[冷启动的结果](ranking-strategies.md#冷启动的结果)。
+- **新用户没有额外开销**，与默认排序相同。会用到冷启动的几种设置除外，见[冷启动的结果](ranking-strategies.md#冷启动的结果)。`structured` 的耗时见[实际延迟](structured-ranking.md#实际延迟)。
 - **主要开销是逐个打分。** 有偏好时，推荐模块不能走只看先验的捷径，要为每个候选算标签重合。喜欢 1 部时，10,000 部作品约多 28 毫秒，50,000 部时约多 160 毫秒。
 - **吞吐明显下降**：计算在 Python 里进行，一个进程同一时刻只能算一个。10,000 部作品时只剩约三分之一，50,000 部时约四分之一。
 - **算偏好可以忽略**，喜欢 50 部时也不到 1 毫秒，所以没有必要存储。
@@ -196,10 +200,10 @@
 ## 局限
 
 - **权重没有评估过。** 目前只证明了在自编目录和[真实的 5,000 部电影](real-catalog-validation.md)上，变化的方向符合预期，不能说明推荐变好了多少。
-- **真实电影只有几个类型标签，大量作品同分**，名次由作品编号决定。口味相近的人看到几乎一样的列表，见[诊断](real-catalog-validation.md#诊断)。
+- **真实电影只有几个类型标签，大量作品同分**，名次由作品编号决定。口味相近的人看到几乎一样的列表，见[诊断](real-catalog-validation.md#诊断)。`structured` [没有这个问题](structured-ranking.md#有喜欢)，另有[自己的几处异常](structured-ranking.md#发现的异常)。
 - 没有衰减：很久以前的喜欢与刚才的同样重要。要改变口味，只能撤销。
 - 不能表达“不喜欢”，契约里也没有这个动作。
-- **没有多样性处理，列表会过窄。** 在演示目录里，喜欢同一类型的 3 部作品后，10 部推荐全部是这个类型，见 [serving-readiness.md](serving-readiness.md#行为评估)。真实目录上也一样。
+- **`labels` 没有多样性处理，列表会过窄。** 在演示目录里，喜欢同一类型的 3 部作品后，10 部推荐全部是这个类型，见 [serving-readiness.md](serving-readiness.md#行为评估)。真实目录上也一样。
 - 标签必须完全相同才算重合，“科幻”和“科幻片”是两个标签。不同来源的标签没有统一过。
 - 会话是匿名的。换浏览器或清除 Cookie 后，偏好从头开始。
 - 来自另一频道的喜欢作用较轻，因为只有主题能共享，而且只算一半。两个频道的主题用词不同时完全不起作用。

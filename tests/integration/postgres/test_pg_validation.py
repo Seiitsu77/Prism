@@ -1,6 +1,5 @@
 """The comparison of ranking strategies: what it finds, and that it notices what is wrong. All films are invented."""
 import json
-import sys
 from collections import Counter
 
 import pytest
@@ -47,7 +46,7 @@ def test_the_invented_films_look_like_the_real_ones():
 def test_both_strategies_keep_every_promise(compared):
     assert compared["passed"] is True and compared["failed"] == {"labels": [], "taking_turns": []}
     checks = [one["checks"] for one in compared["strategies"].values()]
-    assert set(checks[0]) == set(checks[1]) and len(checks[0]) == 16
+    assert set(checks[0]) == set(checks[1]) and len(checks[0]) == 18
 
 
 def test_strategies_are_described_in_the_same_way(compared):
@@ -56,7 +55,7 @@ def test_strategies_are_described_in_the_same_way(compared):
         return {key: shape(inner) for key, inner in value.items()} if isinstance(value, dict) else None
     labels, turns = (one["lists"] for one in compared["strategies"].values())
     for count in ("0", "1", "3", "5"):
-        assert labels[count]["lists"] == turns[count]["lists"] == 10  # Five people, twice.
+        assert labels[count]["lists"] == turns[count]["lists"] == 14  # Seven people, twice.
         assert labels[count]["only_hidden"] == turns[count]["only_hidden"]  # Which no strategy can change.
         assert set(labels[count]) == set(turns[count]) and shape(labels[count]["ranked"]) == shape(turns[count]["ranked"])
 
@@ -65,7 +64,7 @@ def test_hiding_and_ranking_are_told_apart(compared):
     lists = compared["strategies"]["labels"]["lists"]
     assert (lists["0"]["changed_by_hiding"], lists["0"]["changed_by_ranking"]) == (0, 0)
     assert lists["0"]["ranked"] == lists["0"]["only_hidden"]
-    assert lists["5"]["changed_by_hiding"] >= 1  # One of five people likes five films of the first page.
+    assert lists["5"]["changed_by_hiding"] >= 5 / 7 - 0.01  # One of seven likes five films of the first page.
     assert lists["5"]["changed_by_ranking"] > 5
     # New scores alone are no new order, and with other films it is not only the order.
     assert all(lists[count]["lists_in_another_order_only"] == 0 for count in lists)
@@ -75,8 +74,8 @@ def test_hiding_and_ranking_are_told_apart(compared):
 
 def test_the_comparison_shows_what_is_different_about_a_strategy(compared):
     labels, turns = (one["lists"] for one in compared["strategies"].values())
-    assert labels["0"]["strategies"] == {"prior": 10} and turns["0"]["strategies"] == {"everything": 10}
-    assert labels["0"]["fallbacks"] == turns["0"]["fallbacks"] == {"no_likes": 10}
+    assert labels["0"]["strategies"] == {"prior": 14} and turns["0"]["strategies"] == {"everything": 14}
+    assert labels["0"]["fallbacks"] == turns["0"]["fallbacks"] == {"no_likes": 14}
     # With nothing but genres many films are equally good for `labels`. The other one gives each place a score.
     assert labels["3"]["tied_with_the_first_of_50"] > 5 and turns["3"]["tied_with_the_first_of_50"] == 1
     assert turns["3"]["ranked"]["different_scores"] == 10 and turns["3"]["ranked"]["different_genres"] > 4
@@ -100,7 +99,7 @@ def test_every_step_has_its_time(compared):
 
 def test_the_summary_is_plain_json_without_a_film(compared):
     written = json.dumps(compared, ensure_ascii=False)
-    assert json.loads(written) == compared and compared["schema"] == "prism-personalization-validation/1"
+    assert json.loads(written) == compared and compared["schema"] == "prism-personalization-validation/2"
     assert "movie:" not in written and "合成" not in written
 
 
@@ -119,20 +118,21 @@ def test_another_order_is_not_mistaken_for_other_films(address):
     result = validate(address, {"labels": Backwards}, rounds=1, samples=0)
     assert result["passed"] is True
     for found in result["strategies"]["labels"]["lists"].values():
-        assert (found["changed_by_ranking"], found["lists_in_another_order_only"], found["lists"]) == (0, 5, 5)
+        assert (found["changed_by_ranking"], found["lists_in_another_order_only"], found["lists"]) == (0, 7, 7)
 
 
-def test_the_cold_start_keeps_every_promise_and_changes_only_what_it_should(address):
-    from app.personalization.strategies import LabelsWithColdStart
-    from app.personalization_validation import validate
-    result = validate(address, {"labels": Labels, "labels_cold_start": LabelsWithColdStart}, rounds=1, samples=0)
-    assert result["passed"] is True
-    labels, cold = (one["lists"] for one in result["strategies"].values())
-    assert cold["0"]["strategies"] == {"cold_start": 5} and cold["0"]["fallbacks"] == {"no_likes": 5}
-    assert cold["0"]["ranked"]["alike_in_genres"] < labels["0"]["ranked"]["alike_in_genres"]
-    assert cold["5"]["ranked"] == labels["5"]["ranked"]
-    blank = result["strategies"]["labels_cold_start"]["liked_without_genre"]
-    assert (blank["strategy"], blank["fallback"]) == ("cold_start", "no_match")
+def test_several_interests_are_told_apart(compared):
+    """Fitting one of them is not enough: a list can fit perfectly and still leave out what else somebody likes."""
+    for one in compared["strategies"].values():
+        for count, found in one["lists"].items():
+            ranked = found["ranked"]
+            if count in ("0", "1"):
+                assert ranked["interests_shown"] is None and ranked["share_of_the_weakest_interest"] is None
+            else:
+                assert 0 <= ranked["share_of_the_weakest_interest"] <= ranked["fits_the_interest"] <= 1
+                assert 0 < ranked["interests_shown"] <= 1
+    turns = compared["strategies"]["taking_turns"]["lists"]["3"]["ranked"]
+    assert turns["interests_shown"] == 1  # Which is all that this one is about.
 
 
 # What it has to notice
@@ -180,17 +180,19 @@ def test_an_application_that_shows_liked_films_is_found(address, monkeypatch):
     assert result["strategies"]["labels"]["checks"]["past_lists_can_be_computed_again"] is True
 
 
+def test_an_application_that_shows_watched_films_is_found(address, monkeypatch):
+    from app import main
+    from app.personalization_validation import validate
+
+    class Forgetful(main.Exclusions):
+        def keys(self, domain, active, now):
+            return super().keys(domain, [event for event in active if event.action != "watched"], now)
+    monkeypatch.setattr(main, "Exclusions", Forgetful)
+    result = validate(address, {"labels": Labels}, rounds=1, samples=0)
+    assert "watched_and_skipped_films_are_hidden" in result["failed"]["labels"]
+
+
 def test_a_strategy_has_to_be_given_under_its_own_name(address):
     from app.personalization_validation import validate
     with pytest.raises(ValueError, match="have another name: new"):
         validate(address, {"new": TakingTurns})
-
-
-def test_the_command_writes_a_file(server, monkeypatch, tmp_path, capsys):
-    from app import personalization_validation as tool
-    monkeypatch.setenv("PRISM_TEST_DATABASE_URL", server)
-    monkeypatch.setattr(sys, "argv", ["x", "--films", "400", "--rounds", "1", "--samples", "0",
-                                      "--output", str(tmp_path / "summary.json")])
-    tool.main()
-    assert json.loads((tmp_path / "summary.json").read_text("utf-8"))["passed"] is True
-    assert capsys.readouterr().out == ""

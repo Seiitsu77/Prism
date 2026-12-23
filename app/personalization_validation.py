@@ -3,9 +3,11 @@
     python -m app.personalization_validation --strategies labels --output summary.json
 
 Works in a database of its own on PRISM_TEST_DATABASE_URL and drops it afterwards. The films are
-invented, but know as little about themselves as the real ones. Several strategies get the same people
-with the same likes, so that their summaries can be compared line by line. docs/agent/ranking-strategies.md
-explains every field. The summary has numbers and names from fixed sets, and never a film.
+invented, but know as little about themselves as the real ones. With `--existing` it takes the approved
+catalogue in PRISM_DATABASE_URL instead. The test people stay in there, so it has to be a copy that
+nobody uses. Several strategies get the same people with the same likes, so that their summaries can be
+compared line by line. docs/agent/ranking-strategies.md explains every field. The summary has numbers and
+names from fixed sets, and never a film.
 
 `checks` are promises that hold for every strategy. The exit code is 1 if one is broken. `lists` only
 describes, and whether a number is good is not for this program to say: the genres were made up.
@@ -41,6 +43,7 @@ from app.catalog.importer import import_records
 from app.catalog.serving import PostgresCatalog
 from app.config import Settings
 from app.db.connection import make_engine
+from app.db.tables import sessions
 from app.db.testing import temporary_database
 from app.engine.catalog import CatalogEngine
 from app.load_test import MOVIES, percentiles
@@ -51,13 +54,14 @@ from app.personalization.strategies import STRATEGIES, Strategy
 from app.personalization_benchmark import Lines
 from app.synthetic import SEMANTIC_FIELDS, embeddings, films, permit
 
-SCHEMA = "prism-personalization-validation/1"
+SCHEMA = "prism-personalization-validation/2"
 LIKES = (0, 1, 3, 5)
 SHOWN, SEEN = 10, 50  # A list as people get it, and the longest that there is.
 # Whoever likes what is on the first page shows what hiding alone does. The others look for their genres.
 FIRST_PAGE = "first page"
 PEOPLE: dict[str, tuple[str, ...]] = {
-    "科幻": ("科幻",), "喜剧": ("喜剧",), "恐怖": ("恐怖",), "恋爱+战争": ("恋爱", "战争"), FIRST_PAGE: ()}
+    "科幻": ("科幻",), "喜剧": ("喜剧",), "恐怖": ("恐怖",), "恋爱+战争": ("恋爱", "战争"), "科幻+喜剧": ("科幻", "喜剧"),
+    "恐怖+恋爱+历史": ("恐怖", "恋爱", "历史"), FIRST_PAGE: ()}
 STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "rerank_ms", "engine_ms", "total_ms")
 WARM_UP = 5
 Build = Callable[[], Strategy]
@@ -71,6 +75,7 @@ class Person:
         self.cookies: dict[str, str] = {}
         self.version = self.asked = 0
         self.likes: dict[str, str] = {}  # The event for every film.
+        self.hidden: dict[str, str] = {}  # The same for those that were watched or skipped.
 
     def post(self, http: TestClient, path: str, **body: Any) -> Any:
         http.cookies.clear()
@@ -95,10 +100,21 @@ class Person:
         self._done(self.post(http, "feedback", event_id=self.likes[item_key], action="like", item_key=item_key,
                              snapshot_id=seen["snapshot_id"]))
 
+    def hide(self, http: TestClient, action: str, item_key: str, seen: Answer) -> None:
+        self.asked += 1
+        self.hidden[item_key] = f"e{self.asked}"
+        self._done(self.post(http, "feedback", event_id=self.hidden[item_key], action=action, item_key=item_key,
+                             snapshot_id=seen["snapshot_id"]))
+
     def undo(self, http: TestClient, item_key: str) -> None:
         self.asked += 1
-        self._done(self.post(http, "feedback", event_id=f"e{self.asked}", action="undo",
-                             target_event_id=self.likes.pop(item_key)))
+        event = self.hidden.pop(item_key) if item_key in self.hidden else self.likes.pop(item_key)
+        self._done(self.post(http, "feedback", event_id=f"e{self.asked}", action="undo", target_event_id=event))
+
+    def avoid(self, http: TestClient, genre: str, seen: Answer) -> Answer:
+        self.asked += 1
+        return self._done(self.post(http, "chat", request_id=f"r{self.asked}", domain="movie",
+                                    message=f"不要{genre}片", snapshot_id=seen["snapshot_id"]))
 
     def session(self, http: TestClient) -> Answer:
         http.cookies.clear()
@@ -222,6 +238,7 @@ class Trial:
         line = self.lines.found[-1]
         shown = keys(answer)
         self.check("liked_films_are_hidden", not {*shown} & {*person.likes})
+        self.check("watched_and_skipped_films_are_hidden", not {*shown} & {*person.hidden})
         self.check("a_full_list_without_repetitions", len({*shown}) == len(shown) and (bool(filters) or len(shown) == limit))
         # Whoever is told that nothing personal was found also gets the list that is not personal.
         honest = line["model_version"].startswith(MODEL_VERSION) and (line["strategy"] == "prior") == (
@@ -229,7 +246,7 @@ class Trial:
         if line["strategy"] == "prior":
             honest &= bool(line["fallback"])
             if not filters:
-                honest &= answer["items"] == self.world.hiding([*person.likes], limit)
+                honest &= answer["items"] == self.world.hiding([*person.likes, *person.hidden], limit)
         self.check("a_fallback_is_the_default_list_and_says_so", honest)
         return answer, line
 
@@ -253,8 +270,8 @@ def lists(trial: Trial) -> tuple[dict[str, Any], dict[str, Any]]:
         now = [row for row in found if row[2] == count]
         lists_of = {(name, turn): keys({"items": ten}) for name, turn, _, ten, *_ in now}
         in_total[str(count)] = {
-            "ranked": _average(world, [(name, ten) for name, _, _, ten, *_ in now]),
-            "only_hidden": _average(world, [(name, hidden) for name, *_, hidden in now]),
+            "ranked": _average(world, [(name, ten) for name, _, _, ten, *_ in now], count),
+            "only_hidden": _average(world, [(name, hidden) for name, *_, hidden in now], count),
             "changed_by_hiding": _mean(len(_new(hidden, world.default)) for *_, hidden in now),
             "changed_by_ranking": _mean(len(_new(ten, hidden)) for _, _, _, ten, _, _, hidden in now),
             "lists_in_another_order_only": sum(
@@ -292,10 +309,20 @@ def _fits(world: World, shown: Sequence[str] | Mapping[str, Any], genres: Sequen
     return round(sum(not {*genres}.isdisjoint(world.films[key].genres) for key in shown) / len(shown), 3) if genres else None
 
 
-def _average(world: World, shown: Sequence[tuple[str, Sequence[Mapping[str, Any]]]]) -> dict[str, float | None]:
+def _average(world: World, shown: Sequence[tuple[str, Sequence[Mapping[str, Any]]]], likes: int) -> dict[str, float | None]:
     genres = [[{*world.films[item["item_key"]].genres} for item in items] for _, items in shown]
+    # For people with several interests, how much of the list each one has that they liked something of.
+    several = [[sum(genre in own for own in one) / len(one) for genre in PEOPLE[name][:likes]]
+               for (name, _), one in zip(shown, genres) if likes > 1 < len(PEOPLE[name])]
+    series = [Counter((media.source, media.family_id) for media in (world.films[item["item_key"]] for item in items)
+                      if media.family_id) for _, items in shown]
     return {
         "fits_the_interest": _mean(_fits(world, [i["item_key"] for i in items], PEOPLE[name]) for name, items in shown),
+        "interests_shown": _mean(mean(share > 0 for share in each) for each in several),
+        "share_of_the_weakest_interest": _mean(map(min, several)),
+        "repeated_series": _mean(sum(one.values()) - len(one) for one in series),
+        "different_decades": _mean(len({media.release_year // 10 for media in (
+            world.films[item["item_key"]] for item in items) if media.release_year}) for _, items in shown),
         "different_genres": _mean(len(set().union(*one)) for one in genres),
         # Of two films in one list, from 0 to 1. The same genres everywhere would be 1.
         "alike_in_genres": _mean(mean(len(a & b) / len(a | b) if a | b else 0 for a, b in combinations(one, 2))
@@ -329,6 +356,27 @@ def one_history(trial: Trial) -> None:
     for liked in (a, b, c):
         trial.like(person, liked)
     trial.check("the_same_likes_give_the_same_list", trial.top(person)[0]["items"] == before[c])
+
+
+def watched_and_skipped(trial: Trial) -> None:
+    """Which hides a film as a like does, but says nothing about taste."""
+    person = trial.person()
+    for liked in trial.world.choices["喜剧", 0][:3]:
+        trial.like(person, liked)
+    before = trial.top(person)[0]
+    watched, skipped = keys(before)[0], keys(before)[4]
+    now = before
+    for action, item_key in (("watched", watched), ("skip", skipped)):
+        while item_key not in keys(now):  # It may have moved, because another film is gone.
+            now = trial.top(person, SEEN)[0]
+        person.hide(trial.site.http, action, item_key, now)
+        now = trial.top(person, SEEN)[0]
+    trial.site.restart()
+    again = trial.top(person, SEEN)[0]
+    trial.check("a_restart_forgets_nothing", again["items"] == now["items"])
+    for item_key in (watched, skipped):
+        person.undo(trial.site.http, item_key)
+    trial.check("undo_brings_back_the_list_from_before", trial.top(person)[0]["items"] == before["items"])
 
 
 def several_people(trial: Trial) -> None:
@@ -387,6 +435,11 @@ def filters_hold(trial: Trial) -> None:
     shown = [trial.world.films[key] for key in keys(trial.top(person, SEEN, themes=["喜剧"], max_minutes=120)[0])]
     trial.check("filters_apply_to_personal_lists", bool(shown) and all(
         "喜剧" in media.genres and media.minutes is not None and media.minutes <= 120 for media in shown))
+    trial.top(person)
+    person.avoid(trial.site.http, "恐怖", trial.top(person)[0])
+    shown = [trial.world.films[key] for key in keys(trial.top(person, SEEN)[0])]
+    trial.check("avoided_genres_stay_away", len(shown) == SEEN and all(
+        media.genres and "恐怖" not in media.genres for media in shown))
 
 
 def latency(trials: Sequence[Trial], samples: int) -> dict[str, dict[str, Any]]:
@@ -416,7 +469,8 @@ def nothing_private(trial: Trial) -> bool:
     written = "\n".join(json.dumps(line, ensure_ascii=False) for line in trial.lines.found
                         if strategy_of(line["config_revision"]) == trial.site.name)
     films = trial.world.films.values()
-    words = {genre for media in films for genre in media.genres} | {f'"{media.title}"' for media in films}
+    words = {genre for media in films for genre in media.genres} | {
+        f'"{name}"' for media in films for name in (media.title, *media.creators, *media.studios)}
     sessions = [token for person in trial.people for token in person.cookies.values()]
     return bool(written and sessions) and not any(word in written for word in ("movie:", *words, *sessions))
 
@@ -441,6 +495,7 @@ def validate(database: str, strategies: Mapping[str, Build], *, rounds: int = 3,
                 trials.append(trial := Trial(world, sites[-1], lines))
                 in_total, by_interest = lists(trial)
                 one_history(trial)
+                watched_and_skipped(trial)
                 several_people(trial)
                 filters_hold(trial)
                 found[name] = {"versions": dict(build().versions), "checks": trial.checks, "lists": in_total,
@@ -484,15 +539,17 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=3, help="how often everybody starts again with other likes")
     parser.add_argument("--samples", type=int, default=40, help="measured requests for each number of likes, or 0")
     parser.add_argument("--output", type=Path, help="a file for the summary, instead of the screen")
+    parser.add_argument("--existing", action="store_true", help=(
+        "use the approved catalogue in PRISM_DATABASE_URL instead of invented films. The test people stay in there, "
+        "so this is refused if anybody has a session"))
     args = parser.parse_args()
-    if not os.environ.get("PRISM_TEST_DATABASE_URL"):
-        raise SystemExit("Set PRISM_TEST_DATABASE_URL first. See app/infra/.env.example.")
-    with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
-        engine = make_engine(url)
-        prepare(engine, args.films, vectors="semantic" in args.strategies)
-        engine.dispose()
-        result = validate(url.render_as_string(hide_password=False), {name: STRATEGIES[name] for name in args.strategies},
-                          rounds=args.rounds, samples=args.samples)
+    chosen = {name: STRATEGIES[name] for name in args.strategies}
+    if args.existing:
+        if "semantic" in chosen:
+            parser.error("--existing does not work with semantic, which needs invented vectors")
+        result = validate(unused(os.environ.get("PRISM_DATABASE_URL")), chosen, rounds=args.rounds, samples=args.samples)
+    else:
+        result = invented(chosen, args)
     written = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:
         args.output.write_text(written + "\n", encoding="utf-8")
@@ -500,6 +557,30 @@ def main() -> None:
         print(written)
     if not result["passed"]:
         raise SystemExit(f"broken promises: {result['failed']}")
+
+
+def unused(address: str | None) -> str:
+    """Real people must not find test data among theirs, and their films are nobody's business here."""
+    if not address:
+        raise SystemExit("Set PRISM_DATABASE_URL to the copy of the catalogue that is to be used.")
+    engine = make_engine(address)
+    try:
+        with engine.begin() as db:
+            if db.scalar(select(sessions.c.id).limit(1)) is not None:
+                raise SystemExit("Somebody has a session in this database. Use a new one with the same catalogue.")
+    finally:
+        engine.dispose()
+    return address
+
+
+def invented(chosen: Mapping[str, Build], args: argparse.Namespace) -> dict[str, Any]:
+    if not os.environ.get("PRISM_TEST_DATABASE_URL"):
+        raise SystemExit("Set PRISM_TEST_DATABASE_URL first. See app/infra/.env.example.")
+    with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
+        engine = make_engine(url)
+        prepare(engine, args.films, vectors="semantic" in chosen)
+        engine.dispose()
+        return validate(url.render_as_string(hide_password=False), chosen, rounds=args.rounds, samples=args.samples)
 
 
 if __name__ == "__main__":

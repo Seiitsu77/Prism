@@ -1,12 +1,15 @@
 # 更换排序策略与比较新旧算法
 
-更新于 2026-12-23，分支 `feature/agent-backend`（基线 `9139ec5`）。
+更新于 2026-12-23，分支 `feature/agent-backend`。
 
 个性化的排序现在是一个可以单独更换的部分。这里说明怎样接入新的排序策略，后端保证什么，以及怎样用同一条命令比较新旧策略。
 
-**没有增加推荐算法，也没有改变现有结果。** 默认仍是 `off`，现有的 `labels` 和 `semantic` 与之前逐项相同，见[没有改变的证据](#没有改变的证据)。
+**后端没有自己的推荐算法，也没有改变现有结果。** 默认仍是 `off`，原有的 `labels` 和 `semantic` 与之前逐项相同，见[没有改变的证据](#没有改变的证据)。
 
-第一个按这个接口接入的新策略是 `labels_cold_start`：有喜欢时与 `labels` 相同，没有时用推荐模块已合并的 `ColdStart`。规则见[冷启动](personalization.md#冷启动)。
+按这个接口接入的新策略，算法都来自推荐模块：
+
+- `labels_cold_start`：有喜欢时与 `labels` 相同，没有时用 `ColdStart`。规则见[冷启动](personalization.md#冷启动)。
+- `structured`、`structured_mmr`：电影用结构化排序，后者另加多样性重排。接入方式和真实目录上的结果见 [structured-ranking.md](structured-ranking.md)。
 
 ## 分工
 
@@ -57,6 +60,7 @@ EngineAdapter ─ 逐项检查后才存入快照
 | `score` | 推荐模块的 `ScoringStrategy` |
 | `rerank` | 可选，推荐模块的 `RerankingStrategy` |
 | `rests_on(列表)` | 说明这份列表依据哪一种排法，返回 `versions` 里的一个词。返回 `None` 表示列表里没有一部与这个人有关，这时改用默认排序 |
+| `meant` | 可选。有意用另一种排法时写它的名字，例如 `structured` 在动漫频道用 `labels`。这样日志不会把它记为退回 |
 
 ### 接入一个新策略
 
@@ -130,9 +134,11 @@ EngineAdapter ─ 逐项检查后才存入快照
 app\.venv\Scripts\python -m app.personalization_validation --strategies labels --films 5000 --output summary.json
 ```
 
-需要 `PRISM_TEST_DATABASE_URL`，见 [database.md](database.md#测试)。程序建一个随机命名的临时库，结束后删除。5,000 部、一个策略约 40 秒。`--strategies` 可以写多个，**它们面对同一份目录、同样的用户和同样的喜欢**，所以结果可以逐项对比。
+需要 `PRISM_TEST_DATABASE_URL`，见 [database.md](database.md#测试)。程序建一个随机命名的临时库，结束后删除。5,000 部、三个策略、`--rounds 2` 约 3 分钟；2,000 部、`--rounds 1` 约 1 分钟，适合先看一眼。`--strategies` 可以写多个，**它们面对同一份目录、同样的用户和同样的喜欢**，所以结果可以逐项对比。
 
-它把[上一轮真实目录验证](real-catalog-validation.md)里的检查固定了下来。电影是自编的，但形状照真实目录：13 个类型的比例取自[已公布的汇总](wikidata-import-plan.md#真实的转换结果)，没有主题、标签和质量分，一成多没有类型。这样，真实目录上的同分问题在这里也会出现。
+它把[上一轮真实目录验证](real-catalog-validation.md)里的检查固定了下来。电影是自编的，但形状照真实目录：13 个类型的比例取自[已公布的汇总](wikidata-import-plan.md#真实的转换结果)，没有主题、标签和质量分，一成多没有类型。导演、制作公司和系列的数量也照真实目录的总数。这样，真实目录上的同分问题在这里也会出现。
+
+加上 `--existing` 时不编电影，改用 `PRISM_DATABASE_URL` 里审核过的目录。测试用户会留在那个库里，所以**库里已经有任何会话时会拒绝**。`semantic` 不能这样用。
 
 ### 检查：每个策略都要做到
 
@@ -154,8 +160,10 @@ app\.venv\Scripts\python -m app.personalization_validation --strategies labels -
 | `ids_of_others_are_refused` | 用别人的反馈编号或列表编号都是 404，两人的状态不变 |
 | `nobody_gets_the_list_of_somebody_else` | 5 人同时请求，各得各的 |
 | `filters_apply_to_personal_lists` | 主题和时长条件照常有效 |
+| `watched_and_skipped_films_are_hidden` | 看过和跳过的不出现，也不影响偏好 |
+| `avoided_genres_stay_away` | 对话里排除的类型不出现 |
 | `past_lists_can_be_computed_again` | 本次运行的全部快照都能重算 |
-| `the_log_names_no_film_genre_or_session` | 日志里没有作品键、片名、类型和 Cookie |
+| `the_log_names_no_film_genre_or_session` | 日志里没有作品键、片名、类型、导演、公司和 Cookie |
 
 ### 描述：供比较，不判断好坏
 
@@ -165,6 +173,8 @@ app\.venv\Scripts\python -m app.personalization_validation --strategies labels -
 |---|---|
 | `ranked`、`only_hidden` | 实际的前 10 部，和“只隐藏、不重排”应有的前 10 部，各项指标相同 |
 | ├ `fits_the_interest` | 符合本人兴趣类型的比例 |
+| ├ `interests_shown`、`share_of_the_weakest_interest` | 有几种兴趣的用户：前 10 部里出现了几成兴趣；最少的那种占几成。只有一种兴趣，或只喜欢 1 部时为空 |
+| ├ `repeated_series`、`different_decades` | 同一系列重复出现几部；出现几个年代 |
 | ├ `different_genres`、`alike_in_genres` | 出现几种类型；两部之间类型重合的平均比例，0 到 1，越高越单一 |
 | ├ `without_genre`、`with_evidence` | 没有类型的比例；带理由的比例 |
 | └ `different_scores` | 有几个不同的分数 |
@@ -177,13 +187,13 @@ app\.venv\Scripts\python -m app.personalization_validation --strategies labels -
 
 另有 `share_of_the_interest`（每种兴趣单独的比例，附目录里的比例和默认列表的比例）、`liked_without_genre`（只喜欢一部没有类型的电影时怎样）、`computed_again`（重算结果的计数）和 `latency`（每一步的 P50 和 P95，几个策略轮流请求）。
 
-用户有 5 种：科幻、喜剧、恐怖、恋爱加战争，以及只喜欢首页上的作品的人（用来看隐藏的作用）。每种用户重复 `--rounds` 轮，每轮的喜欢不同，但每次运行都一样。
+用户有 7 种：科幻、喜剧、恐怖、恋爱加战争、科幻加喜剧、恐怖加恋爱加历史，以及只喜欢首页上的作品的人（用来看隐藏的作用）。每种用户重复 `--rounds` 轮，每轮的喜欢不同，但每次运行都一样。
 
-结果是 JSON，`schema` 目前是 `prism-personalization-validation/1`。**里面只有数字和固定的词，没有任何作品。** 字段改变时换编号。
+结果是 JSON，`schema` 目前是 `prism-personalization-validation/2`（Phase 2.5B 增加了两项检查、四个字段和两种用户，因此平均值与 `/1` 的不能直接比较）。**里面只有数字和固定的词，没有任何作品。** 字段改变时换编号。
 
 ### 现有策略的结果
 
-5,000 部自编电影，`labels`，3 轮，全部 16 项检查通过，271 份快照重算后全部相同：
+Phase 2.5A 时测得，用的是 `/1` 的 5 种用户。5,000 部自编电影，`labels`，3 轮，当时的 16 项检查全部通过，271 份快照重算后全部相同：
 
 | | 0 部 | 1 部 | 3 部 | 5 部 |
 |---|---|---|---|---|
@@ -193,7 +203,7 @@ app\.venv\Scripts\python -m app.personalization_validation --strategies labels -
 | 类型重合 `alike_in_genres` | 0.16 | 0.78 | 0.81 | 0.77 |
 | 引擎耗时 P50、P95（毫秒） | 8.8、11.6 | 30.8、94.3 | 32.6、105.5 | 33.6、96.7 |
 
-与真实目录上的[诊断](real-catalog-validation.md#诊断)一致：喜欢几部之后几乎全部同分，列表单一。这就是新算法要改进的地方。
+与真实目录上的[诊断](real-catalog-validation.md#诊断)一致：喜欢几部之后几乎全部同分，列表单一。这就是新算法要改进的地方，结构化排序[已经解决](structured-ranking.md#有喜欢)。
 
 - 15 份喜欢 1 部的列表里有 2 份退回默认排序（`no_match`），因为在首页上喜欢的那一部没有类型。
 - **类型是随机编的，这些比例不说明推荐质量**，只能用来比较几个策略在同样条件下的差别。
@@ -228,33 +238,29 @@ app\.venv\Scripts\python -m app.personalization_validation --strategies labels -
 
 - 重启用的是同一个进程里的新应用实例，数据库连接和内存都是新的。强制结束服务进程的情况已经在[真实目录上验证过](real-catalog-validation.md#撤销重启和隔离)。
 - 只有电影频道，没有主题。主题和跨频道的偏好由 `tests/integration/postgres/test_pg_personalization.py` 和 `app.persona_evaluation` 覆盖。
-- 自编电影没有导演、制作公司和系列。要用到这些的策略，需要另外的数据才能看出差别。
+- 自编电影的导演、公司和系列是随机编的，与类型无关。真实电影里同一位导演常拍同一类型，所以这两项的作用在真实目录上才看得准。
 
 ### 看新策略时要注意
 
 - **重排给出 `1 / 名次` 这类分数时，`tied_with_the_first_of_50` 总是 1**，`different_scores` 总是 10。这只说明显示的次序，不说明打分本身能否区分作品。要看同分有没有真正改善，请看 `in_common_between_two_choices_of_one_interest`，或由推荐模块统计重排之前的分数。
-- 同一系列只留一部的策略，在作品不够时会给出较短的列表。自编电影没有系列，所以 `a_full_list_without_repetitions` 不受影响。换用有系列的目录时，这一项要重新考虑。
+- 同一系列只留一部的策略，在作品不够时会给出较短的列表。目录有几千部时遇不到，检查 `a_full_list_without_repetitions` 仍要求列表是满的。
 
 ## 与推荐模块的写法是否相容
 
-2026-12-23 在本机试接过，用 1,500 部自编电影，代码只在临时目录里，**没有提交，也没有加进可选的策略**：
-
-- 已经合并的 `ColdStart`，给没有喜欢的用户使用。
-- 推荐模块分支上还没有合并的结构化排序（`7ca4b59`），带和不带多样性重排各一次。
-
-三种都能按这个接口接入，16 项检查全部通过，快照都能重算，推荐模块的代码不用改。这只说明接得上，**没有评估哪一种更好**，那是下一阶段的事。
+相容。`ColdStart`、`StructuredTaste`、`distinct_families` 和 `mmr` 都已按这个接口接入，推荐模块的代码没有改动。结果与它自己的 `recommend_movies` 逐项相同，有测试检查。
 
 ## 没有改变的证据
 
 - 把改动前的代码（`9139ec5`）与现在的代码放在同一个数据库上，对 `off`、`labels`、`semantic` 和没有向量的 `semantic` 各发 700 个随机请求，两个频道，不同的条件、数量和喜欢。**作品、分数、理由、版本记录和日志字段（耗时除外）逐项相同。**
 - 5,000 部自编电影上，喜欢 0、1、3、5 部各测 480 次，`labels` 的引擎耗时 P50 前后相差不超过 0.6 毫秒，P95 相差不超过 1 毫秒，在测量误差之内。
 - 原有的测试没有因为这次改动而修改预期结果。
+- **接入结构化排序之后又做了一次**：与 `28e05a8` 比较 `off`、`labels`、`labels_cold_start`、`semantic` 和没有向量的 `semantic`，各 700 个随机请求，逐项相同。
 
 ## 接入前要决定的
 
-下列几点由推荐模块和产品负责人决定：
+产品负责人已于 2026-12-23 决定前三项：
 
 1. ~~没有喜欢的用户用不用新的排法。~~ **已决定（2026-12-23）：改用冷启动**，已接入，见[上文](#冷启动的结果)。
-2. **探索用的种子要不要因人或因时间而变。** 现在只取自筛选条件，所有新用户看到同一份列表。要让每个人或每次访问不同，得先决定用什么、怎样记录，否则以前的列表无法重算。
-3. **动漫频道怎么办。** 只支持电影的策略可以在动漫频道沿用 `labels` 的排法，但会记为退回（`no_match`）。需要的话再增加一个专门的原因。
-4. **旧版本的代码留多久**，见[切换与复现](#切换与复现)。
+2. ~~探索用的种子要不要因人或因时间而变。~~ **已决定：保留固定、可重放的种子**，只取自筛选条件，所以所有新用户看到同一份列表。以后要让每个人或每次访问不同，得先决定用什么、怎样记录，否则以前的列表无法重算。
+3. ~~动漫频道怎么办。~~ **已决定：暂时保留 `labels`。** 用 `Plan.meant` 说明这是有意的，不记为退回。
+4. **旧版本的代码留多久**，还没有决定，见[切换与复现](#切换与复现)。

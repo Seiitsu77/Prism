@@ -89,7 +89,9 @@ class PersonalizedEngine:
                 # Also if there is taste, but none of these items has anything to do with it.
                 items = rank()
         variant = f"+{self._strategy.versions[basis]}" if basis else ""
-        note(strategy=basis or "prior", fallback=self._why_not(basis, signals, profile, taste, near))
+        as_meant = basis == (plan and plan.meant or self._strategy.name)
+        note(strategy=basis or "prior",
+             fallback=None if as_meant else self._why_not(basis, signals, profile, taste, near))
         return Ranking(items, found.revision, variant)
 
     def _neighbours(self, taste: DomainTaste, filters: dict[str, Any], excluded: list[str],
@@ -102,10 +104,8 @@ class PersonalizedEngine:
         return near if near.revision == found.revision else search(revision=found.revision)
 
     def _why_not(self, basis: str | None, signals: Signals, profile: TasteProfile, taste: DomainTaste,
-                 near: Neighbours) -> str | None:
+                 near: Neighbours) -> str:
         """Why this was not ranked in the way that is configured. Only ever one of these words."""
-        if basis == self._strategy.name:
-            return None
         if not signals.liked:
             return "no_likes"
         if not profile.interests:

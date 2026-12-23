@@ -6,7 +6,7 @@
 
 ## 本地启动（Windows PowerShell）
 
-需要 Docker Desktop，在仓库根目录执行。默认的内存模式不需要这些步骤。
+需要 Docker Desktop，在仓库根目录执行。没有 Docker 时见 [local-real-catalog.md](local-real-catalog.md#没有-docker)。默认的内存模式不需要这些步骤。
 
 1. 安装依赖。
 
