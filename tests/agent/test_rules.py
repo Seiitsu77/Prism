@@ -89,7 +89,7 @@ def test_feedback(message, expected):
     "第一个看了一半", "看过的不要再推荐了", "想看第二个",
     "第二个看过了，很喜欢", "第二个看过了，换成动漫", "第零个看过了",
     "撤销第二个", "不要撤销", "撤销，换成动漫",
-    "换成游戏", "动画电影", "动漫和电影都行", "想看侦探类的", "不要恐怖", "你好", "！！！",
+    "换成游戏", "动画电影", "动漫和电影都行", "想看侦探类的", "不要悬疑", "你好", "！！！",
 ])
 def test_ambiguous_or_unsupported_messages_are_questions(message):
     assert isinstance(parse(message), ClarifyIntent)
@@ -185,7 +185,7 @@ def test_a_wish_survives_the_complaint_next_to_it(message, expected):
 
 
 @pytest.mark.parametrize("message", [
-    "不想要悬疑", "别推荐悬疑片", "讨厌恐怖片", "对悬疑不感兴趣", "悬疑就算了", "来部不恐怖的电影", "不要恐怖 悬疑",
+    "不想要悬疑", "别推荐悬疑片", "讨厌悬疑片", "对悬疑不感兴趣", "悬疑就算了", "来部不悬疑的电影", "不要恐怖 悬疑",
     "不是不想看悬疑", "除了悬疑还想看科幻", "不要90分钟以内的", "别取消片长限制", "不看电影了", "换成动漫，不要同类型的",
 ])
 def test_what_is_refused_is_never_searched_for(message):

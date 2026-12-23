@@ -7,7 +7,10 @@ THEMES = (
     "心理博弈", "悬疑", "推理", "科幻", "奇幻", "冒险", "热血", "治愈", "恋爱", "喜剧",
     "日常", "校园", "运动", "音乐", "历史", "战争", "犯罪", "恐怖",
 )
-THEME = "|".join(THEMES)
+# Genres that only messages about movies can name. genres.py writes these characters in their place, so
+# that the rules below know them there, and "动作" stays an ordinary word everywhere else.
+MARKS = {"\ue001": "剧情", "\ue002": "纪录", "\ue003": "动作", "\ue004": "惊悚"}
+THEME = "|".join((*THEMES, *MARKS))
 DOMAIN_WORDS = {
     "anime": r"动漫|动画|新番|番剧|番(?!茄)",
     "movie": r"电影|影片",

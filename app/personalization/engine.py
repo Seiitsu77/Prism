@@ -53,13 +53,13 @@ class PersonalizedEngine:
                            "--help", self._space.model, self._space.version)
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals,
-                 revision: int | None = None) -> Ranking:
+                 avoided: tuple[str, ...] = (), revision: int | None = None) -> Ranking:
         """`revision` ranks an earlier state of the catalogue, to compute a past list again."""
         domain = filters["domain"]
         with timed("catalog_ms"):
             found = self._catalog.candidates(
                 domain, themes=filters["themes"], maximum=filters.get(LIMIT_FIELD[domain]), excluded=excluded,
-                revision=revision, named=signals.liked)
+                avoided=avoided, revision=revision, named=signals.liked)
         note(candidates=len(found.items))
         with timed("profile_ms"):
             profile = TasteProfile.build(signals, found.named)
@@ -69,7 +69,7 @@ class PersonalizedEngine:
         near = Neighbours(found.revision)
         if self._semantic and taste.own:
             with timed("semantic_ms"):
-                near = self._neighbours(taste, filters, excluded, found, revision)
+                near = self._neighbours(taste, filters, excluded, avoided, found, revision)
             note(semantic_candidates=len(near.similarity))
         strategy, items = "prior", None
         with timed("rank_ms"):
@@ -83,11 +83,11 @@ class PersonalizedEngine:
         note(strategy=strategy, fallback=self._why_not(strategy, signals, profile, taste, near))
         return Ranking(items, found.revision, VARIANT[strategy])
 
-    def _neighbours(self, taste: DomainTaste, filters: dict[str, Any], excluded: list[str], found: Candidates,
-                    revision: int | None) -> Neighbours:
+    def _neighbours(self, taste: DomainTaste, filters: dict[str, Any], excluded: list[str],
+                    avoided: tuple[str, ...], found: Candidates, revision: int | None) -> Neighbours:
         """Each liked item is a query of its own. An average of several would be similar to none of them."""
         search = partial(self._semantic.neighbours, self._space, [i.item_key for i in taste.own], filters,
-                         limit=NEIGHBOURS, excluded=excluded, approximate=Approximate())
+                         limit=NEIGHBOURS, excluded=excluded, avoided=avoided, approximate=Approximate())
         near = search(revision=revision)
         # Something was approved or withdrawn since the candidates were read, so look at theirs again.
         return near if near.revision == found.revision else search(revision=found.revision)

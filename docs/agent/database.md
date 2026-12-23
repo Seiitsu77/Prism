@@ -1,6 +1,6 @@
 # 数据库设计
 
-更新于 2026-12-22，分支 `feature/agent-backend`。PostgreSQL 16 + pgvector 0.8.7，SQLAlchemy 2（Core），Alembic。
+更新于 2026-12-23，分支 `feature/agent-backend`。PostgreSQL 16 + pgvector 0.8.7，SQLAlchemy 2（Core），Alembic。
 
 会话如何读写见 [persistence.md](persistence.md)。
 
@@ -75,6 +75,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | `0003` | `catalog_entries.semantic_hash`（放行文本的哈希），`media_embeddings.domain`（由键生成），以及拒绝研究数据向量的约束 |
 | `0004` | `catalog_entries.semantic_export`（是否允许导出放行的文本），默认“否” |
 | `0005` | `source_permissions`（来源许可登记）和 `media_presentations`（展示资料） |
+| `0006` | `recommendation_snapshots.avoided`（用户在对话里排除的电影类型），默认为空 |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
@@ -84,7 +85,9 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 `0005` 只新增两张表，不改动已有内容，也不替以前的数据补登记。已审核的作品照常推荐，但再次导入、审核或导出前要[先登记许可](source-permissions.md#从旧版本升级)。
 
-回滚会删除数据，所以有数据时拒绝执行。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0006` 只加一列，以前的列表都记为“没有排除”，因为那时还不能排除。规则见 [movie-genres.md](movie-genres.md#怎样保存)。
+
+回滚会删除数据，所以有数据时拒绝执行。`0006` 检查有没有用户排除过类型。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -97,7 +100,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | 表 | 内容 | 现状 |
 |---|---|---|
 | `sessions` | 匿名会话：Cookie 的哈希、当前版本、最近使用时间 | 使用中 |
-| `recommendation_snapshots` | 每次生成的列表：筛选条件、数量、引擎和模型版本 | 使用中 |
+| `recommendation_snapshots` | 每次生成的列表：筛选条件、排除的类型、数量、引擎和模型版本 | 使用中 |
 | `snapshot_items` | 列表中的每部作品：位置、分数、理由 | 使用中 |
 | `interaction_events` | 反馈与撤销的完整历史 | 使用中 |
 | `idempotency_records` | 已处理请求的指纹和原响应 | 使用中 |

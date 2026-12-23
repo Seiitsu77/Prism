@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from backend.domains.media import Media, clean
-from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, or_, select
+from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, not_, or_, select
 
 from app.catalog.media import to_media
 from app.db.connection import available, check_ready
@@ -50,10 +50,12 @@ def served(revision: int | None = None) -> list[ColumnElement[bool]]:
 
 
 def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
-               excluded: Collection[str] = (), revision: int | None = None) -> list[ColumnElement[bool]]:
+               excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None
+               ) -> list[ColumnElement[bool]]:
     """The conditions on catalog_entries that every kind of retrieval has in common.
 
-    They only save work where the engine repeats them. `revision` looks at the catalogue as it was then.
+    They only save work where the engine repeats them. It knows nothing of `avoided`, so there they decide.
+    `revision` looks at the catalogue as it was then.
     """
     entry = catalog_entries.c
     conditions = [entry.domain == domain, *served(revision)]
@@ -61,6 +63,10 @@ def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None =
         conditions.append(entry.labels.op("&&")(literal([clean(t) for t in themes], ARRAY(Text))))
     if maximum is not None:
         conditions.append(entry[LENGTH_FIELD[domain]] <= maximum)  # Never true if the length is unknown.
+    if avoided:
+        # An item without any label may be anything, so like an unknown length it does not qualify.
+        conditions += [entry.labels != literal([], ARRAY(Text)),
+                       not_(entry.labels.bool_op("&&")(literal([clean(t) for t in avoided], ARRAY(Text))))]
     if excluded:
         conditions.append(entry.item_key != all_(literal(list(excluded), ARRAY(Text))))
     return conditions
@@ -77,7 +83,7 @@ class PostgresCatalog:
         self._loading = threading.Lock()
 
     def candidates(self, domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
-                   excluded: Collection[str] = (), revision: int | None = None,
+                   excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None,
                    named: Collection[str] = ()) -> Candidates:
         """Every item that can pass the engine's own checks, in no particular order.
 
@@ -86,7 +92,7 @@ class PostgresCatalog:
         """
         # A single array, because a row for each candidate would be thousands of objects per request.
         wanted = select(func.array_agg(VERSION)).where(
-            *qualifying(domain, themes=themes, maximum=maximum, excluded=excluded, revision=revision))
+            *qualifying(domain, themes=themes, maximum=maximum, excluded=excluded, avoided=avoided, revision=revision))
         columns = [select(func.max(catalog_revisions.c.revision)).scalar_subquery()]
         if named:
             columns.append(select(func.array_agg(VERSION)).where(

@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from app.agent.genres import MOVIE_GENRES
 from app.schemas import AnimeFilters, Domain, FeedbackAction, MovieFilters, PositiveInt, Theme
 
 
@@ -26,6 +27,8 @@ class SearchIntent(_Intent):
     max_minutes: PositiveInt | None = None
     drop_limit: Literal["max_episodes", "max_minutes"] | None = Field(
         default=None, description="用户要求取消的长度上限")
+    avoid: Annotated[tuple[Literal[MOVIE_GENRES], ...], Field(max_length=20)] | None = Field(
+        default=None, description="更新后要排除的完整电影类型列表；未提到则为空，空列表表示不排除")
 
 
 class FeedbackIntent(_Intent):
@@ -60,6 +63,7 @@ class IntentContext:
 
     filters: AnimeFilters | MovieFilters
     titles: tuple[str, ...] = ()
+    avoided: tuple[str, ...] = ()  # Genres that movies are not to have.
 
 
 class IntentParser(Protocol):

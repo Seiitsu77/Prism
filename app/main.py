@@ -80,7 +80,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
                 settings.embedding_model, settings.embedding_version, settings.embedding_dimension))
         config += f";{personal.revision}"
     recommend_fn = engine or personal or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
-    adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None)
+    adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None,
+                            over_catalog=catalog is not None and not engine)
     toolbox = Toolbox(adapter, exclusions)
     service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, new_id)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,

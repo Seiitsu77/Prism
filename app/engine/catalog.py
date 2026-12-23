@@ -20,12 +20,12 @@ class CatalogEngine:
         self._catalog = catalog
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str],
-                 revision: int | None = None) -> Ranking:
+                 avoided: tuple[str, ...] = (), revision: int | None = None) -> Ranking:
         """`revision` ranks an earlier state of the catalogue, to compute a past list again."""
         with timed("catalog_ms"):
             found = self._catalog.candidates(
                 filters["domain"], themes=filters["themes"], maximum=filters.get(LIMIT_FIELD[filters["domain"]]),
-                excluded=excluded, revision=revision)
+                excluded=excluded, avoided=avoided, revision=revision)
         note(candidates=len(found.items))
         with timed("rank_ms"):
             items = recommend_from(catalog=lambda: found.items, filters=filters, limit=limit, excluded=excluded)

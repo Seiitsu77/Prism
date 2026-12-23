@@ -18,6 +18,8 @@ from app.telemetry import note, timed
 
 logger = logging.getLogger("prism.engine")
 
+MAX_LIMIT = 50  # The most that contracts/README.md lets anybody ask an engine for.
+
 
 class RecommendFn(Protocol):
     """An engine that brings its own catalogue, as described in contracts/README.md."""
@@ -32,9 +34,13 @@ class Ranking(NamedTuple):
 
 
 class CatalogRecommendFn(Protocol):
-    """An engine over a catalogue that changes, so every list says which revision it came from."""
+    """An engine over a catalogue that changes, so every list says which revision it came from.
 
-    def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str]) -> Ranking: ...
+    `avoided` are labels that no item may have, and it is only passed if there are any.
+    """
+
+    def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str],
+                 avoided: tuple[str, ...] = ()) -> Ranking: ...
 
 
 class PersonalRecommendFn(Protocol):
@@ -43,7 +49,8 @@ class PersonalRecommendFn(Protocol):
     `excluded` already contains the liked items of this domain. They only say what to look for.
     """
 
-    def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals) -> Ranking: ...
+    def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals,
+                 avoided: tuple[str, ...] = ()) -> Ranking: ...
 
 
 @dataclass(frozen=True)
@@ -74,19 +81,25 @@ class EngineAdapter:
     """Every failure ends here as an error. There is no second engine or catalogue to fall back to."""
 
     def __init__(self, recommend: RecommendFn | CatalogRecommendFn | PersonalRecommendFn,
-                 identity: ServingIdentity = ServingIdentity("injected"), *, personal: bool = False) -> None:
+                 identity: ServingIdentity = ServingIdentity("injected"), *, personal: bool = False,
+                 over_catalog: bool = False) -> None:
         self._recommend = recommend
         self._identity = identity
         self._personal = personal  # Whether the engine is a PersonalRecommendFn. Others never learn of any taste.
+        self._over_catalog = over_catalog  # Whether it knows `avoided`. The contract does not.
 
     def recommend(self, filters: AnimeFilters | MovieFilters, limit: int, excluded: Sequence[str],
-                  signals: Signals = Signals()) -> Ranked:
+                  signals: Signals = Signals(), avoided: tuple[str, ...] = ()) -> Ranked:
         note(domain=filters.domain, **vars(self._identity))
         identity = self._identity
-        taste = {"signals": signals} if self._personal else {}
+        extra: dict[str, Any] = {"signals": signals} if self._personal else {}
         try:
             with timed("engine_ms"):
-                raw = self._recommend(filters=filters.to_wire(), limit=limit, excluded=list(excluded), **taste)
+                if avoided and self._over_catalog:
+                    extra["avoided"] = avoided
+                elif avoided:
+                    excluded = [*excluded, *self._with_any_of(avoided, filters, excluded)]
+                raw = self._recommend(filters=filters.to_wire(), limit=limit, excluded=list(excluded), **extra)
             if isinstance(raw, Ranking):
                 identity = replace(identity, catalog_revision=raw.catalog_revision)
                 if raw.variant:
@@ -103,6 +116,21 @@ class EngineAdapter:
             raise EngineUnavailable() from exc
         note(returned=len(items), catalog_revision=identity.catalog_revision, model_version=identity.model_version)
         return Ranked(items, identity)
+
+    def _with_any_of(self, themes: tuple[str, ...], filters: AnimeFilters | MovieFilters,
+                     excluded: Sequence[str]) -> list[str]:
+        """What an engine with its own catalogue would recommend for these themes, by asking it for all of it.
+
+        Items whose genres it does not know are not among them. The approved catalogue leaves those out too.
+        """
+        found: list[str] = []
+        while True:
+            page = self._recommend(filters={**filters.to_wire(), "themes": list(themes)}, limit=MAX_LIMIT,
+                                   excluded=[*excluded, *found])
+            new = {item["item_key"] for item in page} - {*excluded, *found}
+            found += sorted(new)
+            if len(page) < MAX_LIMIT or not new:
+                return found
 
 
 def _check(items: tuple[Item, ...], filters: AnimeFilters | MovieFilters, limit: int,
