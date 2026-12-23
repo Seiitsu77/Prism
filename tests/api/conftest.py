@@ -3,8 +3,12 @@
 PRISM_TEST_CATALOG=postgres does the same for the catalogue: the three example works are imported,
 approved and served from the database. Both can be combined, and need PRISM_TEST_DATABASE_URL.
 With that catalogue, PRISM_TEST_PERSONALIZATION=labels turns on personalisation as well.
+
+`structured` and `structured_mmr` do not know quality values, which put the example films in order. So
+there the first one gets a year, which the cold start prefers to none, and its score is its place.
 """
 import itertools
+import json
 import os
 from collections import defaultdict
 
@@ -73,6 +77,14 @@ def error_code(response):
 
 STORAGE, CATALOG = os.environ.get("PRISM_TEST_STORAGE", "memory"), os.environ.get("PRISM_TEST_CATALOG", "bundled")
 PERSONALIZATION = os.environ.get("PRISM_TEST_PERSONALIZATION", "off")
+UNRATED = PERSONALIZATION.startswith("structured")
+
+
+def contract(response):
+    """What contracts/flow.json expects. The scores of films are an example there, and all else is not."""
+    if not UNRATED or response["filters"]["domain"] != "movie":
+        return response
+    return {**response, "items": [{**item, "score": 1 / place} for place, item in enumerate(response["items"], 1)]}
 
 
 @pytest.fixture(scope="session")
@@ -86,6 +98,12 @@ def database():
     with temporary_database(os.environ["PRISM_TEST_DATABASE_URL"]) as url:
         engine = make_engine(url)
         seed(engine)
+        if UNRATED:
+            from app.catalog.importer import import_records
+            import_records(engine, [json.dumps({
+                "schema_version": 1, "item_key": "movie:demo:1", "title": "倒数第七步", "themes": ["心理博弈"],
+                "quality_prior": 0.9, "minutes": 100, "release_year": 2001,
+                "provenance": {"dataset": "synthetic", "snapshot": "contracts/flow.json"}})], strict=True, approve="test")
         yield engine
         engine.dispose()
 
@@ -146,4 +164,5 @@ def helpers():
         Api = Api
         keys = staticmethod(keys)
         error_code = staticmethod(error_code)
+        contract = staticmethod(contract)
     return Helpers

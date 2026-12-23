@@ -35,7 +35,7 @@ def test_the_field_is_opt_in_and_the_rest_of_the_contract_flow_is_identical(
         body = (http.post(url, json=step["request"]) if "request" in step else http.get(url)).json()
         assert ("feedback" in body) is extra
         body.pop("feedback", None)
-        assert body == step["response"]
+        assert body == helpers.contract(step["response"])
 
 
 def test_a_new_session_has_empty_lists(api):

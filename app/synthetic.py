@@ -92,15 +92,21 @@ def demonstration(movies: int = 24, anime: int = 6) -> Iterator[str]:
 FILM_GENRES = {"剧情": 2517, "喜剧": 959, "动作": 919, "惊悚": 634, "犯罪": 480, "冒险": 452, "恐怖": 447, "科幻": 443,
                "恋爱": 417, "奇幻": 407, "战争": 264, "历史": 127, "纪录": 96}
 WITHOUT_GENRE, WITHOUT_LENGTH = 542 / 5000, 249 / 5000
+WITHOUT_DIRECTOR, WITHOUT_STUDIO, IN_A_SERIES = 9 / 5000, 1860 / 5000, 485 / 5000
+# How many different ones there are, for each film of the catalogue.
+DIRECTORS, STUDIOS, ALL_SERIES = 3166 / 5000, 1337 / 5000, 263 / 5000
 
 
 def films(size: int) -> Iterator[str]:
-    """Films that know as little about themselves as the real ones do: genres, a year and a length.
+    """Films that know as little about themselves as the real ones: genres, year, length, who made them, series.
 
     No themes, tags or quality prior. Every genre is about as frequent as in reality, and some films
     have none. Which genres come together and all years are made up, and so is every single film.
     """
-    rng = random.Random(size)
+    rng, others = random.Random(size), random.Random(f"who made {size}")
+
+    def one_of(share: float) -> int:
+        return others.randint(1, max(1, round(share * size)))
     for number in range(1, size + 1):
         genres: list[str] = []
         known = rng.random() > WITHOUT_GENRE
@@ -111,6 +117,9 @@ def films(size: int) -> Iterator[str]:
             "schema_version": 1, "item_key": f"movie:synthetic:{number}", "title": f"合成电影 {number}",
             "genres": genres, "themes": [], "tags": [], "release_year": rng.randint(1930, 2025),
             "minutes": rng.randint(70, 180) if rng.random() > WITHOUT_LENGTH else None,
+            "creators": [f"合成导演 {one_of(DIRECTORS)}"] if others.random() > WITHOUT_DIRECTOR else [],
+            "studios": [f"合成公司 {one_of(STUDIOS)}"] if others.random() > WITHOUT_STUDIO else [],
+            "family_id": f"series-{one_of(ALL_SERIES)}" if others.random() < IN_A_SERIES else None,
             "provenance": {"snapshot": f"films-{size}", "license": "CC0-1.0"}}, ensure_ascii=False)
 
 

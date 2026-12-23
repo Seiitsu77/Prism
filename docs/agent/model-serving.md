@@ -13,7 +13,7 @@
 | `PRISM_ENGINE` | `fake`、`domains` | `fake` |
 | `PRISM_CATALOG` | `bundled`：引擎自带的作品；`postgres`：审核过的目录 | `bundled` |
 | `PRISM_STORAGE` | `memory`、`postgres` | `memory` |
-| `PRISM_PERSONALIZATION` | `off`、`labels`、`labels_cold_start`、`semantic`，除 `off` 以外都要求数据库目录。见 [personalization.md](personalization.md#开启) | `off` |
+| `PRISM_PERSONALIZATION` | `off`、`labels`、`labels_cold_start`、`structured`、`structured_mmr`、`semantic`，除 `off` 以外都要求数据库目录。见 [personalization.md](personalization.md#开启) | `off` |
 
 | 引擎 | 目录 | 会话 | 结果 |
 |---|---|---|---|

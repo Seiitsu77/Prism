@@ -12,13 +12,15 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, ClassVar, Protocol
 
 from backend.domains.cold_start import ColdStart
 from backend.domains.media import Media
-from backend.domains.ranking import RerankingStrategy, ScoringStrategy
+from backend.domains.ranking import RerankingStrategy, ScoringStrategy, distinct_families
+from backend.domains.structured import MMR_VERSION, StructuredTaste, mmr
+from backend.domains.structured import VERSION as STRUCTURED
 
 from app.personalization.profile import VERSION, DomainTaste, TasteProfile
 from app.personalization.scoring import TasteScore
@@ -50,14 +52,18 @@ class Plan:
     rests_on: Callable[[Sequence[Media]], str | None]
     # May leave items out and change order and scores, as long as the scores still fall. Nothing else.
     rerank: RerankingStrategy | None = None
+    # What this list is meant to rest on, if that is not what the strategy is named after. For example,
+    # in a domain that it leaves to another one on purpose.
+    meant: str | None = None
 
 
 class Strategy(Protocol):
     """One object serves all requests at the same time, so it must not remember anything between them."""
 
     name: str  # The value of PRISM_PERSONALIZATION, recorded with every list.
-    # What a list can rest on, and the version to record for it. `name` is the one that is meant to be used.
-    # The log counts any other as a fallback. Whatever changes a list needs a new version.
+    # What a list can rest on, and the version to record for it. `name` is the one that is meant to be used,
+    # unless a plan says otherwise. The log counts any other as a fallback. Whatever changes a list needs
+    # a new version.
     versions: Mapping[str, str]
 
     def plan(self, context: Context) -> Plan | None:
@@ -91,6 +97,14 @@ def _effect(score: TasteScore, shown: Sequence[Media]) -> str | None:
 COLD_START = "cold-start-1"
 
 
+def _explore(context: Context) -> Plan:
+    """Different genres and decades. The same for everybody who asks for the same."""
+    # The salt stands for what was asked and not for who asked, as the recommendation module does it.
+    # The filters are stored with every list, so it can be computed again.
+    explore = ColdStart(salt=json.dumps(context.filters, sort_keys=True))
+    return Plan(explore.score, lambda shown: "cold_start", explore.rerank)
+
+
 @dataclass(frozen=True)
 class LabelsWithColdStart:
     """Like `labels`, but whoever gives it nothing to go by sees different genres and decades.
@@ -110,9 +124,35 @@ class LabelsWithColdStart:
                 return Plan(score, lambda shown: self.name if _effect(score, shown) else None)
         if any(media.quality_prior is not None for media in context.candidates):
             return None  # ColdStart knows nothing of quality, and would throw away what is known about it.
-        # The salt stands for what was asked and not for who asked, as the recommendation module does it.
-        explore = ColdStart(salt=json.dumps(context.filters, sort_keys=True))
-        return Plan(explore.score, lambda shown: "cold_start", explore.rerank)
+        return _explore(context)
+
+
+@dataclass(frozen=True)
+class Structured:
+    """The structured ranking of the recommendation module for films, with one film of each series.
+
+    Decided by the product owner on 2026-12-23: people without a film to go by get the cold start, and
+    anime stays with `labels`. This is what recommend_movies() does, in the parts that the engine needs
+    to measure and check. Quality values play no role in any of it, so they do not end the cold start.
+    """
+
+    name: str = "structured"
+    rerank: RerankingStrategy = distinct_families
+    version: str = STRUCTURED
+
+    @property
+    def versions(self) -> Mapping[str, str]:
+        return {self.name: self.version, "cold_start": COLD_START, "labels": VERSION}
+
+    def plan(self, context: Context) -> Plan | None:
+        if context.domain != "movie":
+            plan = Labels().plan(context)
+            return plan and replace(plan, meant="labels")
+        taste = StructuredTaste(context.liked)  # Only looks at the films among them.
+        if taste.interests and any(taste.score(media).value for media in context.candidates):
+            # The best ones come first, also after reranking, so there is always something personal in it.
+            return Plan(taste.score, lambda shown: self.name, self.rerank)
+        return _explore(context)
 
 
 # By the value of PRISM_PERSONALIZATION.
@@ -120,6 +160,8 @@ STRATEGIES: Mapping[str, Callable[[], Strategy]] = {
     "labels": Labels,
     "labels_cold_start": LabelsWithColdStart,
     "semantic": partial(Labels, "semantic"),
+    "structured": Structured,
+    "structured_mmr": partial(Structured, "structured_mmr", mmr, f"{STRUCTURED}+{MMR_VERSION}"),
 }
 
 
