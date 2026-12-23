@@ -1,3 +1,172 @@
+# Phase 2.4D Finalization · v4 获批和正式本地转换
+
+从干净的 `feature/recommendation`、`d597eb1` 开始，已执行 `git status -sb` 和 `git branch --show-current`。使用 `git ls-remote --heads origin refs/heads/feature/recommendation refs/heads/main` 只读核对远端基线。
+
+- [签核记录](genre_signoff.md)按本轮产品负责人决定批准全部 13 项 P136 映射。[v4 词表](../../ml/catalog_5000_approved_v4.json)保留原有 QID、词和固定修订链接，审核角色为 Prism 产品负责人。v3 草案保持原样。P921 继续暂缓，未改动适配器、排序和运行时。
+- [Claude 交接表](phase24d_results.md)含正式文件绝对路径、字节数、SHA-256、版本和复现命令。校验两份输入摘要后已生成本地双文件，仅位于 Git 忽略目录。未打开隔离批次，未联网采集、训练、生成向量、导入数据库或部署。
+- 5,000 对完整记录，零拒绝，零孤立。4,458 部有类型，542 部无类型。复核工具重放 v3 预览，分别校验两个版本的来源标识，按正式格式比较 10,000 行，其余字段及顺序完全一致。全部预览汇总项与上轮一致。
+- 改动为 `ml/catalog_5000_approved_v4.json`、`tests/ml/check_catalog_5000.py`、`tests/ml/test_catalog_5000.py` 及本目录 `genre_signoff.md`、`phase24d_results.md`、`schema.md`、`progress.md`。测试覆盖产品签核范围、复合类型、恐怖与惊悚共存及独立匹配。
+- 以下命令通过。pytest 122 项及 1,564 个子测试，unittest 90 项，两套测试有重叠。合成双文件交接、实际目录逐条复核、范围检查通过，无失败。未运行研究或训练套件。
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$py = '.\ml\.venv\Scripts\python.exe'
+$inputFile = '..\prism-claude\data\catalog-5000.jsonl'
+$signed = '.\ml\catalog_5000_approved_v4.json'
+$out = '.\ml\raw\catalog-5000-v4'
+& $py -m ml.catalog_5000 convert $inputFile --signed $signed --output-dir $out
+if ($LASTEXITCODE -ne 0) { throw 'Conversion failed' }
+Get-FileHash -Algorithm SHA256 -LiteralPath "$out\catalog.jsonl", "$out\presentations.jsonl" | Format-List Path,Hash
+& $py -m tests.ml.check_catalog_5000
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q @($suite.FullName) tests/integration/test_wikidata_handoff.py
+& $py -m unittest discover -s tests/ml
+& $py -m tests.ml.check_wikidata_import
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
+**集成限制**　Claude 可按交接表核对现有双文件，旧版 v2 转换命令已不适用。只有恐怖子类型、缺少 Q200092 的作品可能绕过「恐怖」排除条件。本轮不扩词，建议后续另审子类型及排除规则。无共享契约变更请求。
+
+# Phase 2.4D · 首批生产电影目录准备
+
+从干净的 `feature/recommendation`、`98e9bc2` 开始。执行 `git status -sb`、`git branch --show-current`，阅读既有类型与题材提案及 `git show feature/agent-backend:docs/agent/catalog-5000-plan.md`。后端基线为 `a5bb261`。
+
+- 完成 [13 项签核表](genre_signoff.md)与[目录分析及操作步骤](phase24d_results.md)。只读查阅这 13 个类型条目并记录固定修订。全部待人工签核，P921 暂缓。未补采电影、未打开 141 部隔离批次，未训练、生成向量、改变排序、接入评分或写数据库。
+- 预览结果为 5,000 对有效记录，类型覆盖 4,458 部，中文片名 4,202 部，Tier 1/2/3 分别 4,433、567、0 部。类型与主题不混用。默认映射未改变。预览只返回汇总，真实逐条数据未持久化。正式转换需新版本审核记录，通过双文件解析检查才发布。
+- 改动包括 `ml/catalog_5000.py`、`ml/catalog_5000_vocabulary.json`、`ml/wikidata.py`、`ml/wikidata_audit.py`、`tests/ml/test_catalog_5000.py` 和本目录的 `genre_signoff.md`、`phase24d_results.md`、`schema.md`、`progress.md`。独立扩展待审词集以支持惊悚，保留合成编号。分层只读取原有九项结构特征。
+- 首次预览严格比较两端来源对象时失败。确认推荐侧多三个规范字段后改为单独验证三项并比较其余字段。两次成功预览的共同统计项一致，后一版补充普通与优先声明差异和零计数。自动审批因跟踪引用限制拒绝 `git fetch origin`，改用下列只读检查确认三个远端分支均与本地引用相符。
+- 以下在工作区根目录执行。pytest 覆盖 ML 顶层所有测试及后端交接，121 项与 1,559 个子测试通过。unittest 89 项通过，两项测试集重叠。合成双文件校验通过，范围检查通过。本轮不执行研究实验和模型训练套件。
+
+```powershell
+git ls-remote --heads origin refs/heads/feature/recommendation refs/heads/feature/agent-backend refs/heads/main
+$py = '.\ml\.venv\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$file = '..\prism-claude\data\catalog-5000.jsonl'
+Get-FileHash -Algorithm SHA256 -LiteralPath $file, "$file.manifest.json"
+& $py -m ml.catalog_5000 preview $file
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q @($suite.FullName) tests/integration/test_wikidata_handoff.py
+& $py -m unittest discover -s tests/ml
+& $py -m tests.ml.check_wikidata_import
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
+**后续交接**　先由实际审核人逐行签核，再使用独立获批版本转换。后端需更新原计划中的 v2 路径，并确认来源许可和无类型、恐怖子类的排除边界。建议下一轮核对两个浪漫喜剧编号及喜剧剧情的定义，暂不拆分。无共享契约变更请求。
+
+# Phase 2.4C 后续 · 生产词表审核提案
+
+从干净的 `feature/recommendation`、`ef05128` 开始，执行 `git status -sb`、`git branch --show-current`。只使用既有文档、属性汇总及授权的本地只读试点文件。未联网补采，未调用外部评分，未运行排序或模型实验。
+
+- [类型审核表](genre_review.md)按已验收报告顺序列出前 20 个 P136。建议批准 12 项，修订 5 项，暂缓 3 项。首批如获批，两组分别可覆盖 168/250、175/250。扩词优先处理惊悚，单独新增可再覆盖 1、5 部。歌舞与音乐分开，剧情喜剧不拆分。
+- [题材审核表](topic_review.md)仅使用 P921。列出 89 个已观察编号和 3 个未出现的旧候选。12 个具体题材若独立扩词获批，分别可覆盖 6/250、17/250。其余暂缓。两组分别去重，类型与题材不交叉推导。
+- `tests/ml/check_vocabulary_review.py` 校对前 20 顺序、标签、分组计数和条件覆盖。运行时受控词表、适配器、排序、契约均无改动。标签不能替代原始定义和修订证据。没有新增 verified 或审核人。下一步在正式审批前逐项取得定义和反例，新增词另行协调助手和前端。当前没有共享契约请求。
+
+验证沿用本页 v23 离线环境。无失败项。
+
+- `python -S -m tests.ml.check_vocabulary_review ..\prism-claude\data` 通过，先核对四个文件 SHA-256，再按属性和作品键复核覆盖。
+- `python -S -m unittest tests.ml.test_wikidata tests.ml.test_wikidata_diagnostics tests.ml.test_wikidata_cohorts tests.ml.test_wikidata_audit.AuditTests.test_local_review_queue_and_conflicting_labels tests.ml.test_wikidata_audit.AuditTests.test_verified_only_with_version_review_and_property_scope` 通过 27 项。本轮仅做词表与元数据相关测试。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat`、文件清单和凭据模式检查通过。仅两份审核表、一个只读检查脚本及本页，无影片记录或采集文件。
+
+# Phase 2.4C · 真实电影元数据质量和生产词表准备
+
+起点 `d2cf097`，执行 `git status -sb`、`git branch --show-current`、`git show ecae080:docs/agent/catalog-5000-plan.md`。在 feature/recommendation 使用用户指定的两份只读文件和各自清单。分析前按计划对四个文件逐一执行 `Get-FileHash -Algorithm SHA256 -LiteralPath $file`，四项匹配，完整摘要见[分析报告](phase24c_results.md)。没有其他取数、修改 Claude 工作区、运行 MovieLens 实验、写库、改变线上行为、合并或部署。
+
+## 完成与建议
+
+- `ml/pilot_quality.py` 在读入前校验四项摘要，独立分析年代组与页面数组。按原始字段、归一化字段和已核验词表复算，另在内存中预览待审提案。两组各 250 部，正式映射均为零。A、B 的原始 T1 为 141、169，核验后 T1 为 0、0，T2 为 219、223，T3 为 31、27，无无效记录。
+- 3–9 页组建议保留有上映日期、有类型或主题编号且九项中至少五项的作品。A 保留 76/84，B 保留 38/50。注意 B 组早期电影留存偏低。高页面数组不建议新设同一门槛。演员只需编号。待复核作品另计。冷启动覆盖较多年代，草案预览下两组全部推荐位集中于有映射的作品。无相关性证据。
+- `ml/wikidata_vocabulary.json` v2 共 15 个类型和 9 个主题候选，均待审核。197 个属性与编号组合的引用标签及分组频次见 [vocabulary.json](pilot_quality/vocabulary.json)。同目录另有 coverage、missing、thresholds、providers、ranking 五份 JSON，均为汇总。新增合成回归 `tests/ml/test_pilot_quality.py`。更新本页、[schema.md](schema.md)、[来源边界](data_sources.md)和[诊断说明](wikidata_missingness.md)。
+- 下一步请产品确认门槛、年代配额和复核责任，后端确定采集方案。优先核对高频类型，权利与方法定义确认前不启用评分或映射。P7887 计数单位、具体题材向上位主题的归类和类型范围仍需确认。没有共享契约改动或请求。
+
+## 验证
+
+沿用下方 v23 离线和单线程设置。以下命令全部通过。
+
+- `python -S -m ml.wikidata_cohorts --years ..\prism-claude\data\pilot-years.jsonl --visibility ..\prism-claude\data\pilot-visibility.jsonl --as-of 2026-12-23` 在 v1、v2 各执行一次，核验层级及评分诊断相同。首次生成的六个临时 CSV 已清理，仅保留审核用 JSON。
+- `python -S -m ml.pilot_quality ..\prism-claude\data docs/ml/pilot_quality` 生成 6 份汇总。在系统临时目录独立重建，六份逐字节相同。与现有诊断逐项比对层级、字段、共缺、提供方及编号频次与标签，均一致。分析结束复核四项 SHA-256、报告链接及影片编号隔离，未发现试点影片编号、原始记录或片单。
+- `python -S -m unittest tests.ml.test_pilot_quality` 通过 5 项。`python -m pytest -q tests/ml` 通过 139 项和 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 81 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 两组原合成验收无孤立行或拒收。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat`、文件清单与凭据模式检查通过。只提交负责范围内的代码、测试、文档、词表及聚合报告，未提交真实电影记录、清单、凭据或权重。
+
+# Phase 2.4B · 片名兼容与双批次诊断准备
+
+起点 `4f4c5c2`，执行 `git status -sb` 和 `git branch --show-current` 确认 feature/recommendation 干净。只读本地已提交的后端采集与交接版本 `3084fb1`，未切换工作区或修改后端文件。只用自编输入和已有离线回归，不联网取数，不运行新的模型实验，不合并或部署。
+
+## 交付与决策
+
+- `ml/adapters.py`、`ml/wikidata.py` 升至 wikidata-movie-3。无可用标签且有多个不同 P1476 时，按 P364 对应语言、有效语言代码、规范化文本稳定选取展示名，original_title 仍为空。中文标签优先于中文原名，中文原名优先于英文标签。P424 参与查找标签，展示语言仍使用 P305、P218。作品和展示输出沿用完整 provenance 合并规则，原样保留 review 标记。
+- `ml/wikidata_cohorts.py` 和 `ml/wikidata_diagnostics.py` 分开诊断年代样本和维基项目页面数样本。检查清单、修订号、审核标记、种子及身份重叠。两个样本独立计算覆盖与缺失，禁用合成评分方法映射。未更改线上排序或契约。
+- 测试在 `tests/ml/test_wikidata.py`、`tests/ml/test_wikidata_cohorts.py`、`tests/ml/check_wikidata_import.py`。文档更新本页、[字段规则](schema.md)、[来源说明](data_sources.md)、[双批次复现和限制](wikidata_missingness.md)以及[交接示例](phase24b_results.md)。
+
+## 离线验证
+
+沿用本文 v23 环境、离线与单线程设置。下列测试均通过，无失败项。
+
+- `python -m pytest -q tests/ml` 通过 134 项和 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 76 项。`python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 通过 32 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 通过。五片样例作品和展示各 5 条，两类解析结果均保留 review。旧样例 6 条作品、3 条展示，无拒绝或孤立行。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- 使用 PilotTests 生成临时合成文件和清单，运行两次 `python -S -m ml.wikidata_cohorts --years years.jsonl --visibility visibility.jsonl --as-of 2026-12-22`（文件参数为临时目录下的完整路径）。输出逐字节相同，两个样本各 250 行，分别覆盖 8 个年代段与 5 个页面数区间。无合并统计。
+- `python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat` 和暂存文件清单、凭据模式检查通过。没有提交原始文件、清单、模型或生成报告。
+
+## 待接入
+
+待取数方提供获准的两份本地文件及独立清单后再做真实分析。本轮不报告真实覆盖。P424 仅做本地语法与标签查找，不验证外部语言注册。真实映射草案仍未核验，使用时固定词表摘要。审核标记仍需人工处理，无新增契约请求。
+
+# Phase 2.4B 补充 · 五片兼容修复与候选资格审计
+
+从干净的 feature/recommendation、`b3df58d` 开始，执行 `git status -sb`、`git branch --show-current`。按本轮离线要求使用已有本地引用，不额外 fetch。只向指定功能分支普通推送。不接触真实电影、数据库、线上服务或 MovieLens 实验。
+
+## 完成与文件
+
+- `ml/adapters.py`、`ml/wikidata.py` 和 `ml/wikidata_vocabulary.json` 实现 wikidata-movie-2 多语标题回退和版本化审核。保留冲突原名为空的作品，未核验编号不参与匹配。仅更新转换器版本，Media、公开接口、模型版本及线上策略均未改。
+- `ml/wikidata_diagnostics.py` 识别两种小数分隔符，分开提供方、方法、量表、冲突、日期和检索时间。`ml/wikidata_audit.py` 导出未映射编号、标签、频次、分组层级、缺失率和两两共缺计数。`ml/missingness_benchmark.py` 为离线原型和三路对照。层级只用于统计。
+- `tests/ml/test_wikidata.py`、`tests/ml/test_wikidata_diagnostics.py`、`tests/ml/test_wikidata_audit.py`、`tests/ml/check_wikidata_import.py` 覆盖输入变体、审核隔离、分层、资格及后端双解析。文档包括本页、[字段规则](schema.md)、[来源](data_sources.md)、[交接示例](phase24b_results.md)、[审计方法和完整结果](wikidata_missingness.md)。
+
+## 复现和结果
+
+沿用下节记录的 v23、离线与单线程设置。历史套件仅运行原有合成测试。
+
+- `python -m pytest -q tests/ml` 通过 126 项及 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 68 项。`python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 通过 24 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v`、`python -m unittest discover -s tests/ml/selection -v` 分别通过 8、12、11、13、14 项。
+- `& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 通过。新五片合成输入全部接收，5 条作品与 5 条展示无孤立记录或拒收。旧七行样例仍为 6 条作品、3 条展示，跳过 1 条，两次转换逐字节一致。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python -S -m ml.missingness_benchmark` 首跑发现对照脚本只按类型检查指定词，误报 49 次违规。按契约同时检查类型、主题和标签后重跑，144 次请求无违规或系列重复。240 部合成电影中 180 部同时缺五项信号。开放请求的 120 个位置中，第三层在冷启动、零填充、缺失感知下分别占 0、3、54 个。平均类型数分别 6、1.83、1，不能据此推荐上线。
+- 首次批量写文件超过 Windows 命令长度上限，分批写入成功。`python scripts/check_scope.py`、`git diff --cached --check`、`git diff --cached --stat` 及暂存文件类型和凭据模式检查通过。仅 ML 所属目录，无原始数据、权重、凭据或生成报告。
+
+## 限制与下一步
+
+没有共享契约变更请求。需后端在获准的本地文件上运行审计，核对引用标签与源端裁剪。7 个真实编号候选均为未核验草案，需按属性审核、记录修订和依据，再固定版本重算覆盖。完整评分方法分类仍限虚构样例。分层阈值、软偏好与中性回退均为实验假设，合成统计不解决 MNAR，也不能证明真实相关性。没有生产分层过滤或模型激活。
+
+# Phase 2.4B · Wikidata 特征工程与无评分冷启动
+
+起点 `2e51352505f59fb91dff9431be68d0a51bf295ce`。读取 AGENTS、架构、职责、交接、许可和 ML 选型文档，执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only --no-stat origin/main`。干净的 `feature/recommendation` 快进至集成基线。本轮仅自编合成数据，未运行新的 MovieLens 实验，未请求 Wikidata 或其他外部数据。未动生产默认排序、Media、app、前端、共享契约、部署或数据库。
+
+## 完成与文件
+
+- `ml/adapters.py`、`ml/wikidata.py`、`ml/ingest.py` 实现稳定 QID、声明等级、语言与多值归一化、受控词表、来源合并和双文件暂存发布。主键只用 item_id。P136 与 P921 独立映射，外部可信映射追加内容摘要。未映射只报告编号与频数，不生成推测标签或关系。评分先验与人数始终为空。
+- `ml/wikidata_fixture.py` 和 `ml/wikidata_diagnostics.py` 提供自编输入及离线覆盖报告。按 P447、P459 区分提供方和方法，核对 P444 量表、P7887 票数、P585 日期、冲突与缺失。统计年份、字段、语言站点与奖项。诊断不参与排序。
+- `backend/domains/cold_start.py` 为显式注入的评分和重排策略，在完整硬过滤候选池上做稳定同分处理、类型与年代分散、系列去重及可选高曝光软限制。由原 rank 最后截断。可独立替换候选检索与个人重排。无学习依赖。`ml/cold_start_benchmark.py` 对照默认先验和先验加系列去重。
+- `tests/ml/test_wikidata.py`、`test_wikidata_diagnostics.py`、`test_cold_start.py`、`check_wikidata_import.py` 涵盖 19 项新回归及实际后端解析。文档为 [schema.md](schema.md)、[data_sources.md](data_sources.md)、[phase24b_results.md](phase24b_results.md) 与本页。
+
+## 运行及验收
+
+PowerShell 仓库根目录，设置 `$env:PYTHONDONTWRITEBYTECODE="1"`、`$env:HF_HUB_OFFLINE="1"`、`$env:HF_HOME="$PWD\ml\raw\hf"`、`$env:MLFLOW_DISABLE_AGENT_HINT="1"`。OMP_NUM_THREADS、OPENBLAS_NUM_THREADS、MKL_NUM_THREADS 均设为 1。ML 全套验证用 `$env:Path="$PWD\ml\raw\v23\Scripts;$env:Path"`。历史研究套件只执行既有合成回归。
+
+- `python -m pip check` 通过。`python -m pytest -q tests/ml` 通过 117 项测试与 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 59 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v`、`python -m unittest discover -s tests/ml/selection -v` 分别通过 8、12、11、13、14 项。
+- `python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 和 `python -S -m unittest discover -s tests/ml -p test_cold_start.py` 分别通过 15、4 项。早期非法分值被合并成同一空值，现按原分值和限定符去重。新增原始声明覆盖后同步更新了预期指标集合。
+- v23 没有 pgvector，初次载入展示解析器失败。改用已有的 ML 集成环境，不下载依赖。`& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 两次结果逐字节一致。accepted 6、skipped 1、malformed 0、duplicate 0。后端接受目录 6 行、展示 3 行，无拒绝或孤立行。未知 P136 编号 Q999900 出现于 2 部。6 部中 4 部有评分输入，3 部格式可解析，2 部有票数。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python -S -m ml.cold_start_benchmark --repeats 1` 初检发现最窄场景不足十个系列，修正基准为核对实际合格容量，未放松过滤。`python -S -m ml.cold_start_benchmark --repeats 40` 在两个 500 部布局、各 12 个场景中执行 2,880 次计时。冷启动类型覆盖 91.74% / 92.44%，目录覆盖 16.4% / 15.8%，列表多样性 0.7333 / 0.7380，系列重复与约束违规均为零。P95 从 0.1234 / 0.1294 ms 增至 3.7414 / 3.4564 ms。
+- `python scripts/check_scope.py` 和 `git diff --check 2e51352` 通过。只提交源码、测试及文档，不提交原始输入、转换输出、凭据、权重或生成文件。
+
+## 交接与限制
+
+真实取数程序、项目联系地址、选片规则和 store / display 授权仍由后端与产品负责人处理。规范键已按任务实现，发布前需协调长期稳定性。真实 P136/P921 对照尚未审核，不能把虚构编号用作真实映射。助手需评审新增类型“动作、纪录、剧情、动画”，前端需扩充主题选项，展示资料仍等待元数据接口评审。没有共享契约改动。
+
+建议下一步由后端在授权的合成环境按目录先于展示的顺序验证持久化。真实映射、目录和高曝光标记经审核后，再评估覆盖与缺失偏差。当前可选重排偏向有类型和年份的记录，合成结果不能证明真实相关性、热门偏差改善或线上时延。未自动启用、合并或部署。
+
 # Phase 2.3D · 最终选型与个性化评估
 
 起点 `b2331ea`。核对 `git status -sb` 和 `git branch --show-current`，执行 `git fetch origin` 与 `git merge --ff-only origin/main` 快进干净的 `feature/recommendation`。已审计 2.2 至 2.3C 的协议、运行手册、结果与实现。预注册提交 `61bd65a`，开发和全量实验使用干净代码 `c8e3c5fae5b050a2f7e9185fb42beab293261239`。本轮结束既定 MovieLens 算法研究。

@@ -1,0 +1,84 @@
+{
+  "version": 4,
+  "P136": {
+    "Q130232": {
+      "term": "剧情",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q130232&oldid=2582612471",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q157443": {
+      "term": "喜剧",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q157443&oldid=2583000321",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q93204": {
+      "term": "纪录",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q93204&oldid=2584771285",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q200092": {
+      "term": "恐怖",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q200092&oldid=2582129025",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q188473": {
+      "term": "动作",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q188473&oldid=2583000292",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q319221": {
+      "term": "冒险",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q319221&oldid=2583000937",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q157394": {
+      "term": "奇幻",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q157394&oldid=2583002202",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q959790": {
+      "term": "犯罪",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q959790&oldid=2583000565",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q1054574": {
+      "term": "恋爱",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q1054574&oldid=2582612504",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q471839": {
+      "term": "科幻",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q471839&oldid=2584586691",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q17013749": {
+      "term": "历史",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q17013749&oldid=2582612547",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q369747": {
+      "term": "战争",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q369747&oldid=2583004345",
+      "reviewer": "Prism 产品负责人"
+    },
+    "Q2484376": {
+      "term": "惊悚",
+      "status": "verified",
+      "basis": "https://www.wikidata.org/w/index.php?title=Q2484376&oldid=2583000442",
+      "reviewer": "Prism 产品负责人"
+    }
+  },
+  "P921": {}
+}

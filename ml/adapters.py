@@ -8,6 +8,8 @@ from typing import Protocol
 from backend.domains.catalog import SyntheticCatalogAdapter
 from backend.domains.media import Media, Provenance, clean, labels, required
 
+from . import wikidata as wd
+
 
 def _id(value: object) -> str:
     if type(value) is int and value > 0:
@@ -139,11 +141,40 @@ class MovieLensAdapter:
         )
 
 
+@dataclass(frozen=True)
+class WikidataMovieAdapter:
+    """One handoff v1 envelope. The requested ID survives Wikidata redirects."""
+
+    vocabulary: wd.Vocabulary | None = None
+
+    def normalize(self, row: dict, *, snapshot: str) -> Media | None:
+        entity = wd.validate(row, snapshot)
+        refs = row.get("referenced", {})
+        title, original = wd.titles(entity, refs)
+        if not title:
+            return None
+        mapping = self.vocabulary or wd.vocabulary(row)
+        return Media(
+            item_key="movie:wikidata:" + row["item_id"],
+            title=title, original_title=original, alternative_titles=tuple(wd.aliases(entity)),
+            genres=tuple(mapping.genres[k] for k in wd.ids(entity, "P136") if k in mapping.genres),
+            themes=tuple(mapping.themes[k] for k in wd.ids(entity, "P921") if k in mapping.themes),
+            creators=tuple(wd.names(entity, refs, "P57")),
+            studios=tuple(wd.names(entity, refs, "P272")),
+            release_year=min((d.year for v in wd.values(entity, "P577")
+                              if (d := wd.time_parts(v))), default=None),
+            minutes=max((m for v in wd.values(entity, "P2047") if (m := wd.minutes(v))), default=None),
+            family_id=wd.unique(wd.ids(entity, "P179")),
+            metadata_json=wd.metadata(row), provenance=Provenance(snapshot),
+        )
+
+
 class Adapter(Protocol):
     def normalize(self, row: dict, *, snapshot: str) -> Media | ResearchMovie | None: ...
 
 
 ADAPTERS: dict[str, Adapter] = {
+    "wikidata": WikidataMovieAdapter(),
     "synthetic": SyntheticCatalogAdapter(),
     "bangumi": BangumiArchiveAdapter(),
     "tmdb": TMDBMovieAdapter(),
