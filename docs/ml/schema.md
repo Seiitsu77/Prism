@@ -1,4 +1,89 @@
-# Phase 2.1.1 媒体模型与接入边界
+# Phase 2.4B · 媒体模型、Wikidata 双文件与无评分目录
+
+## Wikidata 转换契约
+
+实现遵循[交接规格](../agent/wikidata-adapter-handoff.md)与[许可边界](../agent/source-permissions.md)。本阶段只验证自编记录，不下载真实条目。原 `Media`、`normalize(row, *, snapshot)`、`to_database_record()`、公开排序与 `MODEL_VERSION` 保持原样。入口为 `ml.adapters.WikidataMovieAdapter`，Wikibase 语句读取和词表见 `ml/wikidata.py`。适配器版本 `wikidata-movie-1`。
+
+在仓库根目录运行。PowerShell 用 ASCII 写入仅含 JSON 转义的合成样例，避免旧版重定向默认 UTF-16。示例目录为一次性本地临时目录。
+
+```powershell
+$dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $dir | Out-Null
+python -S -m ml.wikidata_fixture | Set-Content -Encoding ASCII -LiteralPath "$dir\entities.jsonl"
+python -S -m ml.ingest wikidata "$dir\entities.jsonl" --snapshot synthetic-wikidata-v1 --output-dir "$dir\batch"
+python -S -m ml.wikidata_diagnostics "$dir\entities.jsonl" --snapshot synthetic-wikidata-v1 --as-of 2026-12-22
+```
+
+- 输入为 UTF-8 JSONL，每行一个 v1 信封。拒绝重复 JSON 键、空行、NUL、非有限数、未配对代理字符、非正整数形式的 QID、非 item、研究来源标记、快照不符和无时区的获取时间。QID 仅可为大写 Q 加首位非零的 ASCII 数字。**以 item_id 建键**，合并后仍保留旧键，当前 entity.id 若不同另存 metadata_json.entity_id。不同旧键不按同名或重定向合并。取数方负责筛选电影。
+- 输出目录必须尚不存在，父目录须存在。命令在同一文件系统暂存 `catalog.jsonl` 与 `presentations.jsonl`，两文件关闭后一起重命名。已有目录不混写。JSON 键排序、UTF-8、LF、保留有效行顺序，文本列表按 NFC 和空白规范化后去重排序。只有成功写入目录的行可生成展示记录。首次有效键胜出，重复键不补写展示资料。支持 `--after N` 重扫去重，输出仅含增量。Wikidata 自动用数据库记录形式，程序调用可传 `presentations=` 独立文本流。旧来源的 CLI 仍写标准输出。
+- 标准错误汇总 accepted、skipped、duplicate、malformed、presentations 和 `unmapped_P136:Q…` / `unmapped_P921:Q…`，未知编号按每个接收作品每种属性一次计数。重复或坏行退出 1，保留有效子集供检查，不应直接发布。文件或参数错误退出 2。跳过缺标题的记录不报错。
+- 目录来源合并顺序为输入 provenance、适配器版本、Media 数据库导出来源。因而 dataset=wikidata，source_revision 为 snapshot，semantic_fields 为空，原 revision、retrieved_at、url、license 和扩展属性保留。展示资料只附输入来源和 adapter。来源声明不能授权。导入顺序为先作品后展示，本轮只调用解析器。
+
+### 属性规则
+
+每个属性先选 preferred，若无则选 normal，不用 deprecated。somevalue、novalue、无效值或缺引用按未知处理，不用普通等级回填已选的首选等级。重复值去重。字段不能推断时用 null 或空列表。
+
+| 输入 | 输出及冲突处理 |
+| --- | --- |
+| labels、P1476、aliases | 标题按 zh-hans、zh-cn、zh-sg、zh-my、zh、zh-hant、zh-tw、zh-hk、zh-mo 顺序，再用唯一原名。多个不同原名则 original_title 为空。没有主标题时跳过，普通英文标签不代替原名。仅保留最多 200 字符的中文别名 |
+| P136、P921 | 分别查独立的类型、主题编号表。仅输出 v1 受控词。不会从片名、类型或主创猜主题，未知项不转成 tags。description、episodes 为空，tags、platforms、relations 为空列表，无语义文本 |
+| P57、P272、P161 | 导演进入 creators，制作公司进入 studios。引用名依中文优先级、mul、en 取值，无名字跳过，公司名不超过 200 字符。演员编号另存 metadata_json.cast_ids，不混入导演 |
+| P179 | 唯一系列编号进入 family_id。多个不同编号置空。不推断前传、续集或改编关系 |
+| P577 | 正年份 1–9999，精度至少为年，允许月日为 00。多个有效值取最早年份 |
+| P2047 | 秒 Q11574、分 Q7727、小时 Q25235 用精确有理数换算后向上取整，取有效剪辑中的最大值，减少超时风险。未知单位、非正数或超出 32 位正整数按未知处理 |
+| P364 | 单一语言条目的 P305 优先，无可用声明时用 P218。只接受语言、可选文字和地区的严格大小写形式。多个语言、不同代码、zxx、und、mul 或格式无效置空 |
+| P166、P345 | 去重获奖条目编号存 metadata_json.award_ids。唯一有效 IMDb 作品编号（tt 加至少七位数字）存 imdb_id。只留标识，不跨来源请求或拼接数据 |
+| P444 及限定符 | 仅离线诊断，不写分值、投票数或提供方到模型。quality_prior、rating_count、popularity 一律为空，不把无评分当低质量 |
+
+展示资料严格只有 schema_version、item_key、source、original_title、original_language、release_year 和 provenance。原名用规范化结果，长度上限 300，年份为 1870 至当前 UTC 年的下一年。越界字段单独置空，三项全空时不写。正常批次在相同规则和年度边界下可逐字节重现。年度跨越可能改变未来年份的展示资格，目录不受此限制。
+
+### 完整词表 v1
+
+下表编号只在 `synthetic-` 自编快照命名空间中生效，不得作为真实实体映射。交接文档单条样例还支持同时满足 Q900200 与引用中文“悬疑片”的示例。普通实体的来源名称不直接写入可筛选字段。
+
+| P136 合成编号 | 类型 | P921 合成编号 | 主题 |
+| --- | --- | --- | --- |
+| Q900200 | 悬疑 | Q900600 | 心理博弈 |
+| Q900201 | 推理 | Q900601 | 悬疑 |
+| Q900202 | 科幻 | Q900602 | 推理 |
+| Q900203 | 奇幻 | Q900603 | 科幻 |
+| Q900204 | 冒险 | Q900604 | 奇幻 |
+| Q900205 | 恋爱 | Q900605 | 冒险 |
+| Q900206 | 喜剧 | Q900606 | 热血 |
+| Q900207 | 运动 | Q900607 | 治愈 |
+| Q900208 | 音乐 | Q900608 | 恋爱 |
+| Q900209 | 历史 | Q900609 | 喜剧 |
+| Q900210 | 战争 | Q900610 | 日常 |
+| Q900211 | 犯罪 | Q900611 | 校园 |
+| Q900212 | 恐怖 | Q900612 | 运动 |
+| Q900213 | 动作 | Q900613 | 音乐 |
+| Q900214 | 纪录 | Q900614 | 历史 |
+| Q900215 | 剧情 | Q900615 | 战争 |
+| Q900216 | 动画 | Q900616 | 犯罪 |
+| — | — | Q900617 | 恐怖 |
+
+两类词可以同名，只有相应属性的证据才能分别写入。同一字段不超过 20 项，每词不超过 50 字符。相对助手现有 18 词，新增动作、纪录、剧情、动画。真实编号对照尚待审核。以后可显式传 `--vocabulary <文件>` 完全替换示例对照。该文件必须是本地可信 JSON，只含两个属性映射，如 `{"P136":{"Q900200":"悬疑"},"P921":{"Q900600":"心理博弈"}}`。示例编号仍为虚构。重复键、非法 QID 或词表外词会拒绝整个配置。适配器版本追加规范化映射的 SHA-256，两份文件同步记录。不可从实体自身注入映射。更改转换规则或内置词表需要发布新 adapter 版本。
+
+### 无评分可选策略
+
+```python
+from backend.domains import recommend_from
+from backend.domains.cold_start import ColdStart
+
+policy = ColdStart(salt="movie-browse-v1")
+items = recommend_from(
+    catalog=provider, filters={"domain": "movie", "themes": [], "max_minutes": 120},
+    excluded=[], limit=10, score=policy.score, rerank=policy.rerank,
+)
+```
+
+只在调用方显式选择无评分浏览时注入。检索器先提供候选，原有引擎执行频道、主题、时长、排除和重复键过滤。策略使用稳定 BLAKE2b 排序打破多样性同分，salt 可由规范化的浏览场景生成，不需要用户标识。每一步扫描所有尚可选的候选，按以下两项的加权和贪心选取。每个类型贡献 1/(1 + 已选该类型数)，对本片类型取平均。年代按十年分桶，贡献 1/(1 + 已选同年代数)。genre_weight、era_weight 默认均为 1。缺失字段没有该项奖励，可能不利于信息稀少影片。系列按频道、来源和 family_id 去重，未知系列不互斥。
+
+可选 prominent_keys 为调用方另行批准的高曝光键集合，默认空。prominent_interval 默认 5。前 k 项的软目标上限为 ceil(k/5)，超出时先考虑其他合格作品，别无选择时可补位。没有可信集合时只能避免主动偏好热门条目，无法保证真实热门曝光。策略不读取评分、获奖数、站点链接或先验。返回分为名次倒数，供顺序展示，不代表质量。证据仅保留真实匹配词。完整候选先排序再逐个产生结果，成本约为 O(N log N + KN)（忽略标签数），最后由 rank 截取所需前缀。检索与重排仍可独立替换。未来个人重排应在相同边界内接收授权画像，不在本轮引入。
+
+[合成评估与输入输出示例](phase24b_results.md)
+
+## 既有媒体模型与接入边界
 
 ## 内部记录
 
@@ -17,7 +102,7 @@
 
 ## 本地转换
 
-从仓库根目录执行。仅处理自建合成文件或已经逐用途批准的本地输入，复核[数据来源](data_sources.md)。以下是命令模板，示例路径不会自动创建或下载。输出到标准输出，使用 UTF-8。不要把外部结果写入仓库、演示目录或外部日志。
+从仓库根目录执行。仅处理自建合成文件或已经逐用途批准的本地输入，复核[数据来源](data_sources.md)。以下是命令模板，示例路径不会自动创建或下载。下列旧来源输出到标准输出，使用 UTF-8。不要把外部结果写入仓库、演示目录或外部日志。
 
 ```powershell
 python -m ml.ingest synthetic .\samples.jsonl --snapshot fixture-1

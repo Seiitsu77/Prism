@@ -1,0 +1,267 @@
+"""Wikibase statement readers. No network, catalog writes or inferred factual labels."""
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from fractions import Fraction
+from math import ceil
+from types import MappingProxyType
+
+from backend.domains.media import Media, clean
+
+ADAPTER_VERSION = "wikidata-movie-1"
+ZH = ("zh-hans", "zh-cn", "zh-sg", "zh-my", "zh", "zh-hant", "zh-tw", "zh-hk", "zh-mo")
+LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?")
+RESEARCH = re.compile(r"movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass", re.I)
+
+# Vocabulary v1. These IDs belong only to the invented fixtures, never a global QID map.
+GENRES = ("悬疑", "推理", "科幻", "奇幻", "冒险", "恋爱", "喜剧", "运动", "音乐", "历史",
+          "战争", "犯罪", "恐怖", "动作", "纪录", "剧情", "动画")
+THEMES = ("心理博弈", "悬疑", "推理", "科幻", "奇幻", "冒险", "热血", "治愈", "恋爱",
+          "喜剧", "日常", "校园", "运动", "音乐", "历史", "战争", "犯罪", "恐怖")
+FIXTURE_GENRES = {f"Q{900200+i}": word for i, word in enumerate(GENRES)}
+FIXTURE_THEMES = {f"Q{900600+i}": word for i, word in enumerate(THEMES)}
+
+
+def distinct_keys(pairs):
+    result = {}
+    for k, v in pairs:
+        if k in result:
+            raise ValueError("duplicate JSON key")
+        result[k] = v
+    return result
+
+
+@dataclass(frozen=True)
+class Vocabulary:
+    """Trusted local configuration, never accepted from an entity or its claims."""
+
+    genres: MappingProxyType
+    themes: MappingProxyType
+    adapter: str
+
+    @classmethod
+    def load(cls, path):
+        data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=distinct_keys)
+        if not isinstance(data, dict) or set(data) != {"P136", "P921"}:
+            raise ValueError("expected genre and theme maps")
+        for prop, words in (("P136", GENRES), ("P921", THEMES)):
+            if not isinstance(data[prop], dict) or any(
+                not qid(k) or v not in words for k, v in data[prop].items()
+            ):
+                raise ValueError("unknown vocabulary term or invalid QID")
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        return cls(MappingProxyType(data["P136"]), MappingProxyType(data["P921"]),
+                   ADAPTER_VERSION + "+" + digest)
+
+
+FIXTURE = Vocabulary(MappingProxyType(FIXTURE_GENRES), MappingProxyType(FIXTURE_THEMES), ADAPTER_VERSION)
+EMPTY = Vocabulary(MappingProxyType({}), MappingProxyType({}), ADAPTER_VERSION)
+HANDOFF = Vocabulary(MappingProxyType({"Q900200": "悬疑"}), EMPTY.themes, ADAPTER_VERSION)
+
+
+def vocabulary(row):
+    if row["provenance"]["snapshot"].startswith("synthetic-"):
+        return FIXTURE
+    # The only example association supplied by the handoff. Check both ID and
+    # label so that a real item with the same placeholder ID cannot be mislabeled.
+    ref = obj(row.get("referenced")).get("Q900200")
+    if label(obj(ref), ZH) == "悬疑片":
+        return HANDOFF
+    return EMPTY
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def array(value):
+    return value if isinstance(value, list) else []
+
+
+def text(value):
+    return (clean(value) or None) if isinstance(value, str) else None
+
+
+def unique(values):
+    distinct = {v for v in values if v is not None}
+    return distinct.pop() if len(distinct) == 1 else None
+
+
+def qid(value):
+    if isinstance(value, str) and re.fullmatch(r"Q[1-9][0-9]{0,111}", value):
+        return value
+    return None
+
+
+def item_id(value):
+    value = obj(value)
+    key = qid(value.get("id"))
+    if not key or value.get("entity-type", "item") != "item":
+        return None
+    number = value.get("numeric-id")
+    if "numeric-id" in value and (type(number) is not int or str(number) != key[1:]):
+        return None
+    return key
+
+
+def statements(entity, prop):
+    rows = [s for s in array(obj(entity.get("claims")).get(prop)) if isinstance(s, dict)]
+    preferred = [s for s in rows if s.get("rank") == "preferred"]
+    return preferred or [s for s in rows if s.get("rank", "normal") == "normal"]
+
+
+def value(snak, prop):
+    snak = obj(snak)
+    if snak.get("snaktype") == "value" and snak.get("property", prop) == prop:
+        return obj(snak.get("datavalue")).get("value")
+    return None
+
+
+def values(entity, prop):
+    return [value(s.get("mainsnak"), prop) for s in statements(entity, prop)]
+
+
+def ids(entity, prop):
+    return sorted({key for v in values(entity, prop) if (key := item_id(v))})
+
+
+def label(entity, languages):
+    labels = obj(entity.get("labels"))
+    for lang in languages:
+        entry = obj(labels.get(lang))
+        name = text(entry.get("value"))
+        if name and entry.get("language", lang) == lang:
+            return name
+    return None
+
+
+def names(entity, refs, prop):
+    for key in ids(entity, prop):
+        name = label(obj(refs.get(key)), (*ZH, "mul", "en"))
+        if name and (prop != "P272" or len(name) <= 200):
+            yield name
+
+
+def aliases(entity):
+    for lang in ZH:
+        for entry in array(obj(entity.get("aliases")).get(lang)):
+            alias = text(obj(entry).get("value"))
+            if alias and len(alias) <= 200 and entry.get("language", lang) == lang:
+                yield alias
+
+
+def language(entity, refs):
+    choices = values(entity, "P364")
+    if not choices or not all(map(item_id, choices)):
+        return None
+    key = unique(map(item_id, choices))
+    if not key:
+        return None
+    ref = obj(refs.get(key))
+    codes = [text(v) for v in values(ref, "P305") if v is not None]
+    if not codes:
+        codes = [text(v) for v in values(ref, "P218") if v is not None]
+    code = unique(codes)
+    if code and all(codes) and LANGUAGE.fullmatch(code) and code not in ("zxx", "und", "mul"):
+        return code
+    return None
+
+
+def time_parts(v):
+    v = obj(v)
+    precision = v.get("precision")
+    if type(precision) is not int or not 9 <= precision <= 14:
+        return None
+    match = re.fullmatch(r"\+([0-9]{4,16})-([0-9]{2})-([0-9]{2})T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z", str(v.get("time")))
+    if not match:
+        return None
+    y, m, d = map(int, match.groups())
+    try:
+        parsed = date(y, m or 1, d or 1)
+    except (ValueError, OverflowError):
+        return None
+    return parsed if y <= 9999 and (m or not d) else None
+
+
+def minutes(v):
+    v = obj(v)
+    amount = v.get("amount")
+    unit = re.fullmatch(r"(?:https?://www\.wikidata\.org/entity/)?(Q11574|Q7727|Q25235)",
+                        str(v.get("unit")))
+    if not unit or not isinstance(amount, str) or not re.fullmatch(
+            r"\+?[0-9]{1,32}(?:\.[0-9]{1,32})?", amount):
+        return None
+    scale = {"Q11574": Fraction(1, 60), "Q7727": 1, "Q25235": 60}
+    result = ceil(Fraction(amount) * scale[unit[1]])
+    return result if 0 < result < 2**31 else None
+
+
+def validate(row, snapshot):
+    if not isinstance(row, dict) or type(row.get("schema_version")) is not int or row["schema_version"] != 1:
+        raise ValueError("invalid envelope")
+    # Reject non-finite numbers, escaped surrogates and NUL, including in provenance.
+    json.dumps(row, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    pending = [row]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            pending.extend(current.keys())
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+        elif isinstance(current, str) and "\x00" in current:
+            raise ValueError("NUL")
+    entity = obj(row.get("entity"))
+    if (not qid(row.get("item_id")) or not qid(entity.get("id"))
+            or entity.get("type") != "item" or "missing" in entity
+            or not isinstance(row.get("referenced", {}), dict)):
+        raise ValueError("invalid identity")
+    source = obj(row.get("provenance"))
+    if (not text(snapshot) or clean(snapshot) != snapshot or source.get("snapshot") != snapshot
+            or source.get("research_only", False) is not False
+            or any(isinstance(v, str) and RESEARCH.match(v) for v in source.values())):
+        raise ValueError("invalid provenance")
+    for key in ("url", "license", "content_hash"):
+        if source.get(key) is not None and not text(source[key]):
+            raise ValueError("invalid provenance field")
+    raw = source.get("retrieved_at")
+    if not isinstance(raw, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-5][0-9])", raw):
+        raise ValueError("expected aware retrieval time")
+    datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    return entity
+
+
+def metadata(row):
+    entity = row["entity"]
+    data = {}
+    if row["item_id"] != entity["id"]:
+        data["entity_id"] = entity["id"]
+    for key, prop in (("cast_ids", "P161"), ("award_ids", "P166")):
+        if found := ids(entity, prop):
+            data[key] = found
+    imdb = unique(v for v in values(entity, "P345")
+                  if isinstance(v, str) and re.fullmatch(r"tt[0-9]{7,}", v))
+    if imdb:
+        data["imdb_id"] = imdb
+    return json.dumps(data) if data else None
+
+
+def exports(row, media: Media, *, adapter=ADAPTER_VERSION):
+    source = {**row["provenance"], "adapter": adapter}
+    catalog = media.to_database_record()
+    catalog["provenance"] = {**source, **catalog["provenance"]}
+    original = media.original_title
+    year = media.release_year
+    fields = {
+        "original_title": original if original and len(original) <= 300 else None,
+        "original_language": language(row["entity"], row.get("referenced", {})),
+        "release_year": year if year and 1870 <= year <= datetime.now(timezone.utc).year + 1 else None,
+    }
+    if not any(fields.values()):
+        return catalog, None
+    return catalog, dict(schema_version=1, item_key=media.item_key, source="wikidata",
+                         provenance=source, **fields)

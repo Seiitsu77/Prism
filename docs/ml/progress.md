@@ -1,3 +1,31 @@
+# Phase 2.4B · Wikidata 特征工程与无评分冷启动
+
+起点 `2e51352505f59fb91dff9431be68d0a51bf295ce`。读取 AGENTS、架构、职责、交接、许可和 ML 选型文档，执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only --no-stat origin/main`。干净的 `feature/recommendation` 快进至集成基线。本轮仅自编合成数据，未运行新的 MovieLens 实验，未请求 Wikidata 或其他外部数据。未动生产默认排序、Media、app、前端、共享契约、部署或数据库。
+
+## 完成与文件
+
+- `ml/adapters.py`、`ml/wikidata.py`、`ml/ingest.py` 实现稳定 QID、声明等级、语言与多值归一化、受控词表、来源合并和双文件暂存发布。主键只用 item_id。P136 与 P921 独立映射，外部可信映射追加内容摘要。未映射只报告编号与频数，不生成推测标签或关系。评分先验与人数始终为空。
+- `ml/wikidata_fixture.py` 和 `ml/wikidata_diagnostics.py` 提供自编输入及离线覆盖报告。按 P447、P459 区分提供方和方法，核对 P444 量表、P7887 票数、P585 日期、冲突与缺失。统计年份、字段、语言站点与奖项。诊断不参与排序。
+- `backend/domains/cold_start.py` 为显式注入的评分和重排策略，在完整硬过滤候选池上做稳定同分处理、类型与年代分散、系列去重及可选高曝光软限制。由原 rank 最后截断。可独立替换候选检索与个人重排。无学习依赖。`ml/cold_start_benchmark.py` 对照默认先验和先验加系列去重。
+- `tests/ml/test_wikidata.py`、`test_wikidata_diagnostics.py`、`test_cold_start.py`、`check_wikidata_import.py` 涵盖 19 项新回归及实际后端解析。文档为 [schema.md](schema.md)、[data_sources.md](data_sources.md)、[phase24b_results.md](phase24b_results.md) 与本页。
+
+## 运行及验收
+
+PowerShell 仓库根目录，设置 `$env:PYTHONDONTWRITEBYTECODE="1"`、`$env:HF_HUB_OFFLINE="1"`、`$env:HF_HOME="$PWD\ml\raw\hf"`、`$env:MLFLOW_DISABLE_AGENT_HINT="1"`。OMP_NUM_THREADS、OPENBLAS_NUM_THREADS、MKL_NUM_THREADS 均设为 1。ML 全套验证用 `$env:Path="$PWD\ml\raw\v23\Scripts;$env:Path"`。历史研究套件只执行既有合成回归。
+
+- `python -m pip check` 通过。`python -m pytest -q tests/ml` 通过 117 项测试与 1,567 项子测试。`python -S -m unittest discover -s tests/ml` 通过 59 项。
+- `python -m unittest discover -s tests/ml/benchmark -v`、`python -m unittest discover -s tests/ml/research -v`、`python -m unittest discover -s tests/ml/diagnostics -v`、`python -m unittest discover -s tests/ml/multistage -v`、`python -m unittest discover -s tests/ml/selection -v` 分别通过 8、12、11、13、14 项。
+- `python -S -m unittest discover -s tests/ml -p 'test_wikidata*.py'` 和 `python -S -m unittest discover -s tests/ml -p test_cold_start.py` 分别通过 15、4 项。早期非法分值被合并成同一空值，现按原分值和限定符去重。新增原始声明覆盖后同步更新了预期指标集合。
+- v23 没有 pgvector，初次载入展示解析器失败。改用已有的 ML 集成环境，不下载依赖。`& .\ml\.venv\Scripts\python.exe -m tests.ml.check_wikidata_import` 两次结果逐字节一致。accepted 6、skipped 1、malformed 0、duplicate 0。后端接受目录 6 行、展示 3 行，无拒绝或孤立行。未知 P136 编号 Q999900 出现于 2 部。6 部中 4 部有评分输入，3 部格式可解析，2 部有票数。`& .\ml\.venv\Scripts\python.exe -m pytest -q tests/integration/test_wikidata_handoff.py` 通过 32 项。
+- `python -S -m ml.cold_start_benchmark --repeats 1` 初检发现最窄场景不足十个系列，修正基准为核对实际合格容量，未放松过滤。`python -S -m ml.cold_start_benchmark --repeats 40` 在两个 500 部布局、各 12 个场景中执行 2,880 次计时。冷启动类型覆盖 91.74% / 92.44%，目录覆盖 16.4% / 15.8%，列表多样性 0.7333 / 0.7380，系列重复与约束违规均为零。P95 从 0.1234 / 0.1294 ms 增至 3.7414 / 3.4564 ms。
+- `python scripts/check_scope.py` 和 `git diff --check 2e51352` 通过。只提交源码、测试及文档，不提交原始输入、转换输出、凭据、权重或生成文件。
+
+## 交接与限制
+
+真实取数程序、项目联系地址、选片规则和 store / display 授权仍由后端与产品负责人处理。规范键已按任务实现，发布前需协调长期稳定性。真实 P136/P921 对照尚未审核，不能把虚构编号用作真实映射。助手需评审新增类型“动作、纪录、剧情、动画”，前端需扩充主题选项，展示资料仍等待元数据接口评审。没有共享契约改动。
+
+建议下一步由后端在授权的合成环境按目录先于展示的顺序验证持久化。真实映射、目录和高曝光标记经审核后，再评估覆盖与缺失偏差。当前可选重排偏向有类型和年份的记录，合成结果不能证明真实相关性、热门偏差改善或线上时延。未自动启用、合并或部署。
+
 # Phase 2.3D · 最终选型与个性化评估
 
 起点 `b2331ea`。核对 `git status -sb` 和 `git branch --show-current`，执行 `git fetch origin` 与 `git merge --ff-only origin/main` 快进干净的 `feature/recommendation`。已审计 2.2 至 2.3C 的协议、运行手册、结果与实现。预注册提交 `61bd65a`，开发和全量实验使用干净代码 `c8e3c5fae5b050a2f7e9185fb42beab293261239`。本轮结束既定 MovieLens 算法研究。
