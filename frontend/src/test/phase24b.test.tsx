@@ -120,14 +120,13 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
       '匹配任意已选主题即可',
     );
 
-    // Expand remaining vocabulary terms (e.g. 治愈 / 日常 / 校园)
-    await user.click(screen.getByTestId('filter-expand-themes'));
-    expect(screen.getByTestId('filter-chip-治愈')).toBeInTheDocument();
+    // Movie filter bar now shows strictly the 13 supported movie target genres
+    expect(screen.queryByTestId('filter-expand-themes')).not.toBeInTheDocument();
 
-    // Multi-genre selection: 悬疑 + 科幻
-    await user.click(screen.getByTestId('filter-chip-悬疑'));
+    // Multi-genre selection: 动作 (movie-only) + 科幻 (shared)
+    await user.click(screen.getByTestId('filter-chip-动作'));
     await waitFor(() => {
-      expect(screen.getByTestId('filter-chip-悬疑')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('filter-chip-动作')).toHaveAttribute('aria-pressed', 'true');
     });
     await user.click(screen.getByTestId('filter-chip-科幻'));
     await waitFor(() => {
@@ -135,20 +134,24 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
     });
     expect(recommendRequests[1].filters).toEqual({
       domain: 'movie',
-      themes: ['悬疑', '科幻'],
+      themes: ['动作', '科幻'],
       max_minutes: 120,
     });
 
-    // Switch domain to Anime -> strips max_minutes, preserves shared themes
+    // Switch domain to Anime -> strips max_minutes AND movie-only 动作, keeps shared 科幻
     await user.click(screen.getByRole('tab', { name: '动漫' }));
     await waitFor(() => {
       expect(recommendRequests).toHaveLength(3);
     });
     expect(recommendRequests[2].filters).toEqual({
       domain: 'anime',
-      themes: ['悬疑', '科幻'],
+      themes: ['科幻'],
     });
     expect(recommendRequests[2].filters.max_minutes).toBeUndefined();
+
+    // Anime secondary terms still expand cleanly (e.g. 恐怖 / 历史)
+    await user.click(screen.getByTestId('filter-expand-themes'));
+    expect(screen.getByTestId('filter-chip-恐怖')).toBeInTheDocument();
 
     // Clear all filters
     await user.click(screen.getByTestId('filter-clear-all'));

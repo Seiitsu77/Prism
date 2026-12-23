@@ -63,16 +63,36 @@ export const ANIME_PROMINENT_THEMES: readonly string[] = [
   '校园',
 ];
 
-const MOVIE_ALL_THEMES: readonly string[] = Array.from(
-  new Set([...MOVIE_TARGET_GENRES, ...AVAILABLE_THEMES]),
-);
+export function getSupportedThemes(domain: Domain): readonly string[] {
+  return domain === 'movie' ? MOVIE_TARGET_GENRES : AVAILABLE_THEMES;
+}
 
 export function getProminentThemes(domain: Domain): readonly string[] {
   return domain === 'movie' ? MOVIE_PROMINENT_THEMES : ANIME_PROMINENT_THEMES;
 }
 
 export function getSecondaryThemes(domain: Domain): readonly string[] {
-  const source = domain === 'movie' ? MOVIE_ALL_THEMES : AVAILABLE_THEMES;
+  const source = getSupportedThemes(domain);
   const prominent = new Set(getProminentThemes(domain));
   return source.filter((theme) => !prominent.has(theme));
+}
+
+/**
+ * Keep only themes supported by the target domain (preserving order and uniqueness),
+ * preventing hidden filters that the user cannot see or clear after switching domains.
+ */
+export function filterThemesForDomain(
+  targetDomain: Domain,
+  themes: readonly string[],
+): string[] {
+  const supported = new Set(getSupportedThemes(targetDomain));
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const raw of themes) {
+    const theme = raw.trim();
+    if (!theme || seen.has(theme) || !supported.has(theme)) continue;
+    seen.add(theme);
+    kept.push(theme);
+  }
+  return kept;
 }

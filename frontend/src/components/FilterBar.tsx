@@ -28,11 +28,15 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
   const isMovie = filters.domain === 'movie';
   const prominentThemes = getProminentThemes(filters.domain);
   const secondaryThemes = getSecondaryThemes(filters.domain);
+  const knownThemes = new Set([...prominentThemes, ...secondaryThemes]);
 
   // Always show any selected secondary term even when collapsed so active filters stay visible.
   const visibleSecondary = expanded
     ? secondaryThemes
     : secondaryThemes.filter((theme) => filters.themes.includes(theme));
+  // Safety net: if backend /chat or /session returned a theme outside the current
+  // domain's standard chips, still render it as a removable chip (never hide active filters).
+  const activeCustomThemes = filters.themes.filter((theme) => !knownThemes.has(theme));
   const hiddenCount = secondaryThemes.length - visibleSecondary.length;
 
   const toggleTheme = (theme: string) => {
@@ -85,7 +89,7 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
             {isMovie ? '类型 / 主题' : '主题'}
           </span>
 
-          {[...prominentThemes, ...visibleSecondary].map((theme) => {
+          {[...prominentThemes, ...visibleSecondary, ...activeCustomThemes].map((theme) => {
             const selected = filters.themes.includes(theme);
             return (
               <button

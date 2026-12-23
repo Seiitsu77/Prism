@@ -32,6 +32,7 @@ import type {
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
 import { parseDomainFromItemKey } from './presentation/domainRegistry';
+import { filterThemesForDomain } from './constants/catalog';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
@@ -687,10 +688,13 @@ export function App({
         scrollPositionsRef.current[session.filters.domain] = mainScrollRef.current.scrollTop;
       }
 
-      // Preserve shared themes; strip domain-specific limits cleanly.
+      // Preserve only shared themes supported by the target domain;
+      // drop unsupported themes and domain-specific duration/episode limits cleanly.
+      const nextThemes = filterThemesForDomain(nextDomain, session.filters.themes);
+      const droppedCount = session.filters.themes.length - nextThemes.length;
       const nextFilters: Filters = {
         domain: nextDomain,
-        themes: [...session.filters.themes],
+        themes: nextThemes,
       };
 
       const payload: RecommendRequest = {
@@ -700,11 +704,14 @@ export function App({
         limit: 10,
       };
 
+      const domainLabel = nextDomain === 'anime' ? '动漫' : '电影';
+      const switchNotice =
+        droppedCount > 0
+          ? `已切换至${domainLabel}频道，已清除 ${droppedCount} 项不支持的筛选条件`
+          : `已切换至${domainLabel}频道`;
+
       // Manual domain switch calls POST /recommend only (never /chat).
-      void executeRecommend(
-        payload,
-        `已切换至${nextDomain === 'anime' ? '动漫' : '电影'}频道`,
-      );
+      void executeRecommend(payload, switchNotice);
     },
     [executeRecommend, labOpen, session.filters.domain, session.filters.themes, session.state_version],
   );

@@ -6,6 +6,7 @@ import { PrismApiClient } from '../api/client';
 import {
   ANIME_PROMINENT_THEMES,
   MOVIE_TARGET_GENRES,
+  filterThemesForDomain,
 } from '../constants/catalog';
 import { resolveGenrePalette } from '../presentation/genrePalette';
 import { ItemArtwork } from '../components/ItemArtwork';
@@ -272,5 +273,166 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
     // 7. Switch domain to Anime
     await user.click(screen.getByRole('tab', { name: '动漫' }));
     expect(await screen.findByTestId('episode-filter-label')).toBeInTheDocument();
+  });
+
+  it('filters themes to target-domain shared vocabulary on bidirectional switches and preserves conversation/feedback', async () => {
+    const user = userEvent.setup();
+
+    // Pure helper contract verification: non-shared vs shared terms
+    expect(
+      filterThemesForDomain('anime', ['动作', '纪录', '惊悚', '剧情', '科幻', '奇幻', '喜剧']),
+    ).toEqual(['科幻', '奇幻', '喜剧']);
+    expect(
+      filterThemesForDomain('movie', ['校园', '治愈', '心理博弈', '悬疑', '科幻', '奇幻', '喜剧']),
+    ).toEqual(['科幻', '奇幻', '喜剧']);
+    expect(filterThemesForDomain('anime', ['动作', '纪录', '惊悚'])).toEqual([]);
+    expect(filterThemesForDomain('movie', ['校园', '治愈'])).toEqual([]);
+
+    const recommendFilters: Array<Record<string, unknown>> = [];
+    let version = 1;
+    let currentDomain: 'movie' | 'anime' = 'movie';
+    let currentThemes: string[] = ['动作', '纪录', '惊悚', '科幻', '奇幻', '喜剧'];
+    const savedKeys = ['movie:wikidata:Q2001'];
+    const likedKeys = ['anime:demo:9'];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') {
+        return jsonResponse({
+          state_version: version,
+          snapshot_id: 'snap-switch-0',
+          filters: { domain: currentDomain, themes: currentThemes, max_minutes: 120 },
+          items: [
+            {
+              item_key: 'movie:wikidata:Q2001',
+              title: '星海漫游',
+              score: 0.9,
+              evidence: ['科幻'],
+              minutes: 108,
+            },
+          ],
+          feedback: {
+            saved_item_keys: savedKeys,
+            liked_item_keys: likedKeys,
+            active_events: [
+              {
+                event_id: 'ev-save-m',
+                action: 'save',
+                item_key: 'movie:wikidata:Q2001',
+                title: '星海漫游',
+                state_version: 1,
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v2/chat?include=feedback') {
+        version += 1;
+        return jsonResponse({
+          state_version: version,
+          snapshot_id: `snap-chat-${version}`,
+          filters: { domain: currentDomain, themes: currentThemes, max_episodes: 12 },
+          items: [],
+          reply: '已记录你的对话请求。',
+          feedback: {
+            saved_item_keys: savedKeys,
+            liked_item_keys: likedKeys,
+            active_events: [
+              {
+                event_id: 'ev-save-m',
+                action: 'save',
+                item_key: 'movie:wikidata:Q2001',
+                title: '星海漫游',
+                state_version: 1,
+              },
+            ],
+          },
+        });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        const body = JSON.parse(String(init?.body)) as { filters: { domain: 'anime' | 'movie'; themes: string[]; max_episodes?: number; max_minutes?: number } };
+        recommendFilters.push(body.filters);
+        version += 1;
+        currentDomain = body.filters.domain;
+        currentThemes = body.filters.themes;
+        return jsonResponse({
+          state_version: version,
+          snapshot_id: `snap-switch-${version}`,
+          filters: body.filters,
+          items: [],
+          feedback: {
+            saved_item_keys: savedKeys,
+            liked_item_keys: likedKeys,
+            active_events: [
+              {
+                event_id: 'ev-save-m',
+                action: 'save',
+                item_key: 'movie:wikidata:Q2001',
+                title: '星海漫游',
+                state_version: 1,
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<App client={client} />);
+
+    // Add a chat message to verify conversation persistence across switches
+    const assistant = await screen.findByTestId('assistant-panel');
+    await user.type(
+      within(assistant).getByRole('textbox', { name: '发送给 Prism 助手的消息' }),
+      '帮我找点轻松的',
+    );
+    await user.click(within(assistant).getByRole('button', { name: '发送消息' }));
+    expect(await within(assistant).findByText('已记录你的对话请求。')).toBeInTheDocument();
+
+    // 1. Movie -> Anime: strips 动作/纪录/惊悚 & max_minutes, keeps 科幻/奇幻/喜剧
+    await user.click(screen.getByRole('tab', { name: '动漫' }));
+    await waitFor(() => {
+      expect(recommendFilters).toHaveLength(1);
+    });
+    expect(recommendFilters[0]).toEqual({
+      domain: 'anime',
+      themes: ['科幻', '奇幻', '喜剧'],
+    });
+    expect(recommendFilters[0].max_minutes).toBeUndefined();
+    expect(screen.getByRole('status')).toHaveTextContent('已清除 3 项不支持的筛选条件');
+    // No hidden unsupported chips left active
+    expect(screen.queryByTestId('filter-chip-动作')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('filter-chip-纪录')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('filter-chip-惊悚')).not.toBeInTheDocument();
+    // Conversation & feedback preserved
+    expect(within(assistant).getByText('已记录你的对话请求。')).toBeInTheDocument();
+    expect(screen.getByTestId('saved-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('liked-count')).toHaveTextContent('1');
+
+    // 2. Select anime-only 校园 & 治愈 + max_episodes 12, then Anime -> Movie
+    await user.click(screen.getByTestId('filter-chip-校园'));
+    await user.click(screen.getByTestId('filter-chip-治愈'));
+    await user.click(screen.getByRole('button', { name: '≤ 12 集' }));
+    await waitFor(() => {
+      expect(recommendFilters).toHaveLength(4);
+    });
+
+    await user.click(screen.getByRole('tab', { name: '电影' }));
+    await waitFor(() => {
+      expect(recommendFilters).toHaveLength(5);
+    });
+    expect(recommendFilters[4]).toEqual({
+      domain: 'movie',
+      themes: ['科幻', '奇幻', '喜剧'],
+    });
+    expect(recommendFilters[4].max_episodes).toBeUndefined();
+    expect(screen.getByRole('status')).toHaveTextContent('已清除 2 项不支持的筛选条件');
+    expect(screen.queryByTestId('filter-chip-校园')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('filter-chip-治愈')).not.toBeInTheDocument();
+    // Conversation & feedback still intact
+    expect(within(assistant).getByText('已记录你的对话请求。')).toBeInTheDocument();
+    expect(screen.getByTestId('saved-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('liked-count')).toHaveTextContent('1');
   });
 });

@@ -365,3 +365,12 @@
 - **限制**：
   - 未直接读取 Wikidata 原始数据，未自行实现推荐算法，未依赖尚未上线的 API 字段。
   - 真实 5,000 部电影导入后端后的端到端联调待集成侧完成导入并启动服务后验证。
+
+### Phase 2.4D 收尾：跨领域筛选条件兼容性修复
+- **问题定位**：`App.tsx:handleDomainSwitch` 原本保留全部 `themes`，会导致电影独有类型（`动作`、`纪录`、`惊悚`、`剧情`）带入动漫频道，或动漫独有主题（`校园`、`治愈`、`心理博弈` 等）带入电影频道，产生隐藏或跨领域无效筛选；且 `catalog.ts` 的 `getSecondaryThemes('movie')` 仍混入了动漫词表。
+- **最小修复**：
+  - [catalog.ts](../../frontend/src/constants/catalog.ts)：新增 `getSupportedThemes(domain)` 与 `filterThemesForDomain(targetDomain, themes)`；`getSecondaryThemes('movie')` 仅基于电影目标 13 词计算。
+  - [App.tsx](../../frontend/src/App.tsx)：手动切换频道时仅保留目标频道支持的共享主题，清除不支持主题及领域专有限制（`max_minutes` / `max_episodes`），当存在被清除项时通过 Toast 明确告知数量；完整保留助手会话、历史消息与反馈状态。
+  - [FilterBar.tsx](../../frontend/src/components/FilterBar.tsx)：增加安全兜底，若服务端 `/chat` 或 `/session` 返回了当前领域标准词表之外的活动标签，仍将其渲染为可见可取消的选中芯片，杜绝不可取消的隐藏筛选。
+- **回归测试**：在 `phase24d.test.tsx` 新增双向跨频道切换测试（`动作/纪录/惊悚/剧情`、`校园/治愈/心理博弈` 与共享 `科幻/奇幻/喜剧`，含助手历史与收藏/喜欢状态保持、片长/集数隔离），同步更新 `phase24b.test.tsx` 断言。
+- **验证**：`npm test` **13 passed / 93 passed**；`typecheck`、`build`、`check_scope.py` 结果见提交记录。
