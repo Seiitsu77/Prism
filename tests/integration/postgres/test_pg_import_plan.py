@@ -255,6 +255,7 @@ def test_every_command_of_the_plan_is_a_known_one():
     assert not re.search(r"ml\.ingest|--vocabulary (?!\$signed )|wikidata_vocabulary", "\n".join(COMMANDS))
     assert "--signed $signed " in command("ml.catalog_5000 convert")
     assert re.search(r'^\$signed = "\.\\ml\\catalog_5000_approved_v4\.json"; \$converted = ', PLAN, re.MULTILINE)
+    assert re.findall(r'^\$(\w+Sha) = "[0-9a-f]{64}"$', PLAN, re.MULTILINE) == ["catalogSha", "shownSha"]
     assert [bool(re.search(rf"\\{name} --sha256 \${sha} --strict$", command(start))) for start, name, sha in (
         ("app.db import ", CATALOG, "catalogSha"), ("app.db import-presentations", SHOWN, "shownSha"))] == [True, True]
 

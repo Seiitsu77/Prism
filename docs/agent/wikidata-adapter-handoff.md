@@ -333,7 +333,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 ### 正式转换的命令
 
-首批 5,000 部**只用 `ml.catalog_5000 convert`**（`d597eb1`，尚未合并），不再用 `ml.ingest wikidata --vocabulary ml/wikidata_vocabulary.json`。前者只接受固定的取数文件和签核过的新版本词表，写完后逐条检查，全部合格才留下结果。准确的命令和顺序见[导入方案](wikidata-import-plan.md#2-转换)。
+首批 5,000 部**只用 `ml.catalog_5000 convert`**（`10490bb`，尚未合并），不再用 `ml.ingest wikidata --vocabulary ml/wikidata_vocabulary.json`。前者只接受固定的取数文件和签核过的新版本词表，写完后逐条检查，全部合格才留下结果。准确的命令和顺序见[导入方案](wikidata-import-plan.md#2-转换)。
 
 `ml.ingest` 仍用于自编数据和试验。它不要求词表经过签核，**所以它的结果不能导入正式的目录**，[接收检查](#交付前的检查)会拒绝没有按签核词表生成的文件。
 
@@ -349,7 +349,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 
 - 首批的 13 个目标类型是：剧情、喜剧、纪录、恐怖、动作、冒险、奇幻、犯罪、恋爱、科幻、历史、战争、惊悚。对话助手和前端 `60b0046` 都已支持，写法与 `docs/ml/genre_review.md` 的提案相同。
 - **意思相同时请用上面的写法**，例如“恋爱”而不是“爱情”，“悬疑”而不是“悬疑片”。否则用户说“恋爱”会一部都找不到。用户说“爱情”“搞笑”等同义词时，由[对话助手换成上面的词](movie-genres.md)，数据里不需要同义词。
-- **词表的三个版本**：第 2 版 `ml/wikidata_vocabulary.json` 只供试点复现，第 3 版 `ml/catalog_5000_vocabulary.json` 是 13 个类型的提案，都不能用于正式转换。逐项签核后另存为第 4 版，例如 `ml/catalog_5000_approved_v4.json`，现在还不存在。
+- **词表的三个版本**：第 2 版 `ml/wikidata_vocabulary.json` 只供试点复现，第 3 版 `ml/catalog_5000_vocabulary.json` 是 13 个类型的提案，都不能用于正式转换。逐项签核后另存为第 4 版，即 `ml/catalog_5000_approved_v4.json`（`10490bb`，记录为产品负责人批准）。
 - “惊悚”已由推荐模块在 `d597eb1` 支持，对应 `Q2484376`，与恐怖、悬疑互不推出。
 - **恐怖的细分类型不包括在首批里**，例如喜剧恐怖、砍杀片、吸血鬼片。有 80 部只有这些编号，用户排除恐怖时仍可能看到它们，以后单独评审。
 - 以后还要增加新词时，请在交付时给出完整词表，后端据此扩充对话助手。
@@ -377,6 +377,8 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 - 输出目录的路径，里面有 `catalog.jsonl` 和 `presentations.jsonl`。不要改名，也不要复制进仓库。
 - 两份文件的 SHA-256，**在转换完成时算出**。
 - 签核过的词表文件，与转换时用的完全相同。
+
+**首批的结果已交接并通过检查**（2026-12-23），见[核对结果](wikidata-import-plan.md#真实的转换结果)。
 
 **其他情况**，例如自编数据，用下面两条命令分别检查两份输出，列出每条被拒绝的记录和原因：
 
@@ -408,8 +410,7 @@ app\.venv\Scripts\python -m app.db import-presentations .\presentations.jsonl --
 
 | 阻碍 | 影响 | 由谁解决 |
 |---|---|---|
-| `WikidataMovieAdapter` 和 `ml.catalog_5000` 已在 `feature/recommendation` 完成（`d597eb1`），**还没有合并** | 主分支上没有可导入的文件 | 推荐模块提交，负责人合并 |
-| 13 个类型的真实编号还没有人工签核，见推荐模块的 `docs/ml/genre_signoff.md` | 不能正式转换。全部通过的话，首批 5,000 部里有 4,458 部（89%）有类型。主题暂缓，全部为空 | 审核人 |
+| `WikidataMovieAdapter`、`ml.catalog_5000` 和签核过的词表已在 `feature/recommendation` 完成（`10490bb`），**还没有合并** | 主分支上不能重新转换，也没有接收检查要用的词表 | 推荐模块提交，负责人合并 |
 | 带 `review` 标记的作品（首批 5,000 部之外有 141 部）由谁复核还没有定 | 这些作品不能上线 | 产品负责人 |
 | Wikidata 的许可没有登记 | 导入会被拒绝，这是有意的。至少需要 `store` 和 `display`，生成向量还需要 `embed` | 产品负责人决定后登记 |
 | 没有质量先验。评分只用于诊断，知名度也不能代替质量 | 新用户的列表会按作品编号排列。可以导入，**但不应上线** | 推荐模块 |
