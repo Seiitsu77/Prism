@@ -139,6 +139,12 @@ app\.venv\Scripts\python -m app.db approve --source wikidata --snapshot wikidata
 app\.venv\Scripts\python -m app.db import-presentations $converted\presentations.jsonl --sha256 $shownSha --strict
 ```
 
+写入[中英文片名](bilingual-titles.md)，预期 `total` 为 5000。没有这份文件时可以跳过，界面会沿用旧片名：
+
+```powershell
+app\.venv\Scripts\python -m app.db import-titles ..\prism-codex\ml\raw\phase26b\titles-v1.json --sha256 07a75b3850f69fb8defeed5be51bf27b96f47df31f0865a432aa7ed8ca7cdee7
+```
+
 核对，预期 `wikidata` 的 `served` 为 5000：
 
 ```powershell
@@ -257,13 +263,16 @@ Start-Process "$PWD\data\postgres\pixeltable_pgserver\pginstall\bin\pg_ctl" -Arg
 docker compose -f app/infra/compose.yaml up -d --wait
 ```
 
-再从[第四节](#四启动后端)继续，不需要重新导入。更新过代码时，先执行第三节的 `alembic … upgrade head`。
+再从[第四节](#四启动后端)继续，不需要重新导入电影。更新过代码时，先执行第三节的 `alembic … upgrade head`。
+
+**以前已经导入过电影，现在要加上中英文片名**：在后端窗口按 Ctrl+C，读入配置，执行第三节的 `alembic … upgrade head` 和 `import-titles` 两条命令，再启动后端。电影、会话和喜欢都保留。撤销的方法见[回滚](bilingual-titles.md#升级与回滚)。
 
 ## 遇到问题
 
 | 现象 | 原因和做法 |
 |---|---|
 | 启动后端时提示表结构版本不符 | 按提示执行 `alembic … upgrade head` |
+| 片名没有中英文切换，查询 `/presentations/lookup` 返回 503 | 数据库还没有升级，做法同上。返回 200 但 `items` 为空，说明还没有导入片名 |
 | `password authentication failed` | `app\infra\.env` 在建库之后改过。密码以建库时的为准 |
 | 数据库启动失败 | 看 `data\postgres\log.txt`。多半是 15432 端口被占用 |
 | 前端有电影，但后端没有请求日志 | 没有设置 `VITE_PRISM_API_MODE`，看到的是模拟数据 |

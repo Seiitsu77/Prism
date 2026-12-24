@@ -110,7 +110,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0006"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0007"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -316,6 +316,114 @@ def test_a_rollback_does_not_drop_what_is_shown(library):
     with pytest.raises(RuntimeError, match="media_presentations is not empty"):
         command.downgrade(alembic_config(library.shop.url), "0004")
     assert library.shop.sql("SELECT release_year FROM media_presentations") == [(1999,)]
+
+
+TITLES = """
+    INSERT INTO localized_titles (item_key, source, snapshot, title_zh_cn) VALUES ('movie:wikidata:Q1', 'wikidata', 's', '名')"""
+
+
+def test_localized_titles_come_and_go_without_touching_anything_else(shop, browser):
+    from alembic import command
+
+    from app.db import alembic_config
+
+    def rest():
+        return {table: shop.sql(f"SELECT xmin::text, t::text FROM {table} t ORDER BY 2") for (table,) in shop.sql(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' "
+            "AND table_name NOT IN ('localized_titles', 'alembic_version')")}
+
+    def step(revision, *x):
+        config = alembic_config(shop.url)
+        config.cmd_opts = argparse.Namespace(x=list(x))
+        (command.upgrade if revision == "head" else command.downgrade)(config, revision)
+
+    shop.publish({"schema_version": 1, "item_key": "movie:wikidata:Q1", "title": "片", "minutes": 90,
+                  "provenance": {"snapshot": "s"}})
+    api = browser(shop.boot())
+    api.recommend({"domain": "movie", "themes": []})
+    api.feedback("like", "movie:wikidata:Q1")
+    before, tables = rest(), catalogue(shop.url)
+    assert len(before) > 10 and before["interaction_events"]
+    step("0006")  # There are no names yet, so nothing is lost.
+    assert rest() == before
+    assert {row for row in tables if "localized_titles" not in row[1]} == catalogue(shop.url)
+    step("head")
+    assert rest() == before and catalogue(shop.url) == tables
+    shop.sql(TITLES)
+    with pytest.raises(RuntimeError, match="localized_titles is not empty"):
+        step("0006")
+    assert shop.sql("SELECT title_zh_cn FROM localized_titles") == [("名",)]
+    step("0006", "drop_data=yes")
+    assert rest() == before
+    step("head")
+    assert rest() == before and shop.sql("SELECT count(*) FROM localized_titles") == [(0,)]
+
+
+def test_the_service_runs_on_the_schema_before_localized_titles(shop, monkeypatch, caplog):
+    """So a new version can start before anybody has upgraded, and an upgrade needs no restart."""
+    from alembic import command
+
+    from app.db import DatabaseNotReady, alembic_config, check_ready
+    from app.db.__main__ import main
+    config = alembic_config(shop.url)
+    shop.publish(*({"schema_version": 1, "item_key": f"movie:wikidata:Q{n}", "title": f"片{n}", "minutes": 90,
+                    "provenance": {"snapshot": "s"}} for n in (1, 2)))
+
+    def recommend(version):
+        return http.post("/api/v2/recommend", json={"request_id": f"r{version}", "state_version": version, "limit": 5,
+                                                    "filters": {"domain": "movie", "themes": []}})
+
+    def lookup():
+        return http.post("/api/v2/presentations/lookup", json={"item_keys": ["movie:wikidata:Q1"]})
+
+    command.downgrade(config, "0006")
+    try:
+        with TestClient(shop.boot(settings={"personalization": "structured"})) as http:
+            assert "looking them up answers 503. Run: python -m alembic" in caplog.text
+            state = recommend(0).json()
+            assert len(state["items"]) == 2
+            for n, action in enumerate(("save", "like"), 1):
+                state = http.post("/api/v2/feedback", json={
+                    "event_id": f"e{n}", "state_version": n, "action": action, "item_key": "movie:wikidata:Q2",
+                    "snapshot_id": state["snapshot_id"]}).json()
+            assert http.post("/api/v2/chat", json={"request_id": "c", "state_version": 3, "domain": "movie", "message":
+                             "90分钟以内", "snapshot_id": state["snapshot_id"]}).status_code == 200
+            state = http.get("/api/v2/session?include=feedback").json()
+            assert state["feedback"]["liked_item_keys"] == ["movie:wikidata:Q2"]
+            assert http.get("/healthz").status_code == 200
+            assert (lookup().status_code, lookup().json()["error"]["code"]) == (503, "SERVICE_UNAVAILABLE")
+            assert http.get("/api/v2/session?include=feedback").json() == state
+
+            # Whatever changes the catalogue still needs the current schema.
+            monkeypatch.setenv("PRISM_DATABASE_URL", shop.url.render_as_string(hide_password=False))
+            with pytest.raises(DatabaseNotReady, match="at 0006, expected 0007"):
+                check_ready(shop.engine)
+            with pytest.raises(SystemExit, match="at 0006, expected 0007"):
+                main(["remove-titles", "--source", "wikidata"])
+
+            command.upgrade(config, "head")
+            assert lookup().json() == {"items": []}
+            shop.sql(TITLES)
+            assert [item["title_zh_cn"] for item in lookup().json()["items"]] == ["名"]
+            assert http.get("/api/v2/session?include=feedback").json() == state
+    finally:
+        command.upgrade(config, "head")
+
+
+def test_the_service_does_not_run_on_any_older_schema(shop):
+    from alembic import command
+
+    from app.db import DatabaseNotReady, alembic_config
+    config = alembic_config(shop.url)
+    command.downgrade(config, "0005")
+    try:
+        with pytest.raises(DatabaseNotReady, match="at 0005, expected 0007"), TestClient(shop.boot()):
+            pass
+        with pytest.raises(DatabaseNotReady, match="at 0005, expected 0007"):
+            shop.catalog().check()
+    finally:
+        config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
+        command.upgrade(config, "head")
 
 
 def test_texts_cleared_before_vectors_existed_have_to_be_approved_again(library):

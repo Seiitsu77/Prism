@@ -181,7 +181,7 @@ Wikimedia 要求[客户端标明身份和联系方式](https://foundation.wikime
 
 只保存“来源、路径”这个引用，**不下载图片**。完整地址由服务端按[官方规则](https://developer.themoviedb.org/docs/image-basics)拼出：基础地址、尺寸和路径，前两项来自[配置接口](https://developer.themoviedb.org/reference/configuration-details)。
 
-直接引用外部图片还有两个问题要先决定：用户的 IP 会暴露给图片服务器；图片权利属于第三方。所以第一批**不提供海报**，前端继续用占位图。
+海报字段已在[片名查询](bilingual-titles.md#海报与以后接入-tmdb)里预留，目前总是 `null`。直接引用外部图片还有两个问题要先决定：用户的 IP 会暴露给图片服务器；图片权利属于第三方。所以第一批**不提供海报**，前端继续用占位图。
 
 ### 来源记录
 
@@ -349,7 +349,7 @@ Wikimedia 要求[客户端标明身份和联系方式](https://foundation.wikime
 
 ### 实现影响
 
-- **后端**：每次列表多一次查询，按键读取最多 50 部。按“作品、来源”存放展示资料的表已经建好（`media_presentations`），删除一个来源就是删除它的行。目前只有原名、语言和年份。简介和海报只进这张表，不进推荐用的记录，所以不会误入向量或训练。
+- **后端**：每次列表多一次查询，按键读取最多 50 部。按“作品、来源”存放展示资料的表已经建好（`media_presentations`），删除一个来源就是删除它的行。目前只有原名、语言和年份。简介和海报只进这张表，不进推荐用的记录，所以不会误入向量或训练。电影的中英文片名后来[单独实现](bilingual-titles.md)，用独立的查询接口，不占用这里的 `metadata`。
 - **推荐模块**：`recommend` 的接口不变。
 - **前端**：`MediaPresentationMetadata` 的字段名已基本一致，HTTP 模式下改为读取 `item.metadata`。
 

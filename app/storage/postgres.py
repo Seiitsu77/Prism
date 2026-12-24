@@ -106,7 +106,7 @@ class PostgreSQLSessionStore:
             return [FeedbackEvent(**row._mapping) for row in rows]
 
     def check(self) -> None:
-        check_ready(self._engine)
+        check_ready(self._engine, serving=True)
 
     def close(self) -> None:
         self._engine.dispose()

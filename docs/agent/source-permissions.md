@@ -5,14 +5,14 @@
 - **许可登记**：每个来源可以用来做什么，由人逐项决定并留下依据。**没有登记的用途一律拒绝。**
 - **展示资料**：原名、原始语言和年份，只给人看，不参与推荐。每个来源分开存放，可以一次全部删除。
 
-目前没有接口返回展示资料，[元数据契约](movie-catalog-integration.md#五元数据契约提案)还在评审。登记表里也没有任何真实来源，程序不替人做决定。Wikidata 的 `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#最小许可登记)。
+目前没有接口返回展示资料，[元数据契约](movie-catalog-integration.md#五元数据契约提案)还在评审。电影的[中英文片名](bilingual-titles.md)是另一张表，有自己的导入命令和查询接口。登记表里也没有任何真实来源，程序不替人做决定。Wikidata 的 `store` 和 `display` 已由产品负责人批准（2026-12-23），[导入时登记](wikidata-import-plan.md#最小许可登记)。
 
 ## 许可登记
 
 | 用途 | 在 Prism 里是什么 | 哪些操作要先查它 |
 |---|---|---|
-| `store` | 写入数据库和备份 | `import`、`approve`、`import-presentations` |
-| `display` | 出现在推荐列表或卡片里 | `approve`、`import-presentations` |
+| `store` | 写入数据库和备份 | `import`、`approve`、`import-presentations`、`import-titles`，以及每次片名查询 |
+| `display` | 出现在推荐列表或卡片里 | `approve`、`import-presentations`、`import-titles`，以及每次片名查询 |
 | `embed` | 文本用来生成向量 | `approve --semantic-fields`、`export-texts`、`import-embeddings` |
 | `redistribute` | 数据离开数据库 | `approve --allow-export`、`export-texts` |
 | `train` | 训练模型 | 只登记。Prism 的后端不训练模型 |
@@ -51,7 +51,7 @@ app\.venv\Scripts\python -m app.db permissions
 
 ### 被拒绝时
 
-`import`、`approve` 和 `import-presentations` 遇到没有许可的来源时**整批不写**，并说明是哪个来源、哪种用途、为什么。这与格式不合格不同，后者只拒绝那一条。
+`import`、`approve`、`import-presentations` 和 `import-titles` 遇到没有许可的来源时**整批不写**，并说明是哪个来源、哪种用途、为什么。这与格式不合格不同，后者只拒绝那一条。
 
 `export-texts` 跳过该来源的作品，原因是 `source_not_permitted`，退出码为 1。`import-embeddings` 逐条拒绝，原因是 `not_permitted`。
 
@@ -59,12 +59,13 @@ app\.venv\Scripts\python -m app.db permissions
 
 ### 改为不允许之后
 
-新的导入、审核、导出和向量立即被拒绝。**已有的内容不会自动撤下或删除**，因为该怎么处理取决于条款。`permissions` 会在 `not_permitted` 里列出还有哪些内容在用而没有许可，这时退出码为 1，可以用来定期检查。然后由人决定：
+新的导入、审核、导出和向量立即被拒绝，[中英文片名](bilingual-titles.md#许可与删除)立即停止返回。**已有的内容不会自动撤下或删除**，因为该怎么处理取决于条款。`permissions` 会在 `not_permitted` 里列出还有哪些内容在用而没有许可，这时退出码为 1，可以用来定期检查。然后由人决定：
 
 | 要做的 | 命令 |
 |---|---|
 | 停止推荐 | `withdraw --source … --basis "…"` |
 | 删除展示资料 | `remove-presentations --source …` |
+| 删除中英文片名 | `remove-titles --source …` |
 | 删除全部内容 | [彻底删除](model-serving.md#彻底删除) |
 
 这几步都不需要许可。正在进行的写入会先完成，决定随后生效，所以不会有决定之后才提交的旧写入。
@@ -129,6 +130,6 @@ app\.venv\Scripts\python -m app.db remove-presentations --source synthetic
 ## 已知限制
 
 - 程序不核实是谁做的决定，权限取决于谁能连接数据库。
-- 推荐接口在每次请求时不查登记，只在审核时查。要立即停止展示，请撤下作品。
+- 推荐接口在每次请求时不查登记，只在审核时查。要立即停止展示，请撤下作品。只有片名查询每次都查。
 - 没有到期提醒，要定期运行 `permissions`。
 - 直接写 SQL 可以绕过登记检查，只有研究来源另有数据库约束。

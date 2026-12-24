@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import APIRouter, Body, FastAPI, Query, Request
+from fastapi import APIRouter, Body, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -27,6 +27,8 @@ from app.schemas import (
     ErrorResponse,
     FeedbackRequest,
     FeedbackResponse,
+    LookupRequest,
+    LookupResponse,
     RecommendRequest,
     StateResponse,
 )
@@ -60,10 +62,11 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     """
     settings = settings or Settings.from_env()
     settings.validate()
-    database = catalog = None
+    database = catalog = titles = None
     if settings.needs_database:
         # Imported here so that memory mode works without the database packages.
         from app.catalog.serving import PostgresCatalog
+        from app.catalog.titles import Titles
         from app.db import make_engine
         from app.engine.catalog import CatalogEngine
         from app.storage.postgres import PostgreSQLSessionStore
@@ -71,7 +74,7 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         if settings.storage == "postgres":
             store = store or PostgreSQLSessionStore(database)
         if settings.catalog == "postgres":
-            catalog = PostgresCatalog(database)
+            catalog, titles = PostgresCatalog(database), Titles(database)
     sessions = store or InMemorySessionStore()
     personalized = settings.personalization != "off" and not engine
     if strategy and not personalized:
@@ -137,12 +140,21 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     def feedback(request: Request, body: Annotated[FeedbackRequest, Body()], include: Include = None):
         return handle(request, include, lambda token: service.feedback(token, body))
 
+    # Not in contracts/ yet. It neither reads nor starts a session, and it fails on its own: the lists above
+    # do not need it. No other catalogue than the one in PostgreSQL has localized titles.
+    @router.post("/presentations/lookup", response_model=LookupResponse,
+                 responses={status: errors[status] for status in (422, 503)})
+    def lookup(body: LookupRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"  # A permission may be taken back at any time.
+        return {"items": titles.lookup(body.item_keys) if titles else []}
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Refuse to start on a missing or outdated database rather than fail on the first request.
         await run_in_threadpool(check)
         if catalog:
             await run_in_threadpool(catalog.warn_if_empty)
+            await run_in_threadpool(titles.warn_if_missing)
         if personal:
             await run_in_threadpool(personal.check)
         yield

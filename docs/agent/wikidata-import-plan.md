@@ -157,7 +157,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini upgrade head
 app\.venv\Scripts\python -m app.db check
 ```
 
-预期 `Database is ready.`。新迁移 `0006` 只加一列，不改动已有内容。旧版本的服务与新表结构不兼容，要和新版本一起更换。
+预期 `Database is ready.`。新迁移 `0006` 只加一列，`0007` 只加一张[片名表](bilingual-titles.md)，都不改动已有内容。旧版本的服务与新表结构不兼容，要和新版本一起更换。
 
 ### 6. 登记许可
 

@@ -2,7 +2,7 @@
 
 Commands: check | seed | allow | deny | permissions
           import | approve | withdraw | catalog | metadata-quality
-          import-presentations | remove-presentations
+          import-presentations | remove-presentations | import-titles | remove-titles
           export-texts | import-embeddings | index-embeddings | embeddings
 """
 from __future__ import annotations
@@ -31,6 +31,7 @@ from app.catalog.permissions import overview as permissions
 from app.catalog.presentations import import_presentations, remove_presentations
 from app.catalog.quality import quality, render
 from app.catalog.texts import export_texts
+from app.catalog.titles import import_titles, remove_titles
 from app.db.connection import DatabaseNotReady, check_ready, make_engine
 from app.db.embeddings import EmbeddingSpace, build_index, index_name
 from app.engine.fake import CATALOG
@@ -121,10 +122,13 @@ def main(argv: list[str] | None = None) -> int:
                                   help="store what is only shown to people, such as original titles")
     showing.add_argument("file", type=Path, help="JSON Lines, see docs/agent/source-permissions.md")
     showing.add_argument("--strict", action="store_true", help="write nothing if any record is rejected")
-    for command in (importing, showing):
+    naming = commands.add_parser("import-titles", help="store the Chinese and English names of all approved films")
+    naming.add_argument("file", type=Path, help="JSON, see docs/agent/bilingual-titles.md")
+    for command in (importing, showing, naming):
         command.add_argument("--sha256", metavar="HEX", help="write nothing unless the file is this one")
-    removing = commands.add_parser("remove-presentations", help="delete all of it that came from one source")
-    removing.add_argument("--source", required=True)
+    for name in ("remove-presentations", "remove-titles"):
+        removing = commands.add_parser(name, help="delete all of it that came from one source")
+        removing.add_argument("--source", required=True)
     exporting = commands.add_parser("export-texts", help="write the texts that vectors may be computed from")
     exporting.add_argument("file", type=Path, help="a new file: JSON Lines, see docs/agent/semantic-retrieval.md")
     exporting.add_argument("--domain", choices=get_args(Domain))
@@ -175,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
             report, refused = asdict(result), bool(result.rejected)
         elif args.command == "remove-presentations":
             report = {"source": args.source, "removed": remove_presentations(engine, args.source)}
+        elif args.command == "import-titles":
+            with _opened(args.file, args.sha256) as file:
+                report = asdict(import_titles(engine, file.read()))
+        elif args.command == "remove-titles":
+            report = {"source": args.source, "removed": remove_titles(engine, args.source)}
         elif args.command == "metadata-quality":
             report = quality(engine)
             if not args.json:
