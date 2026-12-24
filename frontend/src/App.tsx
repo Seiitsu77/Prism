@@ -40,7 +40,7 @@ import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
 import { DashboardView, type RequestErrorSource } from './components/DashboardView';
-import { AssistantPanel } from './components/AssistantPanel';
+import { AssistantPanel, type ContextChangeHighlight, type RestoreDraftRequest } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer, type LibraryTab } from './components/LibraryDrawer';
 import { ChooseThisDialog } from './components/ChooseThisDialog';
@@ -220,6 +220,9 @@ export function App({
 
   const [session, setSession] = useState<SessionState>(INITIAL_SESSION);
   const [loading, setLoading] = useState<boolean>(true);
+  const [chatPending, setChatPending] = useState<boolean>(false);
+  const [contextHighlight, setContextHighlight] = useState<ContextChangeHighlight | null>(null);
+  const [restoreDraft, setRestoreDraft] = useState<RestoreDraftRequest | null>(null);
   const [error, setError] = useState<PrismApiError | null>(null);
   const [errorSource, setErrorSource] = useState<RequestErrorSource | null>(null);
   const [faultMode, setFaultMode] = useState<MockFaultMode>('none');
@@ -255,6 +258,9 @@ export function App({
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
   const lookupSeqRef = useRef<number>(0);
+  const chatInFlightRef = useRef<boolean>(false);
+  const highlightTimerRef = useRef<number | null>(null);
+  const restoreSeqRef = useRef<number>(0);
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
@@ -415,6 +421,9 @@ export function App({
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
       }
     };
   }, []);
@@ -602,9 +611,14 @@ export function App({
 
   const executeChat = useCallback(
     async (payload: ChatRequest, options?: { skipUserBubble?: boolean }) => {
-      setLoading(true);
+      // Synchronous guard prevents duplicate submits from rapid double-clicks.
+      if (chatInFlightRef.current) return;
+      chatInFlightRef.current = true;
+      setChatPending(true);
       setError(null);
       setErrorSource(null);
+
+      const prevSession = sessionRef.current;
 
       if (!options?.skipUserBubble) {
         setMessages((prev) => [
@@ -630,8 +644,58 @@ export function App({
         }
 
         const data = result.data;
+        const prevFilters = prevSession.filters;
+        const nextFilters = data.filters;
+
+        // Compute ONLY server-confirmed condition diffs (never guess from user prompt text).
+        const domainChanged = nextFilters.domain !== prevFilters.domain;
+        const prevThemeSet = new Set(prevFilters.themes);
+        const addedThemes = nextFilters.themes.filter((th) => !prevThemeSet.has(th));
+        const themeListChanged =
+          addedThemes.length > 0 || prevFilters.themes.length !== nextFilters.themes.length;
+        const episodesChanged =
+          nextFilters.domain === 'anime' &&
+          nextFilters.max_episodes !== prevFilters.max_episodes;
+        const minutesChanged =
+          nextFilters.domain === 'movie' &&
+          nextFilters.max_minutes !== prevFilters.max_minutes;
+        const resultCountChanged = data.items.length !== prevSession.items.length;
+        const snapshotChanged = data.snapshot_id !== prevSession.snapshot_id;
+        const listChanged = Boolean(
+          data.event_id ||
+            domainChanged ||
+            themeListChanged ||
+            episodesChanged ||
+            minutesChanged ||
+            snapshotChanged,
+        );
+
         applySessionState(data);
         syncDevFaultState();
+
+        // Briefly highlight only the confirmed changed condition pills.
+        if (
+          domainChanged ||
+          addedThemes.length > 0 ||
+          (episodesChanged && nextFilters.max_episodes != null) ||
+          (minutesChanged && nextFilters.max_minutes != null) ||
+          resultCountChanged
+        ) {
+          if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+          }
+          setContextHighlight({
+            domain: domainChanged,
+            resultCount: resultCountChanged,
+            maxEpisodes: episodesChanged && nextFilters.max_episodes != null,
+            maxMinutes: minutesChanged && nextFilters.max_minutes != null,
+            themes: addedThemes,
+          });
+          highlightTimerRef.current = window.setTimeout(() => {
+            setContextHighlight(null);
+            highlightTimerRef.current = null;
+          }, 2200);
+        }
 
         // Only maintain local fallback history when server did not provide authoritative feedback.
         if (!data.feedback && data.event_id) {
@@ -652,7 +716,7 @@ export function App({
             : true);
 
         setMessages((prev) => [
-          ...prev,
+          ...prev.map((m) => (m.retryRequest ? { ...m, retryRequest: undefined } : m)),
           {
             id: createId(),
             role: 'assistant',
@@ -663,9 +727,11 @@ export function App({
             state_version: data.state_version,
             event_id: data.event_id,
             wasUndoable: isUndoableChatEvent,
+            listChanged,
           },
         ]);
 
+        // Only toast on actual server-confirmed feedback events (never on clarifications/no-ops).
         if (data.event_id) {
           showToast(data.reply, isUndoableChatEvent ? data.event_id : undefined);
         }
@@ -678,6 +744,13 @@ export function App({
         setError(apiErr);
         setErrorSource('chat');
         setPendingRetry(retryable ? { kind: 'chat', payload } : null);
+
+        // Preserve failed message text in empty composer draft only for retryable transient errors
+        // (409 STALE_STATE / IDEMPOTENCY_CONFLICT require refresh before re-submitting).
+        if (retryable) {
+          restoreSeqRef.current += 1;
+          setRestoreDraft({ seq: restoreSeqRef.current, text: payload.message });
+        }
 
         setMessages((prev) => [
           ...prev,
@@ -698,7 +771,8 @@ export function App({
           },
         ]);
       } finally {
-        setLoading(false);
+        chatInFlightRef.current = false;
+        setChatPending(false);
         syncDevFaultState();
       }
     },
@@ -1248,6 +1322,8 @@ export function App({
     setOnboardingSelectedGenres([]);
     setOnboardingActiveSeedGenres([]);
     setOnboardingSubmittingKeys(new Set());
+    setContextHighlight(null);
+    setRestoreDraft(null);
     setDetailItem(null);
     setLibraryOpen(false);
     setChooseDraft(null);
@@ -1346,6 +1422,7 @@ export function App({
           <DashboardView
             session={session}
             loading={loading}
+            actionsBusy={chatPending}
             error={error}
             errorSource={errorSource}
             canRetry={pendingRetry !== null}
@@ -1412,6 +1489,9 @@ export function App({
             session={session}
             messages={messages}
             busy={loading}
+            chatPending={chatPending}
+            contextHighlight={contextHighlight}
+            restoreDraft={restoreDraft}
             activeEventIds={activeEventIds}
             mobileOpen={mobileDrawerOpen}
             onSendMessage={handleSendMessage}

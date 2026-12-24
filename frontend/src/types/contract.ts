@@ -144,6 +144,8 @@ export interface ChatTranscriptEntry {
   event_id?: string;
   /** UI-only: true when the server initially marked this event as active/undoable */
   wasUndoable?: boolean;
+  /** UI-only: true when the server confirmed a filter, domain, snapshot, or event change */
+  listChanged?: boolean;
   /** UI-only flag for retryable failed user messages */
   status?: 'sent' | 'error' | 'clarification';
   /** UI-only: original request retained ONLY for retryable transient errors */

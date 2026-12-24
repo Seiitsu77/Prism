@@ -512,3 +512,31 @@
 - **限制与待办**：
   - 本轮未连接外部图片生成 API 或第三方图源；真实 5,000 部电影实机截图人工复核待联调环境确认。
   - 未修改后端、推荐模块或共享契约，未合并或部署。
+
+## 19. Phase 3A 完成：助手等待反馈、条件变化确认与澄清状态保护
+- **基线核对与同步**：已确认 `0f76a57` 已合入 `origin/main`（PR #29，`44752c5`），工作区干净并 fast-forward 至 `44752c5`。
+- **核心改动（小范围增量改进）**：
+  1. **保持当前列表可见 + 分级延迟进度提示（`App.tsx`, `AssistantPanel.tsx`, `phase3a.css`, `messages.ts`）**：
+     - 拆分 `chatPending` 与 `loading`，提交对话期间**不再将推荐列表替换为骨架屏**；通过 `chatInFlightRef` 同步防抖防止快速重复点击，同时通过 `DashboardView.actionsBusy` 避免并发误操作。
+     - `< 500ms` 不显示进度提示（避免快响应闪烁）；`≥ 500ms` 在助手区域显示简短提示（`正在整理条件…` / `Updating filters…`）；`≥ 4000ms` 切换为 `还在处理中，请稍候…` / `Still working on it…`，具备 `role="status"` 与 `aria-live="polite"`，绝不声称正在调用特定模型。
+     - 失败时立即清除等待态；仅在可重试的瞬时错误（`503` / `NETWORK_ERROR`）且草稿框为空时回填原消息文本并保留内联「重试」（复用原 `request_id`），`409 STALE_STATE` / `IDEMPOTENCY_CONFLICT` 不回填草稿也不自动重放；后续对话成功后清除旧错误气泡上的过期 `retryRequest`。
+     - 滚动仅作用于助手消息区，遵循 `prefers-reduced-motion`（`auto` vs `smooth`）。
+  2. **服务端确认条件变化高亮与澄清无变化保护（`App.tsx`, `AssistantPanel.tsx`, `types/contract.ts`）**：
+     - `ChatTranscriptEntry` 新增纯 UI 字段 `listChanged?: boolean`（不修改服务端契约）。
+     - 仅在 `!result.staleIgnored` 后比对服务端返回的 `prevFilters` vs `nextFilters`、`items.length` 与 `snapshot_id`；短暂（`2.2s`）强调实际变化的条件芯片（频道、结果数、集数/分钟上限、新增 `#主题`），跨频道自动移除旧单位。
+     - 澄清/无变化回复（无 `event_id`、无筛选/快照变化）保持原列表与条件不变，不显示高亮、不标 `已同步列表`、不弹成功 Toast。
+     - 覆盖 `zh-CN` 与 `en` 界面文案，绝不翻译服务端 `reply` 原文，也不根据用户原文猜测条件或虚构排除项/个性化原因。
+- **验证命令与结果**：
+  - `git diff --check`：通过
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：
+    - 首次运行发现 2 处真实 UX 问题：1）`409` 不可重试错误也回填草稿导致 `App.test.tsx` 后续输入拼接；2）`503` 重试成功后旧错误气泡残留 `重试` 按钮。均已修复。
+    - 复跑结果：**18 passed / 115 passed**（`31.42s`；新增 `phase3a.test.tsx` 4 项测试覆盖快速/慢响应/长等待、防重复点击、无模型名声明、服务端确认条件高亮与跨频道去旧单位、澄清无 Toast/无同步标、503 重试与 409 刷新无重放、旧响应晚到忽略）。
+  - `npm --prefix frontend run build`：通过（`index-DG8TuKj0.js` `401.26 kB` / `119.49 kB` gzip，`index-DzTMlbC-.css` `76.40 kB` / `13.78 kB` gzip，`RecommendationLab-CRSf26me.js` `582.80 kB` / `162.97 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **浏览器核验**：
+  - 通过本地 `http://127.0.0.1:5173/`（mock 模式）执行“想看心理博弈类动漫，最多12集 → 换成电影，两小时以内 → 如果收藏第二部会怎样？”，确认桌面（`1280×800` 布局框）与手机（`390×844`）均无横向滚动或裁切；切换电影后旧 `≤ 12 集` 移除并更新为 `≤ 120 分钟`；询问收藏问题后未标 `已同步列表`、列表保持两部电影不变。
+  - 截图仅保存在浏览器证据目录（未入库）：`browser_evidence/0dd24c22-1dd6-4532-8a61-f2c4bfa2eff8/final_step_20.png`。
+- **未测项与限制**：
+  - 本轮未连接真实后端语义解析服务（mock 模式不执行本地自然语言解析，澄清回复按约定展示演示说明）；真实后端“2020 年以后”等限制说明与跨轮澄清联调待集成环境验证。
+  - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未新增依赖，未合并或部署。

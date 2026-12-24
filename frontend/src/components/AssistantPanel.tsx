@@ -11,10 +11,32 @@ import { useI18n } from '../i18n/I18nContext';
 import { translateTheme } from '../i18n/messages';
 import { VoiceInputControl, type VoiceInteractionState } from './VoiceInputControl';
 
+export interface ContextChangeHighlight {
+  domain: boolean;
+  resultCount: boolean;
+  maxEpisodes: boolean;
+  maxMinutes: boolean;
+  themes: string[];
+}
+
+export interface RestoreDraftRequest {
+  seq: number;
+  text: string;
+}
+
+const PROGRESS_SHORT_MS = 500;
+const PROGRESS_LONG_MS = 4000;
+
 interface AssistantPanelProps {
   session: SessionState;
   messages: ChatTranscriptEntry[];
   busy: boolean;
+  /** True specifically while a chat request is in flight (drives delayed progress indicator). */
+  chatPending?: boolean;
+  /** Server-confirmed condition changes to briefly highlight in the context pills. */
+  contextHighlight?: ContextChangeHighlight | null;
+  /** Optional failed message restored into an empty composer draft (keeps retry available too). */
+  restoreDraft?: RestoreDraftRequest | null;
   activeEventIds: string[];
   mobileOpen?: boolean;
   /** Future voice UI scaffold. Disabled by default so unimplemented voice is never shown to users. */
@@ -31,10 +53,20 @@ interface AssistantPanelProps {
   onCloseMobile: () => void;
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export function AssistantPanel({
   session,
   messages,
   busy,
+  chatPending = false,
+  contextHighlight = null,
+  restoreDraft = null,
   activeEventIds,
   mobileOpen = false,
   voiceEnabled = false,
@@ -51,16 +83,53 @@ export function AssistantPanel({
 }: AssistantPanelProps) {
   const { locale, t } = useI18n();
   const [draft, setDraft] = useState('');
+  const [waitPhase, setWaitPhase] = useState<0 | 1 | 2>(0);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastRestoredSeqRef = useRef<number>(0);
+
+  // Delayed progress cues: silent under 500ms (no flicker), brief notice after 500ms,
+  // patient reassurance after 4s. Never claims a specific model is running.
+  useEffect(() => {
+    if (!chatPending) {
+      setWaitPhase(0);
+      return;
+    }
+    const shortTimer = window.setTimeout(() => {
+      setWaitPhase(1);
+    }, PROGRESS_SHORT_MS);
+    const longTimer = window.setTimeout(() => {
+      setWaitPhase(2);
+    }, PROGRESS_LONG_MS);
+    return () => {
+      window.clearTimeout(shortTimer);
+      window.clearTimeout(longTimer);
+    };
+  }, [chatPending]);
+
+  // Restore failed message text only if the user has not typed a newer draft.
+  useEffect(() => {
+    if (!restoreDraft || restoreDraft.seq === lastRestoredSeqRef.current) {
+      return;
+    }
+    lastRestoredSeqRef.current = restoreDraft.seq;
+    setDraft((prev) => (prev.trim().length === 0 ? restoreDraft.text : prev));
+    inputRef.current?.focus();
+  }, [restoreDraft]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, busy]);
+    if (typeof bottomRef.current?.scrollIntoView === 'function') {
+      bottomRef.current.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'end',
+      });
+    }
+  }, [messages.length, waitPhase]);
 
   const handleSubmit = (ev: React.FormEvent) => {
     ev.preventDefault();
     const trimmed = draft.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || chatPending) return;
     setDraft('');
     onSendMessage(trimmed);
   };
@@ -84,6 +153,9 @@ export function AssistantPanel({
     session.items.length > 0
       ? t.assistant.resultCount(session.items.length)
       : t.assistant.noResults;
+
+  const isDisabled = busy || chatPending;
+  const highlightedThemes = new Set(contextHighlight?.themes ?? []);
 
   return (
     <aside
@@ -121,32 +193,56 @@ export function AssistantPanel({
           </p>
         )}
 
-        <div className="assistant-context-pills">
-          <span className="ctx-chip ctx-chip--accent">
+        <div className="assistant-context-pills" data-testid="assistant-context-pills">
+          <span
+            className={`ctx-chip ctx-chip--accent ${contextHighlight?.domain ? 'is-updated' : ''}`}
+            data-testid="ctx-pill-domain"
+            data-changed={contextHighlight?.domain ? 'true' : undefined}
+          >
             {t.domain[activeDomain].label}
           </span>
-          <span className="ctx-chip mono-num" data-testid="assistant-result-count">
+          <span
+            className={`ctx-chip mono-num ${contextHighlight?.resultCount ? 'is-updated' : ''}`}
+            data-testid="assistant-result-count"
+            data-changed={contextHighlight?.resultCount ? 'true' : undefined}
+          >
             {itemCountLabel}
           </span>
           {activeDomain === 'anime' && session.filters.max_episodes != null && (
-            <span className="ctx-chip">
+            <span
+              className={`ctx-chip ${contextHighlight?.maxEpisodes ? 'is-updated' : ''}`}
+              data-testid="ctx-pill-episodes"
+              data-changed={contextHighlight?.maxEpisodes ? 'true' : undefined}
+            >
               {locale === 'en'
                 ? `≤ ${session.filters.max_episodes} eps`
                 : `≤ ${session.filters.max_episodes} 集`}
             </span>
           )}
           {activeDomain === 'movie' && session.filters.max_minutes != null && (
-            <span className="ctx-chip">
+            <span
+              className={`ctx-chip ${contextHighlight?.maxMinutes ? 'is-updated' : ''}`}
+              data-testid="ctx-pill-minutes"
+              data-changed={contextHighlight?.maxMinutes ? 'true' : undefined}
+            >
               {locale === 'en'
                 ? `≤ ${session.filters.max_minutes} min`
                 : `≤ ${session.filters.max_minutes} 分钟`}
             </span>
           )}
-          {session.filters.themes.map((theme) => (
-            <span key={theme} className="ctx-chip">
-              #{translateTheme(theme, locale)}
-            </span>
-          ))}
+          {session.filters.themes.map((theme) => {
+            const changed = highlightedThemes.has(theme);
+            return (
+              <span
+                key={theme}
+                className={`ctx-chip ${changed ? 'is-updated' : ''}`}
+                data-testid={`ctx-pill-theme-${theme}`}
+                data-changed={changed ? 'true' : undefined}
+              >
+                #{translateTheme(theme, locale)}
+              </span>
+            );
+          })}
         </div>
       </div>
 
@@ -155,7 +251,10 @@ export function AssistantPanel({
           const hasEvent = msg.role === 'assistant' && Boolean(msg.event_id);
           const canUndo =
             hasEvent && activeEventIds.includes(msg.event_id as string);
-          const syncedList = msg.role === 'assistant' && Boolean(msg.snapshot_id);
+          const syncedList =
+            msg.role === 'assistant' &&
+            (msg.listChanged === true ||
+              (msg.listChanged === undefined && Boolean(msg.snapshot_id)));
           // Only localize the synthetic initial greeting; NEVER rewrite user inputs or historical replies.
           const renderedText = msg.id === 'welcome' ? t.assistant.welcome : msg.text;
 
@@ -173,7 +272,7 @@ export function AssistantPanel({
                   <button
                     type="button"
                     className="msg-inline-action"
-                    disabled={busy}
+                    disabled={isDisabled}
                     onClick={() => onUndoEvent(msg.event_id as string)}
                   >
                     <Undo2 size={9} style={{ verticalAlign: '-1px', marginRight: 3 }} />
@@ -187,7 +286,7 @@ export function AssistantPanel({
                   <button
                     type="button"
                     className="msg-inline-action msg-inline-action--error"
-                    disabled={busy}
+                    disabled={isDisabled}
                     onClick={() => onRetryChat(msg.retryRequest as ChatRequest)}
                   >
                     <RotateCcw size={9} style={{ verticalAlign: '-1px', marginRight: 3 }} />
@@ -199,19 +298,26 @@ export function AssistantPanel({
           );
         })}
 
-        {busy && (
-          <div className="msg-row msg-row--assistant" aria-label={t.assistant.thinkingAria}>
-            <div className="typing-indicator">
-              <span className="typing-dot" />
-              <span className="typing-dot" />
-              <span className="typing-dot" />
+        {chatPending && waitPhase > 0 && (
+          <div
+            className="msg-row msg-row--assistant"
+            role="status"
+            aria-live="polite"
+            data-testid="assistant-progress"
+            data-wait-phase={waitPhase}
+          >
+            <div className="assistant-progress-pill">
+              <span className="typing-dot" aria-hidden="true" />
+              <span>
+                {waitPhase === 2 ? t.assistant.progressLong : t.assistant.progressShort}
+              </span>
             </div>
           </div>
         )}
         <div ref={bottomRef} />
       </div>
 
-      {suggestions.length > 0 && !busy && (
+      {suggestions.length > 0 && !isDisabled && (
         <div
           className="assistant-suggestions"
           data-testid={hasUserMessages ? 'assistant-followups' : 'assistant-starters'}
@@ -239,13 +345,14 @@ export function AssistantPanel({
           enabled={voiceEnabled}
           state={voiceState}
           errorMessage={voiceErrorMessage}
-          disabled={busy}
+          disabled={isDisabled}
           onStart={onVoiceStart}
           onStop={onVoiceStop}
           onCancel={onVoiceCancel}
           onRetry={onVoiceRetry}
         />
         <input
+          ref={inputRef}
           type="text"
           className="composer-input"
           enterKeyHint="send"
@@ -257,12 +364,12 @@ export function AssistantPanel({
           aria-label={t.assistant.inputAria}
           value={draft}
           onChange={(ev) => setDraft(ev.target.value)}
-          disabled={busy}
+          disabled={isDisabled}
         />
         <button
           type="submit"
           className="composer-send"
-          disabled={busy || !draft.trim()}
+          disabled={isDisabled || !draft.trim()}
           aria-label={t.assistant.sendAria}
         >
           <Send size={15} />
