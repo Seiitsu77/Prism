@@ -18,6 +18,7 @@ from sqlalchemy import ARRAY, Connection, Engine, Text, any_, delete, func, insp
 from sqlalchemy.exc import ProgrammingError
 
 from app.catalog.importer import upsert
+from app.catalog.jsonfiles import explain
 from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.serving import served
 from app.db.connection import available
@@ -85,10 +86,7 @@ def parse_titles(content: bytes) -> TitleFile:
     except UnicodeDecodeError:
         raise ValueError("the file is not UTF-8") from None
     except ValidationError as exc:
-        errors = exc.errors(include_url=False, include_context=False, include_input=False)
-        problems = [": ".join(filter(None, (".".join(map(str, e["loc"])), e["msg"]))) for e in errors[:10]]
-        more = [f"and {len(errors) - 10} more"] if len(errors) > 10 else []
-        raise ValueError("; ".join(problems + more)) from None
+        raise ValueError(explain(exc)) from None
 
 
 def import_titles(engine: Engine, content: bytes) -> TitleReport:

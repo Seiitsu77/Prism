@@ -24,7 +24,7 @@ _BATCH = 250
 # Two runs of one model on one text can differ in the last digits. More than this is another model.
 _SAME = 1e-4
 # Names that point to something else tomorrow, so they do not say which model it was.
-_MOVING = {"latest", "main", "master", "head", "newest", "current"}
+MOVING_NAMES = {"latest", "main", "master", "head", "newest", "current"}
 
 Reason = Literal["invalid_json", "invalid", "research_only", "other_space", "duplicate", "not_approved",
                  "not_permitted", "no_semantic_text", "other_text", "other_vector"]
@@ -140,7 +140,7 @@ def coverage_in(db: Connection) -> list[Coverage]:
 def _check_space(space: EmbeddingSpace) -> None:
     if not all(name.strip() == name != "" and len(name) <= 200 for name in (space.model, space.version)):
         raise ValueError("model and version must be names of 1 to 200 characters")
-    if space.version.casefold() in _MOVING:
+    if space.version.casefold() in MOVING_NAMES:
         raise ValueError(f"{space.version!r} can mean another model tomorrow. Give the exact version")
     if research_only({"source": space.model}, None):
         raise ValueError("models made from research data must not be used here")
