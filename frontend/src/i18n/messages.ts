@@ -300,6 +300,20 @@ export interface UiDictionary {
     failedGeneric: string;
   };
   toasts: {
+    feedback: (action: 'watched' | 'save' | 'like' | 'skip', title: string, removed: boolean) => string;
+    undo: string;
+    undoMessage: string;
+    duplicate: string;
+    staleFeedback: string;
+    staleChat: string;
+    staleRecommend: string;
+    missingSnapshot: string;
+    conflictChatMsg: string;
+    staleChatMsg: string;
+    devNeedFeedback: string;
+    devFaultCleared: string;
+    devFaultArmed: string;
+    devSessionReset: string;
     switched: (label: string, droppedCount: number) => string;
     chosen: (title: string) => string;
     onboardingClearedSkip: string;
@@ -570,6 +584,26 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       failedGeneric: '操作未完成，请稍后重试',
     },
     toasts: {
+      feedback: (action, title, removed) =>
+        (title ? '《' + title + '》' : '') + {
+          watched: '已标记看过，后续将不再重复推荐',
+          save: '已收藏，已加入待看片库',
+          like: removed ? '已喜欢，已从当前推荐中移出' : '已喜欢，已加入明确偏好',
+          skip: '已跳过，暂不出现在当前列表',
+        }[action],
+      undo: '已撤销上一步操作',
+      undoMessage: '已撤销上一步操作，列表已更新。',
+      duplicate: '重复请求未产生副作用',
+      staleFeedback: '已忽略较旧的反馈响应',
+      staleChat: '已忽略较旧的响应，保留当前最新列表',
+      staleRecommend: '已忽略较旧的推荐响应',
+      missingSnapshot: '该作品缺少有效列表快照，暂不支持提交新反馈',
+      conflictChatMsg: '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。',
+      staleChatMsg: '列表状态已过期，请刷新当前列表后再继续。',
+      devNeedFeedback: '请先执行一次卡片反馈或撤销，再测试幂等重发',
+      devFaultCleared: '已恢复正常模拟响应',
+      devFaultArmed: '已设置下一次请求的模拟状态',
+      devSessionReset: '已重置模拟会话',
       switched: (label, dropped) =>
         dropped > 0
           ? `已切换至${label}频道，已清除 ${dropped} 项不支持的筛选条件`
@@ -841,6 +875,28 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       failedGeneric: 'Action failed. Please try again.',
     },
     toasts: {
+      feedback: (action, title, removed) => {
+        const name = title ? '“' + title + '”' : 'this title';
+        return {
+          watched: 'Marked ' + name + ' as watched.',
+          save: 'Saved ' + name + ' to your watchlist.',
+          like: 'Liked ' + name + (removed ? ' and removed it from this list.' : '.'),
+          skip: 'Skipped ' + name + ' for now.',
+        }[action];
+      },
+      undo: 'Last action undone.',
+      undoMessage: 'Last action undone. Your list is up to date.',
+      duplicate: 'Already recorded. No changes made.',
+      staleFeedback: 'Kept your most recent feedback.',
+      staleChat: 'Ignored an older response to keep the latest list.',
+      staleRecommend: 'Ignored an older recommendation response.',
+      missingSnapshot: 'Refresh this list to leave feedback.',
+      conflictChatMsg: 'Request ID conflict — auto-retry blocked. Please refresh and try again.',
+      staleChatMsg: 'Session state is outdated. Please refresh before continuing.',
+      devNeedFeedback: 'Submit a feedback action or undo first to test idempotency.',
+      devFaultCleared: 'Normal mock responses restored.',
+      devFaultArmed: 'Armed mock fault for the next request.',
+      devSessionReset: 'Mock session reset.',
       switched: (label, dropped) =>
         dropped > 0
           ? `Switched to ${label} (${dropped} unsupported ${dropped === 1 ? 'filter' : 'filters'} cleared)`

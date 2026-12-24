@@ -254,6 +254,48 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('drops omitted localized data after a fresh lookup and renders feedback in the current locale', async () => {
+    window.localStorage.setItem('prism.onboarding.completed.v1', 'true');
+    const user = userEvent.setup();
+    const movie = { item_key: 'movie:wikidata:Q900001', title: 'Legacy Echoes', score: 1, evidence: [] };
+    const another = { ...movie, item_key: 'movie:wikidata:Q900002', title: 'Legacy Harbor' };
+    const state = {
+      state_version: 1, snapshot_id: 'before', filters: { domain: 'movie', themes: [] },
+      items: [movie], feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
+    };
+    let withdrawn = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v2/session?include=feedback') return jsonResponse(state);
+      if (url === '/api/v2/presentations/lookup') {
+        return jsonResponse({ items: withdrawn ? [] : [SAMPLE_DISPLAY_ITEMS[0]] });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        const { event_id } = JSON.parse(String(init?.body));
+        return jsonResponse({ ...state, state_version: 2, event_id });
+      }
+      if (url === '/api/v2/recommend?include=feedback') {
+        withdrawn = true;
+        return jsonResponse({
+          ...state, state_version: 3, snapshot_id: 'after', items: [movie, another],
+          filters: JSON.parse(String(init?.body)).filters,
+        });
+      }
+      throw new Error('Unexpected request ' + url);
+    });
+    const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
+    render(<I18nProvider initialLocale="en"><App client={client} /></I18nProvider>);
+    await screen.findByRole('heading', { name: 'City of Echoes' });
+    const card = within(screen.getByTestId('rec-card-' + movie.item_key));
+    await user.click(card.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved “City of Echoes” to your watchlist.')).toBeInTheDocument();
+    await user.click(screen.getByTestId('locale-toggle-btn'));
+    expect(screen.getByText('《回声之城》已收藏，已加入待看片库')).toBeInTheDocument();
+    await user.click(screen.getByTestId('filter-chip-犯罪'));
+    expect(await screen.findByRole('heading', { name: 'Legacy Echoes' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '回声之城' })).not.toBeInTheDocument();
+  });
+
   it('prevents stale presentation lookup responses from overwriting newer movie titles', async () => {
     window.localStorage.setItem('prism.onboarding.completed.v1', 'true');
     let resolveSlowLookup!: (res: Response) => void;

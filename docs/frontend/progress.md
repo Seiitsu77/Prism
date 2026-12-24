@@ -465,3 +465,20 @@
   - 真实 5,000 部电影双语数据覆盖与浏览器人工视觉核验待集成环境启动后补测。
   - Developer Lab（`RecommendationLab`）按 `START.md` 约定暂缓国际化。
   - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未接入任何第三方图片服务，未合并或部署。
+
+### Phase 2.6B 联调修正：动态双语 Toast、撤下缓存清理与遗漏 i18n 审计
+- **补丁应用**：已按 `Prism-26B-review/README.md` 校验并应用 `frontend.patch`（`git apply --check` / `git apply` 通过；**未触碰** `contract.patch`，也未提交任何补丁或压缩包）。
+- **核心修复**：
+  1. **撤下展示资料后清理旧缓存（`App.tsx`）**：最新一次 `lookupPresentations` 返回后直接以 `setDisplayEntries(result.entries)` 替换旧展示缓存（空键集合时同步清空）；后端成功响应中省略的键不再沿用旧译名，失败批次仍回退旧卡片片名，已明确返回 `null/null` 的记录仍显示本地化占位；无额外后台轮询。
+  2. **动态双语反馈通知（`App.tsx`, `messages.ts`）**：`toast.text` 升级为结构化 `NoticeText`，显示时按当前 `locale` 和 `displayEntries[item_key]` 实时计算文案与双语片名，在提示消失前切换语言可即时更新，历史聊天保留原文。
+  3. **同类国际化遗漏排查与补齐（`App.tsx`, `messages.ts`, `DashboardView.tsx`, `OnboardingFlow.tsx`, `ItemArtwork.tsx`）**：
+     - 将「就看这个」确认、频道切换、引导清除临时筛选、旧响应忽略（`staleChat` / `staleRecommend`）、冲突/过期系统消息、开发模拟工具提示与未知错误兜底文案全部纳入 `NoticeText` / `MESSAGES` 字典。
+     - 补齐 `DashboardView` 加载骨架 `aria-label`、`OnboardingFlow` 偏好步骤 `aria-label` 及 `ItemArtwork` 合成概念海报 `aria-label` 的多语言支持。
+     - 已确认 `VoiceInputControl.tsx` 当前默认隐藏（`enabled={false}`），待后续接入真实语音服务时一并国际化；Developer Lab 维持按约定暂缓。
+- **验证结果**：
+  - `git diff --check`：通过
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**16 passed / 108 passed**（`28.18s`，含新增回归用例 `drops omitted localized data after a fresh lookup and renders feedback in the current locale`）
+  - `npm --prefix frontend run build`：通过（`index-C5nhGwNw.js` `395.61 kB` / `116.87 kB` gzip，`index-YyVEwPr5.css` `71.92 kB` / `13.05 kB` gzip，`RecommendationLab-DGC8gLHR.js` `582.80 kB` / `162.97 kB` gzip）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+- **待联调说明**：若管理端刚撤下某部电影展示资料，浏览器需在下一次查询或页面刷新后同步；无新增契约变更或后台轮询。

@@ -277,7 +277,7 @@ export function OnboardingFlow({
   return (
     <section
       className="onboarding-card onboarding-card--wide"
-      aria-label="标记初始偏好"
+      aria-label={t.onboarding.prefsTitle(t.domain[selectedDomain].label)}
       data-testid="onboarding-flow"
       data-step="preferences"
     >

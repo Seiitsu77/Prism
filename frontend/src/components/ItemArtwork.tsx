@@ -204,7 +204,7 @@ export function ItemArtwork({
         viewBox="0 0 400 300"
         preserveAspectRatio="xMidYMid slice"
         role="img"
-        aria-label={`${title} 概念海报`}
+        aria-label={t.card.posterAlt(title)}
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
@@ -249,7 +249,7 @@ export function ItemArtwork({
         viewBox="0 0 420 260"
         preserveAspectRatio="xMidYMid slice"
         role="img"
-        aria-label={`${title} 概念海报`}
+        aria-label={t.card.posterAlt(title)}
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>
@@ -325,7 +325,7 @@ export function ItemArtwork({
         viewBox="0 0 420 260"
         preserveAspectRatio="xMidYMid slice"
         role="img"
-        aria-label={`${title} 概念海报`}
+        aria-label={t.card.posterAlt(title)}
         style={{ width: '100%', height: '100%', display: 'block' }}
       >
         <defs>

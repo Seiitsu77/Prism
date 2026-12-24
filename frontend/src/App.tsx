@@ -82,6 +82,27 @@ interface AppProps {
   metadataLoading?: boolean;
 }
 
+type NoticeText =
+  | string
+  | { kind: 'feedback'; action: DirectFeedbackAction; item_key: string; title: string; removed: boolean }
+  | { kind: 'chosen'; item_key: string; title: string }
+  | { kind: 'switched'; domain: Domain; droppedCount: number }
+  | {
+      kind:
+        | 'undo'
+        | 'duplicate'
+        | 'staleFeedback'
+        | 'staleChat'
+        | 'staleRecommend'
+        | 'missingSnapshot'
+        | 'onboardingClearedSkip'
+        | 'onboardingClearedComplete'
+        | 'devNeedFeedback'
+        | 'devFaultCleared'
+        | 'devFaultArmed'
+        | 'devSessionReset';
+    };
+
 type PendingRetryAction =
   | { kind: 'chat'; payload: ChatRequest }
   | { kind: 'recommend'; payload: RecommendRequest }
@@ -226,7 +247,7 @@ export function App({
   ]);
   const [serverFeedback, setServerFeedback] = useState<ServerFeedbackState | null>(null);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
-  const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
+  const [toast, setToast] = useState<{ text: NoticeText; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
@@ -379,7 +400,7 @@ export function App({
     return matches.length > 0 ? matches[matches.length - 1].event_id : undefined;
   }, [activeEventIds, detailItem, displayedHistory]);
 
-  const showToast = useCallback((text: string, eventId?: string) => {
+  const showToast = useCallback((text: NoticeText, eventId?: string) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -515,7 +536,7 @@ export function App({
       const apiErr =
         err instanceof PrismApiError
           ? err
-          : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
+          : new PrismApiError(0, 'UNKNOWN', t.errors.failedGeneric);
       setError(apiErr);
       setErrorSource('session');
       setPendingRetry(null);
@@ -546,6 +567,7 @@ export function App({
 
   useEffect(() => {
     if (!movieLookupKeySignature) {
+      setDisplayEntries({});
       setDisplayLookupFailed(false);
       return;
     }
@@ -561,9 +583,9 @@ export function App({
       if (controller.signal.aborted || lookupSeqRef.current !== seq) {
         return;
       }
-      if (Object.keys(result.entries).length > 0) {
-        setDisplayEntries((prev) => ({ ...prev, ...result.entries }));
-      }
+      // Lookup covers the full requested set. Omitted entries may have been withdrawn.
+      // Failed batches fall back to the existing recommendation title.
+      setDisplayEntries(result.entries);
       setDisplayLookupFailed(result.failed);
     });
 
@@ -603,7 +625,7 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的响应，保留当前最新列表');
+          showToast({ kind: 'staleChat' });
           return;
         }
 
@@ -651,7 +673,7 @@ export function App({
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '发送消息失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedGeneric);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('chat');
@@ -664,9 +686,9 @@ export function App({
             role: 'system',
             text:
               apiErr.code === 'IDEMPOTENCY_CONFLICT'
-                ? '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。'
+                ? t.toasts.conflictChatMsg
                 : apiErr.code === 'STALE_STATE'
-                  ? '列表状态已过期，请刷新当前列表后再继续。'
+                  ? t.toasts.staleChatMsg
                   : apiErr.message,
             timestamp: formatTime(),
             domain: payload.domain,
@@ -680,7 +702,7 @@ export function App({
         syncDevFaultState();
       }
     },
-    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState],
+    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState, t.errors.failedGeneric, t.toasts.conflictChatMsg, t.toasts.staleChatMsg],
   );
 
   const handleSendMessage = useCallback(
@@ -700,7 +722,7 @@ export function App({
   );
 
   const executeRecommend = useCallback(
-    async (payload: RecommendRequest, reasonText?: string) => {
+    async (payload: RecommendRequest, notice?: NoticeText) => {
       setLoading(true);
       setError(null);
       setErrorSource(null);
@@ -709,21 +731,21 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的推荐响应');
+          showToast({ kind: 'staleRecommend' });
           return;
         }
 
         applySessionState(result.data);
         syncDevFaultState();
 
-        if (reasonText) {
-          showToast(reasonText);
+        if (notice) {
+          showToast(notice);
         }
       } catch (err) {
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '更新推荐失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedRecommend);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('recommend');
@@ -733,7 +755,7 @@ export function App({
         syncDevFaultState();
       }
     },
-    [applySessionState, client, showToast, syncDevFaultState],
+    [applySessionState, client, showToast, syncDevFaultState, t.errors.failedRecommend],
   );
 
   const handleDomainSwitch = useCallback(
@@ -764,21 +786,10 @@ export function App({
         limit: 10,
       };
 
-      const domainLabel = t.domain[nextDomain].label;
-      const switchNotice = t.toasts.switched(domainLabel, droppedCount);
-
       // Manual domain switch calls POST /recommend only (never /chat).
-      void executeRecommend(payload, switchNotice);
+      void executeRecommend(payload, { kind: 'switched', domain: nextDomain, droppedCount });
     },
-    [
-      executeRecommend,
-      labOpen,
-      session.filters.domain,
-      session.filters.themes,
-      session.state_version,
-      t.domain,
-      t.toasts,
-    ],
+    [executeRecommend, labOpen, session.filters.domain, session.filters.themes, session.state_version],
   );
 
   const handleUpdateFilters = useCallback(
@@ -821,7 +832,7 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的反馈响应');
+          showToast({ kind: 'staleFeedback' });
           return true;
         }
 
@@ -847,13 +858,13 @@ export function App({
             {
               id: createId(),
               role: 'system',
-              text: '已撤销上一步操作，列表已更新。',
+              text: t.toasts.undoMessage,
               timestamp: formatTime(),
               domain: data.filters.domain,
               state_version: data.state_version,
             },
           ]);
-          showToast(options?.isDuplicateProbe ? '重复请求未产生副作用' : '已撤销上一步操作');
+          showToast({ kind: options?.isDuplicateProbe ? 'duplicate' : 'undo' });
         } else {
           if (!data.feedback) {
             recordFeedbackEvent({
@@ -873,19 +884,15 @@ export function App({
           const removedFromCurrentList =
             payload.action !== 'save' &&
             !data.items.some((it) => it.item_key === payload.item_key);
-          const actionLabels: Record<DirectFeedbackAction, string> = {
-            watched: '已标记看过，后续将不再重复推荐',
-            save: '已收藏，已加入待看片库',
-            like: removedFromCurrentList
-              ? '已喜欢，已从当前推荐中移出'
-              : '已喜欢，已加入明确偏好',
-            skip: '已跳过，暂不出现在当前列表',
-          };
-          const toastText = options?.isDuplicateProbe
-            ? '重复反馈已幂等处理，未影响其他作品'
-            : itemTitle
-              ? `《${itemTitle}》${actionLabels[payload.action]}`
-              : actionLabels[payload.action];
+          const toastText: NoticeText = options?.isDuplicateProbe
+            ? { kind: 'duplicate' }
+            : {
+                kind: 'feedback',
+                action: payload.action,
+                item_key: payload.item_key,
+                title: itemTitle ?? '',
+                removed: removedFromCurrentList,
+              };
           showToast(
             toastText,
             options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
@@ -896,7 +903,7 @@ export function App({
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '提交反馈失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedFeedback);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('feedback');
@@ -926,6 +933,7 @@ export function App({
       markEventUnavailable,
       recordFeedbackEvent,
       showToast,
+      t.toasts.undoMessage,
       syncDevFaultState,
     ],
   );
@@ -934,7 +942,7 @@ export function App({
     (action: DirectFeedbackAction, item: Item) => {
       const targetSnapshotId = resolveSnapshotForItem(item.item_key);
       if (!targetSnapshotId) {
-        showToast('该作品缺少有效列表快照，暂不支持提交新反馈');
+        showToast({ kind: 'missingSnapshot' });
         return;
       }
       const payload: FeedbackRequest = {
@@ -979,7 +987,7 @@ export function App({
   const handleRunDuplicateFeedbackTest = useCallback(() => {
     const last = lastFeedbackRef.current;
     if (!last) {
-      showToast('请先执行一次卡片反馈或撤销，再测试幂等重发');
+      showToast({ kind: 'devNeedFeedback' });
       return;
     }
     void executeFeedback(last.payload, last.itemTitle, { isDuplicateProbe: true });
@@ -989,11 +997,7 @@ export function App({
     (nextMode: MockFaultMode) => {
       client.setMockFault(nextMode);
       setFaultMode(nextMode);
-      showToast(
-        nextMode === 'none'
-          ? '已恢复正常模拟响应'
-          : '已设置下一次请求的模拟状态',
-      );
+      showToast({ kind: nextMode === 'none' ? 'devFaultCleared' : 'devFaultArmed' });
     },
     [client, showToast],
   );
@@ -1110,7 +1114,7 @@ export function App({
               : (observedItemsRef.current[item.item_key]?.snapshotId ?? null);
 
           if (!targetSnapshotId) {
-            showToast('该作品缺少有效列表快照，暂不支持提交喜欢');
+            showToast({ kind: 'missingSnapshot' });
             return;
           }
 
@@ -1178,15 +1182,12 @@ export function App({
           },
           limit: 10,
         };
-        void executeRecommend(
-          payload,
-          reason === 'skip'
-            ? t.toasts.onboardingClearedSkip
-            : t.toasts.onboardingClearedComplete,
-        );
+        void executeRecommend(payload, {
+          kind: reason === 'skip' ? 'onboardingClearedSkip' : 'onboardingClearedComplete',
+        });
       }
     },
-    [executeRecommend, t.toasts.onboardingClearedComplete, t.toasts.onboardingClearedSkip],
+    [executeRecommend],
   );
 
   const handleOnboardingComplete = useCallback(async () => {
@@ -1257,7 +1258,7 @@ export function App({
     setFeedbackHistory([]);
     setFaultMode('none');
     setMessages([createWelcomeMessage()]);
-    showToast('已重置模拟会话');
+    showToast({ kind: 'devSessionReset' });
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
@@ -1486,8 +1487,7 @@ export function App({
         onConfirm={(item, domain) => {
           setChosenSelection({ item, domain });
           setChooseDraft(null);
-          const shown = displayTitle(item, locale, displayEntries[item.item_key]);
-          showToast(t.toasts.chosen(shown));
+          showToast({ kind: 'chosen', item_key: item.item_key, title: item.title });
         }}
         onClearSelection={() => {
           setChosenSelection(null);
@@ -1516,7 +1516,26 @@ export function App({
       {/* Floating Feedback / Undo Toast */}
       {toast && (
         <div className="prism-toast" role="status" aria-live="polite">
-          <span>{toast.text}</span>
+          <span>
+            {typeof toast.text === 'string'
+              ? toast.text
+              : toast.text.kind === 'feedback'
+                ? t.toasts.feedback(
+                    toast.text.action,
+                    displayTitle(toast.text, locale, displayEntries[toast.text.item_key]),
+                    toast.text.removed,
+                  )
+                : toast.text.kind === 'chosen'
+                  ? t.toasts.chosen(
+                      displayTitle(toast.text, locale, displayEntries[toast.text.item_key]),
+                    )
+                  : toast.text.kind === 'switched'
+                    ? t.toasts.switched(
+                        t.domain[toast.text.domain].label,
+                        toast.text.droppedCount,
+                      )
+                    : t.toasts[toast.text.kind]}
+          </span>
           {toast.eventId && activeEventIds.includes(toast.eventId) && (
             <button
               type="button"

@@ -451,7 +451,7 @@ export function DashboardView({
           className={`cards-layout--${domain}`}
           data-testid="loading-skeleton"
           aria-busy="true"
-          aria-label="加载推荐列表"
+          aria-label={t.dashboard.updating}
         >
           {[0, 1].map((idx) => (
             <div
