@@ -1,0 +1,280 @@
+/* Phase 2.7A · Deterministic Typographic Poster Card System & Calm Editorial Language */
+
+/* 1. Further dial down ambient decorative layers (Letterboxd / Apple TV / Spotify restraint) */
+.prism-backdrop {
+  opacity: 0.48;
+}
+
+.prism-caustic-orb {
+  opacity: 0.08;
+}
+
+.prism-refraction-beam {
+  display: none;
+}
+
+.prism-header {
+  background: rgba(11, 13, 19, 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.domain-hero,
+.filter-studio,
+.inspector-card,
+.empty-panel,
+.onboarding-card {
+  background: #12151d;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rec-card {
+  background: #13161f;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+.rec-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 24px -18px rgba(0, 0, 0, 0.85);
+}
+
+.rec-rank-badge,
+.rec-metric-badge,
+.rec-state-badge {
+  background: rgba(11, 13, 19, 0.82);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* 2. Typographic Poster Card (strict 2:3 editorial plate) */
+.tp-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.tp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tp-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 46px 14px 14px;
+}
+
+.tp-top-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tp-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--tp-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-decade {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--tp-muted);
+  flex-shrink: 0;
+}
+
+.tp-center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tp-monogram {
+  font-family: Georgia, 'Songti SC', 'Noto Serif SC', 'STSong', serif;
+  font-size: clamp(44px, 5vw, 66px);
+  font-weight: 700;
+  line-height: 0.92;
+  letter-spacing: -0.04em;
+  color: currentColor;
+}
+
+.tp-bottom-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--tp-muted);
+}
+
+.tp-dot {
+  opacity: 0.65;
+}
+
+.tp-missing-hint {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tp-untitled-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 44px;
+}
+
+.tp-untitled-rule {
+  display: block;
+  height: 1.5px;
+  width: 100%;
+  background: var(--tp-accent);
+  opacity: 0.62;
+}
+
+.tp-untitled-rule--short {
+  width: 58%;
+  opacity: 0.38;
+}
+
+/* Variant 1: Orbital (centered Swiss compass mark) */
+.tp-card--orbital .tp-center {
+  justify-content: center;
+}
+
+.tp-card--orbital .tp-monogram {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.06em;
+  font-size: clamp(42px, 4.8vw, 60px);
+}
+
+/* Variant 2: Cutblock (left-anchored Criterion/Bauhaus grid) */
+.tp-card--cutblock .tp-center {
+  align-items: flex-end;
+  padding-bottom: 10px;
+}
+
+.tp-card--cutblock .tp-monogram {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: clamp(50px, 5.6vw, 74px);
+  letter-spacing: -0.05em;
+}
+
+/* Variant 3: Bookplate (centered fine-press archival cover) */
+.tp-card--bookplate .tp-content {
+  padding: 46px 32px 30px;
+  align-items: center;
+  text-align: center;
+}
+
+.tp-card--bookplate .tp-top-row {
+  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.tp-card--bookplate .tp-center {
+  justify-content: center;
+}
+
+.tp-card--bookplate .tp-bottom-row {
+  justify-content: center;
+}
+
+/* Variant 4: Stripe (asymmetric vertical vinyl/editorial poster) */
+.tp-card--stripe .tp-center {
+  justify-content: flex-end;
+  padding-right: 6px;
+}
+
+.tp-card--stripe .tp-monogram {
+  font-size: clamp(46px, 5.2vw, 68px);
+}
+
+/* Compact mode (onboarding seeds & confirm dialog) */
+.tp-card--compact .tp-content {
+  padding: 14px;
+  justify-content: center;
+}
+
+.tp-card--compact .tp-monogram {
+  font-size: 36px;
+}
+
+/* Detail Drawer larger 2:3 Typographic Poster */
+.detail-artwork-frame--movie .tp-content {
+  padding: 48px 24px 22px;
+}
+
+.detail-artwork-frame--movie .tp-card--bookplate .tp-content {
+  padding: 48px 36px 34px;
+}
+
+.detail-artwork-frame--movie .tp-monogram {
+  font-size: 76px;
+}
+
+@media (max-width: 720px) {
+  .tp-content {
+    padding: 42px 10px 10px;
+  }
+
+  .tp-card--bookplate .tp-content {
+    padding: 42px 26px 24px;
+  }
+
+  .tp-monogram {
+    font-size: 36px;
+  }
+
+  .tp-card--cutblock .tp-monogram {
+    font-size: 40px;
+  }
+
+  .tp-card--orbital .tp-monogram {
+    font-size: 34px;
+  }
+
+  .tp-card--stripe .tp-monogram {
+    font-size: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-card,
+  .rec-card:hover {
+    transform: none;
+    transition: none;
+  }
+}

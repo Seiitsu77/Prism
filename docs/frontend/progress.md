@@ -482,3 +482,33 @@
   - `npm --prefix frontend run build`：通过（`index-C5nhGwNw.js` `395.61 kB` / `116.87 kB` gzip，`index-YyVEwPr5.css` `71.92 kB` / `13.05 kB` gzip，`RecommendationLab-DGC8gLHR.js` `582.80 kB` / `162.97 kB` gzip）
   - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
 - **待联调说明**：若管理端刚撤下某部电影展示资料，浏览器需在下一次查询或页面刷新后同步；无新增契约变更或后台轮询。
+
+## 18. Phase 2.7A 完成：Typographic Poster Card 系统与克制编辑式视觉语言
+- **基线核对与同步**：已确认 `b61763c` 已合入 `origin/main`（PR #26，`5c9a279`），并将 `feature/frontend` cleanly fast-forward 至 `5c9a279`。
+- **核心改动**：
+  1. **确定性 Typographic Poster 生成系统（`presentation/typographicPoster.ts`, `components/TypographicPoster.tsx`）**：
+     - 使用本地 SVG + CSS（零外部图片源、零字体依赖、零 API 变更）实现 **4 套差异显著的 2:3 编辑式海报版面**：
+       - `orbital`：瑞士几何轨道与细十字参考线，居中无衬线单字标识。
+       - `cutblock`：包豪斯 / Criterion 风格斜切哑光色块，左下锚定粗体首字。
+       - `bookplate`：Letterboxd / A24 风格留白档案书封，双层极细线框与居中衬线首字。
+       - `stripe`：唱片/经典电影海报竖向色带节奏，右侧错位排布。
+     - **严格确定性**：构图变体、几何偏移、翻转方向与无元数据回退色板**完全基于稳定 `item_key`（FNV-1a 32-bit 哈希）**派生，刷新、切语言（`zh-CN` ↔ `en`）或调整排名均不会跳变。
+     - **诚实数据边界**：采用克制的胶片印刷哑光色系（赭石、石油蓝、酒红、赤陶、苔藓绿、石墨灰、档案纸等），仅在真实存在类型/依据、年份或片长时展示对应标签与年代（`decadeLabel`）；绝不虚构导演、评分、年份、奖项或分数，也不暴露原始 `item_key`。
+     - **双缺失片名与破图兜底**：双语片名均确认缺失（`null/null`）时，海报内不生成“片”或“TU”等误导性首字，改为抽象极简横线徽记并提示本地化占位；真实图片与坏图降级（`onError`）继续由 `ItemArtwork` 完整承接，卡片下方 `<h3>` 独占完整可读片名，杜绝机械重复。
+  2. **跨组件统一接入与克制视觉降噪（`ItemArtwork.tsx`, `RecommendationCard.tsx`, `ItemDetailDrawer.tsx`, `ChooseThisDialog.tsx`, `OnboardingFlow.tsx`, `styles/phase27a.css`, `main.tsx`）**：
+     - 电影列表卡片、单片详情抽屉、「就看这个」确认弹窗及引导页均统一传入 `itemKey` 与 `isMissingTitle`，确保同一影片在不同视图下保持一致的排版海报。
+     - 进一步收敛环境光球、移除折射光束与冗余玻璃拟态（`backdrop-filter`），统一扁平深色底面与单层 `1px` 细边框，参考 Apple TV、Letterboxd 与 Spotify 的内容优先层级。
+     - 完整保留 `b61763c` 的语言切换、实时双语 Toast、撤下资料清缓存与全部推荐/反馈/跨频道助手交互；Developer Lab 保持不动。
+- **本机预览步骤**：
+  1. 启动 `npm --prefix frontend run dev`，访问 `http://127.0.0.1:5173/`。
+  2. 切换至「电影」频道，在桌面宽度 `1440×900` 下核对 4 套 2:3 排版海报（`orbital` / `cutblock` / `bookplate` / `stripe`）、色板克制感及详情抽屉一致构图。
+  3. 切换 `zh-CN` ↔ `en` 并对比卡片构图与偏移不跳变，在 `390×844` 下检查双列 2:3 网格无横向溢出、长标题与操作按钮无冲突。
+- **测试、构建与范围验证**：
+  - `git diff --check`：通过
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**17 passed / 111 passed**（`19.10s`；新增 `phase27a.test.tsx` 3 项测试，覆盖 12 张合成卡片：超长英文、超长中文、双语、仅英文、仅大陆、双缺失、多类型、无元数据、合成海报图与破图降级、4 套布局确定性稳定性与详情抽屉一致性；同步更新 `phase24b.test.tsx` 与 `phase24d.test.tsx` 的新 class/palette 选择器并完整保留原有行为断言）。
+  - `npm --prefix frontend run build`：通过（`index-C1KIOV53.js` `398.37 kB` / `118.49 kB` gzip，`index-DKl9wSHN.css` `75.63 kB` / `13.66 kB` gzip，`RecommendationLab-wXdNQ_5R.js` `582.80 kB` / `162.97 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **限制与待办**：
+  - 本轮未连接外部图片生成 API 或第三方图源；真实 5,000 部电影实机截图人工复核待联调环境确认。
+  - 未修改后端、推荐模块或共享契约，未合并或部署。
