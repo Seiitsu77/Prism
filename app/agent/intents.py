@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from app.agent.genres import MOVIE_GENRES
-from app.schemas import AnimeFilters, Domain, FeedbackAction, MovieFilters, PositiveInt, Theme
+from app.schemas import MAX_THEMES, AnimeFilters, Domain, FeedbackAction, MovieFilters, PositiveInt, Theme
 
 
 class _Intent(BaseModel):
@@ -21,7 +21,7 @@ class _Intent(BaseModel):
 class SearchIntent(_Intent):
     kind: Literal["search"] = "search"
     domain: Domain | None = Field(default=None, description="目标频道；未提到则为空")
-    themes: Annotated[tuple[Theme, ...], Field(max_length=20)] | None = Field(
+    themes: Annotated[tuple[Theme, ...], Field(max_length=MAX_THEMES)] | None = Field(
         default=None, description="更新后的完整主题列表；未提到则为空，空列表表示不限主题")
     max_episodes: PositiveInt | None = None
     max_minutes: PositiveInt | None = None

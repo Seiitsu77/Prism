@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 
 Domain = Literal["anime", "movie"]
 FeedbackAction = Literal["watched", "save", "like", "skip"]
+MAX_THEMES = 20
 
 # The only places that know which length field belongs to which domain.
 LIMIT_FIELD: dict[str, str] = {"anime": "max_episodes", "movie": "max_minutes"}
@@ -28,7 +29,7 @@ class _Filters(BaseModel):
     # extra="forbid" is what keeps max_episodes out of movie filters and vice versa.
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    themes: Annotated[tuple[Theme, ...], Field(max_length=20)] = ()
+    themes: Annotated[tuple[Theme, ...], Field(max_length=MAX_THEMES)] = ()
 
     @field_validator("themes")
     @classmethod

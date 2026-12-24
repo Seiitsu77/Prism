@@ -13,10 +13,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from pydantic import ValidationError
-
 from app.agent import evidence, genres, instruction
-from app.agent.checks import Doubt, check_supported, check_write
+from app.agent.checks import Doubt, check_supported, check_theme_count, check_write
 from app.agent.evidence import AGAINST, FOR
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lengths import freed as freed_in
@@ -33,6 +31,7 @@ from app.agent.questions import (
     NO_SIMILAR,
     NO_SUCH_LIMIT,
     ONLY_TWO_CHANNELS,
+    TOO_MANY_THEMES,
     TWO_STEPS,
     UNCLEAR,
     WHICH_CHANNEL,
@@ -51,13 +50,6 @@ from app.schemas import LIMIT_FIELD
 
 Intent = SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent
 _rules = RuleIntentParser()
-
-
-def _by_rules(message: str, context: IntentContext) -> Intent:
-    try:
-        return _rules.read(message, context)
-    except ValidationError:  # They cannot put more themes together than there may be, either.
-        return ClarifyIntent(question=UNCLEAR)
 
 
 # --- What it says ------------------------------------------------------------------------------------------------
@@ -121,10 +113,8 @@ def _search(reading: Reading, context: IntentContext) -> SearchIntent:
     target = domain or context.filters.domain
     themes, avoid = _lists(reading, context, target)
     limit = _limit(reading, target)
-    try:
-        return SearchIntent(domain=domain, themes=themes, avoid=avoid, **limit)
-    except ValidationError:  # More themes than there may be at once.
-        raise Doubt("form", UNCLEAR) from None
+    check_theme_count(themes)
+    return SearchIntent(domain=domain, themes=themes, avoid=avoid, **limit)
 
 
 def _names(change: Themes) -> tuple[str, ...]:
@@ -210,10 +200,10 @@ def verified(reading: Reading, message: str, context: IntentContext) -> Intent:
 
 def _question(reading: Reading, message: str, context: IntentContext) -> str:
     """What to ask if the model wants to. Its choice picks a question, and what is certain picks a better one."""
-    read = _by_rules(message, context)
+    read = _rules.read(message, context)
     if isinstance(read, (FeedbackIntent, UndoIntent)):  # Perhaps one was meant. The user should know that nothing came of it.
         return NOT_RECORDED if read.kind == "feedback" else NOT_UNDONE
-    if isinstance(read, ClarifyIntent) and read.question in (NOT_RECORDED, NOT_UNDONE, TWO_STEPS):
+    if isinstance(read, ClarifyIntent) and read.question in (NOT_RECORDED, NOT_UNDONE, TWO_STEPS, TOO_MANY_THEMES):
         return read.question
     text = evidence.prepare(evidence.without_waived(message)[0], context.titles)
     if reading.ask != "not_a_request" and not instruction.only_talks(text):
@@ -229,7 +219,7 @@ def _question(reading: Reading, message: str, context: IntentContext) -> str:
 def _write(reading: Reading, message: str, context: IntentContext) -> FeedbackIntent | UndoIntent:
     """Only what the rules find in the message by themselves, and only if the model has found the same."""
     asked = NOT_UNDONE if reading.kind == "undo" else NOT_RECORDED
-    read = _by_rules(message, context)
+    read = _rules.read(message, context)
     if read.kind != reading.kind:
         raise Doubt("write", read.question if isinstance(read, ClarifyIntent) else asked)
     check_write(evidence.prepare(message, context.titles), read)
@@ -267,9 +257,11 @@ _WHATEVER = re.compile(r"(?:多[长短久]|多少集|几集|什么[^,。;!?？]{
 def _is_a_search(message: str, text: str, context: IntentContext) -> None:
     if instruction.only_talks(_WHATEVER.sub("随意", text)) or _NOT_AFTER_ALL.search(text):
         raise Doubt("talk", NOT_CHANGED)
-    read = _by_rules(message, context)
+    read = _rules.read(message, context)
     if isinstance(read, (FeedbackIntent, UndoIntent)):  # The model has missed that something was to be recorded.
         raise Doubt("write", NOT_RECORDED if read.kind == "feedback" else NOT_UNDONE)
+    if isinstance(read, ClarifyIntent) and read.question == TOO_MANY_THEMES:
+        raise Doubt("form", TOO_MANY_THEMES)  # A model cannot turn an overflowing addition into a replacement.
     if isinstance(read, ClarifyIntent) and read.question == TWO_STEPS:
         raise Doubt("two_steps", TWO_STEPS)
     if instruction.is_about_an_item(text):

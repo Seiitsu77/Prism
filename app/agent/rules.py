@@ -18,7 +18,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.agent import evidence, genres, instruction, mood
-from app.agent.checks import Doubt, check_bounds, check_complete, check_supported, check_write
+from app.agent.checks import Doubt, check_bounds, check_complete, check_supported, check_theme_count, check_write
 from app.agent.filter_edits import canonical_edit
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lexicon import (
@@ -184,6 +184,8 @@ class RuleIntentParser:
                         else _search(text, context, False)))
         except _Ask as question:
             return ClarifyIntent(question=str(question))
+        except Doubt as doubt:
+            return ClarifyIntent(question=doubt.question)
 
 
 def _prepare(message: str, context: IntentContext) -> tuple[list[str], str]:
@@ -379,6 +381,7 @@ def _search(text: str, context: IntentContext, movies: bool) -> SearchIntent:
         raise _Ask(WHICH_SWITCH)
     avoidable = refused_themes & set(genres.MOVIE_GENRES) if movies else set()
     themes = _themes(wanted, context.filters.themes, refused_themes, avoidable, movies)
+    check_theme_count(themes)
     intent = SearchIntent(
         domain=domain,
         themes=themes,

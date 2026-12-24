@@ -17,6 +17,7 @@ from app.agent.questions import (
     NOT_RECORDED,
     NOT_UNDONE,
     ONLY_TWO_CHANNELS,
+    TOO_MANY_THEMES,
     TWO_STEPS,
     UNCLEAR,
     WHICH_CHANNEL,
@@ -25,7 +26,7 @@ from app.agent.questions import (
     cannot_filter,
     only_upper_limits,
 )
-from app.schemas import LIMIT_FIELD
+from app.schemas import LIMIT_FIELD, MAX_THEMES
 
 
 class Doubt(Exception):
@@ -34,6 +35,12 @@ class Doubt(Exception):
     def __init__(self, reason: str, question: str) -> None:
         super().__init__(reason)
         self.reason, self.question = reason, question
+
+
+def check_theme_count(themes: tuple[str, ...] | None) -> None:
+    """Check the complete edit, after duplicates and removals, before constructing SearchIntent."""
+    if themes and len(themes) > MAX_THEMES:
+        raise Doubt("form", TOO_MANY_THEMES)
 
 
 def check_write(text: str, intent: FeedbackIntent | UndoIntent) -> None:

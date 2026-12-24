@@ -10,6 +10,20 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 3B 补丁 · 聊天追加第 21 个主题
+
+基线 `dda4cd6`。先在合成电影目录和内存会话运行新增 HTTP 回归。最初 12 项中 9 项通过，3 项失败。已有 20 个主题时说「再加科幻」，`rules` 和无模型 `hybrid` 构造 `SearchIntent` 时抛出校验错误，接口返回 503。模拟 `llm_first` 返回 200，但只说没听懂。追加测试还发现，模型把追加误读为替换时也只给出通用回答。
+
+三个解析路径现在都在去重和移除之后、生成搜索意图之前检查最终主题数量。达到上限后再增加新主题，会询问先去掉哪个主题。快照、版本、筛选、列表和有效反馈保持原样，重放返回相同结果。第 20 个主题、重复添加和移除后再加仍可用。直接向 `/recommend` 提交 21 个主题仍返回 422。默认解析、写入核对和存储均未改动，无契约变更请求。
+
+在 Linux、Python 3.12.16 隔离环境执行以下命令。测试客户端有一条关于 Starlette 使用 httpx 的弃用警告。未调用真实模型，未连接生产数据库。
+
+- `python -B -m pytest -q tests/api/test_theme_limit.py --tb=short` 最终 17 项通过，包括英文追加、保留已有收藏、模型追问、误读为替换和超时降级。
+- `python -B -m pytest -q tests/agent tests/api` 通过 2,322 项，含上述回归。
+- `PRISM_TEST_INTENT_MODE=hybrid python -B -m pytest -q tests/api` 和 `PRISM_TEST_INTENT_MODE=llm_first python -B -m pytest -q tests/api` 各通过 349 项。测试中显式指定解析器时沿用该解析器。
+- `python -B -m tests.agent.compare_context --drill --out tests/ml/.cache/handoff-drill-final` 两组各 100 条模拟输入，均无执行错误。复跑时请换用新输出目录。此次仅检查评测流程。
+- `git diff --check`、`git diff --cached --check` 和 `python scripts/check_scope.py` 通过。
+
 ## Phase 3B：让模型先读完整的意图
 
 用法、核对规则、日志和限制见 [llm-first.md](llm-first.md)。**默认仍是 `rules`，`rules` 和 `hybrid` 的行为没有变化。** v2 接口、`contracts/`、推荐算法、数据库、依赖、冻结题库和评分器都没有改动。没有合并和部署。

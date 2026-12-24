@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.agent import genres
 from app.agent.lexicon import THEMES
+from app.schemas import MAX_THEMES
 
 HELP = "我可以按频道、主题和长度推荐，也能记录反馈。比如“换成电影，两小时以内”或“第二个看过了”。"
 NOT_UNDONE = "“撤销”会取消最近一次反馈，比如误标的“看过”。这次没有改动，需要时请直接说“撤销”。"
@@ -10,6 +11,7 @@ NOT_RECORDED = "这次没有记录反馈。要记录的话请直接说，比如�
 NOT_CHANGED = "这次没有改动推荐条件。要调整的话请直接说，比如“换成电影”或“120分钟以内”。"
 WHICH_SWITCH = "你想换成动漫还是电影？"
 WHICH_ACTION = "你想对这部作品做什么？可以说“第二个看过了”“收藏第一个”或“跳过第一个”。"
+TOO_MANY_THEMES = f"最多可以选 {MAX_THEMES} 个主题。这次没有改动，你想先去掉哪个主题？"
 WHICH_THEME = f"你想看什么主题？目前可以选：{'、'.join(THEMES)}。"
 WHICH_GENRE = f"你想看什么类型的电影？目前可以选：{'、'.join(genres.MOVIE_GENRES)}。"
 WHICH_CHANNEL = "你想看动漫还是电影？"
