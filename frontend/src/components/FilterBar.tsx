@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Clock, Layers, Tag, X } from 'lucide-react';
 import type { Filters } from '../types/contract';
 import { getProminentThemes, getSecondaryThemes } from '../constants/catalog';
+import { useI18n } from '../i18n/I18nContext';
+import { translateTheme } from '../i18n/messages';
 
 interface FilterBarProps {
   filters: Filters;
@@ -9,20 +11,21 @@ interface FilterBarProps {
   onUpdateFilters: (next: Filters) => void;
 }
 
-const ANIME_EPISODE_LIMITS: Array<{ value: number | null; label: string }> = [
-  { value: 12, label: '≤ 12 集' },
-  { value: 24, label: '≤ 24 集' },
-  { value: null, label: '不限集数' },
+const ANIME_EPISODE_LIMITS: Array<{ value: number | null }> = [
+  { value: 12 },
+  { value: 24 },
+  { value: null },
 ];
 
-const MOVIE_MINUTE_LIMITS: Array<{ value: number | null; label: string }> = [
-  { value: 90, label: '≤ 90 分钟' },
-  { value: 120, label: '≤ 120 分钟' },
-  { value: 150, label: '≤ 150 分钟' },
-  { value: null, label: '不限片长' },
+const MOVIE_MINUTE_LIMITS: Array<{ value: number | null }> = [
+  { value: 90 },
+  { value: 120 },
+  { value: 150 },
+  { value: null },
 ];
 
 export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
+  const { locale, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   const isMovie = filters.domain === 'movie';
@@ -30,19 +33,17 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
   const secondaryThemes = getSecondaryThemes(filters.domain);
   const knownThemes = new Set([...prominentThemes, ...secondaryThemes]);
 
-  // Always show any selected secondary term even when collapsed so active filters stay visible.
   const visibleSecondary = expanded
     ? secondaryThemes
     : secondaryThemes.filter((theme) => filters.themes.includes(theme));
-  // Safety net: if backend /chat or /session returned a theme outside the current
-  // domain's standard chips, still render it as a removable chip (never hide active filters).
   const activeCustomThemes = filters.themes.filter((theme) => !knownThemes.has(theme));
   const hiddenCount = secondaryThemes.length - visibleSecondary.length;
 
+  // Toggle using original backend Chinese key; translate ONLY the visible label.
   const toggleTheme = (theme: string) => {
     const exists = filters.themes.includes(theme);
     const nextThemes = exists
-      ? filters.themes.filter((t) => t !== theme)
+      ? filters.themes.filter((tItem) => tItem !== theme)
       : [...filters.themes, theme];
     onUpdateFilters({
       ...filters,
@@ -80,13 +81,17 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
   return (
     <section
       className="filter-studio filter-studio--stack"
-      aria-label={isMovie ? '电影筛选项' : '动漫筛选项'}
+      aria-label={isMovie ? t.filters.movieAria : t.filters.animeAria}
     >
       <div className="filter-row">
-        <div className="filter-group" role="group" aria-label={isMovie ? '类型与主题筛选' : '主题筛选'}>
+        <div
+          className="filter-group"
+          role="group"
+          aria-label={isMovie ? t.filters.movieGenresAria : t.filters.animeThemesAria}
+        >
           <span className="filter-label">
             <Tag size={12} aria-hidden="true" />
-            {isMovie ? '类型 / 主题' : '主题'}
+            {isMovie ? t.filters.movieThemeLabel : t.filters.animeThemeLabel}
           </span>
 
           {[...prominentThemes, ...visibleSecondary, ...activeCustomThemes].map((theme) => {
@@ -101,7 +106,7 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
                 data-testid={`filter-chip-${theme}`}
                 onClick={() => toggleTheme(theme)}
               >
-                {theme}
+                {translateTheme(theme, locale)}
               </button>
             );
           })}
@@ -117,12 +122,15 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
               {expanded ? (
                 <>
                   <ChevronUp size={12} aria-hidden="true" />
-                  <span>收起</span>
+                  <span>{t.filters.collapse}</span>
                 </>
               ) : (
                 <>
                   <ChevronDown size={12} aria-hidden="true" />
-                  <span>更多{hiddenCount > 0 ? ` (${hiddenCount})` : ''}</span>
+                  <span>
+                    {t.filters.more}
+                    {hiddenCount > 0 ? ` (${hiddenCount})` : ''}
+                  </span>
                 </>
               )}
             </button>
@@ -136,21 +144,27 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
             <>
               <span className="filter-label" data-testid="episode-filter-label">
                 <Layers size={12} aria-hidden="true" />
-                集数上限
+                {t.filters.episodeLimit}
               </span>
               {ANIME_EPISODE_LIMITS.map((opt) => {
                 const current = filters.max_episodes ?? null;
                 const selected = current === opt.value;
+                const label =
+                  opt.value === null
+                    ? t.filters.anyEpisodes
+                    : locale === 'en'
+                      ? `≤ ${opt.value} eps`
+                      : `≤ ${opt.value} 集`;
                 return (
                   <button
-                    key={opt.label}
+                    key={String(opt.value)}
                     type="button"
                     disabled={busy}
                     className={`filter-chip ${selected ? 'is-selected' : ''}`}
                     aria-pressed={selected}
                     onClick={() => setMaxEpisodes(opt.value)}
                   >
-                    {opt.label}
+                    {label}
                   </button>
                 );
               })}
@@ -159,21 +173,27 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
             <>
               <span className="filter-label" data-testid="minute-filter-label">
                 <Clock size={12} aria-hidden="true" />
-                片长上限
+                {t.filters.minuteLimit}
               </span>
               {MOVIE_MINUTE_LIMITS.map((opt) => {
                 const current = filters.max_minutes ?? null;
                 const selected = current === opt.value;
+                const label =
+                  opt.value === null
+                    ? t.filters.anyMinutes
+                    : locale === 'en'
+                      ? `≤ ${opt.value} min`
+                      : `≤ ${opt.value} 分钟`;
                 return (
                   <button
-                    key={opt.label}
+                    key={String(opt.value)}
                     type="button"
                     disabled={busy}
                     className={`filter-chip ${selected ? 'is-selected' : ''}`}
                     aria-pressed={selected}
                     onClick={() => setMaxMinutes(opt.value)}
                   >
-                    {opt.label}
+                    {label}
                   </button>
                 );
               })}
@@ -183,8 +203,12 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
 
         <div className="filter-row-right">
           <span className="filter-match-hint" data-testid="filter-match-hint">
-            匹配任意已选主题即可
-            {filters.themes.length > 0 ? `（已选 ${filters.themes.length} 项）` : ''}
+            {t.filters.matchAnyHint}
+            {filters.themes.length > 0
+              ? locale === 'en'
+                ? ` (${filters.themes.length} selected)`
+                : `（已选 ${filters.themes.length} 项）`
+              : ''}
           </span>
 
           {hasActiveFilters && (
@@ -196,7 +220,7 @@ export function FilterBar({ filters, busy, onUpdateFilters }: FilterBarProps) {
               onClick={() => onUpdateFilters({ domain: filters.domain, themes: [] })}
             >
               <X size={12} aria-hidden="true" />
-              清空筛选
+              {t.filters.clearAll}
             </button>
           )}
         </div>

@@ -432,3 +432,36 @@
   - 语音交互目前仅完成前端组件骨架与 mock 验证，未接入真实语音识别/合成服务，正式页面默认隐藏。
   - 未修改后端、推荐模块或共享契约，未合并或部署。
   - 真实后端联调下端到端流转与多端视觉核验待后续联调环境启动后补充。
+
+## 17. Phase 2.6B 完成：全球化 i18n、双语电影名称接口与 2:3 海报卡片
+- **基线同步**：已 fast-forward 至 `origin/main`（`555efb8`），参考只读交接包 `Prism-26B/START.md`、`gemini_titles.ts`、`sample.json`。
+- **核心改动**：
+  1. **全局 i18n 国际化机制（`i18n/messages.ts`, `i18n/I18nContext.tsx`, `HeaderBar.tsx`）**：
+     - 仅开放简体中文（中国大陆）`zh-CN` 与 `en` 两种语言；首次按浏览器语言自动选择（`/^zh(?:-|$)/i` → `zh-CN`，否则 `en`）。
+     - 顶部提供一键切换按钮（`data-testid="locale-toggle-btn"`），主动选择持久化至 `localStorage`（`prism.locale.v1`），同步更新 `document.documentElement.lang` 与页面标题。
+     - 完整覆盖引导页、导航、筛选、卡片、详情、反馈、收藏/片库、空状态、错误、就看这个确认弹窗与助手界面框架；Developer Lab 按约定暂缓。
+     - **严守状态隔离**：切换语言**不触发** `/recommend`、`/chat`、`/feedback` 或 `/presentations/lookup`，保留滚动位置、输入框草稿、喜欢/收藏记录、筛选条件与历史对话原文。
+     - 筛选标签仅翻译展示文字，发往后端的类型/主题键保持原中文值；英文界面诚实标注对话解析当前仅支持中文输入，不翻译用户输入与历史回复原文。
+  2. **双语电影名称与独立只读批量查询（`presentation/bilingualTitles.ts`, `api/presentations.ts`, `App.tsx`）**：
+     - 按 `gemini_titles.ts` 约定实现 `selectLocale`、`displayTitle`、`displaySecondaryTitle` 与 `batches`（过滤 `movie:wikidata:Q...`、按首次出现去重、每批最多 50 个）。
+     - `lookupPresentations` 对接同源 `POST /api/v2/presentations/lookup`：首页不阻塞先渲染现有结果，按 `item_key` 就地补全双语片名，严禁前端重排或把旧 `title` 写回本地化字段。
+     - 明确区分三类结果：已确认双缺失（`title_zh_cn: null, title_en: null` → `片名待补` / `Title unavailable`）、响应省略/键不匹配（回退旧 `item.title`）与请求失败（`displayLookupFailed: true`，仅显示被动说明 `role="note"`，不覆盖既有有效缓存、不阻断页面）。
+     - 使用 `AbortController` + 递增序号防止旧慢响应覆盖新列表；独立合成样例（`sample.json` 同构）仅限 `mock` 模式使用。
+  3. **2:3 电影海报卡片与无海报排版优化（`phase26b.css`, `ItemArtwork.tsx`, `RecommendationCard.tsx`, `ItemDetailDrawer.tsx`）**：
+     - 电影列表升级为响应式 `2:3` 海报网格（桌面多列自适应，手机双列），详情抽屉电影海报槽同步采用 `2:3` 比例。
+     - 支持安全 `poster_url` 渲染并在加载失败（`onError`）时自动降级为排版占位板，绝不留破图；无海报时保留克制的单色编辑型版式（首字标识、类型提示与仅在真实存在时显示的年份/片长，不重复堆叠片名）。
+     - **视觉降噪**：减弱环境光球与折射光束透明度，去掉卡片顶部彩色条、多层阴影与高亮渐变按钮，统一为更清爽的单层 `1px` 细边框与哑光质感。
+- **桌面与手机端双语演示步骤**：
+  1. 桌面端（≥1280px）打开首页，点击「电影」频道查看 `2:3` 海报网格；点击顶部语言切换按钮可在 `zh-CN` ↔ `en` 间就地切换，核对片名、筛选标签（如 `犯罪` ↔ `Crime`）、卡片操作与助手界面框架同步更新且无额外网络请求。
+  2. 在片库、详情抽屉及「就看这个」弹窗中核对双语主/副标题与 `2:3` 海报槽；输入对话草稿后再切换语言，确认草稿与历史对话原文保持不变。
+  3. 刷新页面确认语言选择已被记住；在手机宽度（如 `390×844`）下核对电影双列 `2:3` 卡片、顶部语言切换按钮与助手抽屉无裁切或横向溢出。
+- **验证结果**：
+  - `npm --prefix frontend test`：**16 passed / 107 passed**（新增 `phase26b.test.tsx` 5 项测试，全面覆盖 `test_titles.mjs` 断言、批量查询与失败隔离、零请求原地切语言、草稿与原文保留、英文筛选发送原中文键、语言持久化、慢响应防覆盖、`2:3` 海报图与破图降级）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）。
+  - `npm --prefix frontend run build`：通过（`index-CdM3osh0.js` `393.86 kB` / `116.82 kB` gzip，`index-YyVEwPr5.css` `71.92 kB` / `13.05 kB` gzip，`RecommendationLab-DYDiKx3m.js` `582.80 kB` / `162.97 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **未验证项与待集成边界**：
+  - `POST /api/v2/presentations/lookup` 尚待后端 `feature/agent-backend` 与公共契约联调接通；当前通过隔离 mock 与 HTTP mock 测试验证。
+  - 真实 5,000 部电影双语数据覆盖与浏览器人工视觉核验待集成环境启动后补测。
+  - Developer Lab（`RecommendationLab`）按 `START.md` 约定暂缓国际化。
+  - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未接入任何第三方图片服务，未合并或部署。

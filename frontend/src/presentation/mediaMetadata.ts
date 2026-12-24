@@ -114,18 +114,27 @@ export const syntheticMockMetadataProvider: MetadataProvider = (item: Item) => {
  * Uses ONLY actual recommendation evidence, item length, and active filters.
  * Never fabricates AI claims, ratings, or percentages.
  */
+import type { Locale } from './bilingualTitles';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
+
 export function buildGroundedExplanations(
   item: Item,
   filters: Filters,
   metadata: MediaPresentationMetadata | null,
+  locale: Locale = 'zh-CN',
 ): GroundedExplanationLine[] {
   const lines: GroundedExplanationLine[] = [];
+  const isEn = locale === 'en';
+  const sep = isEn ? ', ' : '、';
 
   if (item.evidence.length > 0) {
+    const renderedEvidence = item.evidence.map((e) => translateTheme(e, locale)).join(sep);
     lines.push({
       id: 'evidence-match',
-      label: '推荐依据',
-      text: `与当前推荐证据匹配：${item.evidence.join('、')}。`,
+      label: isEn ? 'Evidence' : '推荐依据',
+      text: isEn
+        ? `Matched recommendation evidence: ${renderedEvidence}.`
+        : `与当前推荐证据匹配：${renderedEvidence}。`,
     });
   }
 
@@ -134,10 +143,13 @@ export function buildGroundedExplanations(
       (t) => item.evidence.includes(t) || (metadata?.themes?.includes(t) ?? false),
     );
     if (matchedThemes.length > 0) {
+      const rendered = matchedThemes.map((t) => translateTheme(t, locale)).join(sep);
       lines.push({
         id: 'theme-filter',
-        label: '主题筛选',
-        text: `符合你当前保留的共享主题「${matchedThemes.join('、')}」。`,
+        label: isEn ? 'Theme filter' : '主题筛选',
+        text: isEn
+          ? `Matches your active shared theme filter: ${rendered}.`
+          : `符合你当前保留的共享主题「${rendered}」。`,
       });
     }
   }
@@ -147,10 +159,13 @@ export function buildGroundedExplanations(
       (g) => item.evidence.includes(g) || filters.themes.includes(g),
     );
     if (matchedGenres.length > 0) {
+      const rendered = matchedGenres.map((g) => translateTheme(g, locale)).join(sep);
       lines.push({
         id: 'genre-match',
-        label: '类型匹配',
-        text: `作品类型包含「${matchedGenres.join('、')}」，与当前推荐依据或筛选主题一致。`,
+        label: isEn ? 'Genre match' : '类型匹配',
+        text: isEn
+          ? `Includes genre ${rendered}, matching current evidence or filters.`
+          : `作品类型包含「${rendered}」，与当前推荐依据或筛选主题一致。`,
       });
     }
   }
@@ -159,14 +174,18 @@ export function buildGroundedExplanations(
     if (filters.max_episodes != null && item.episodes <= filters.max_episodes) {
       lines.push({
         id: 'episode-limit',
-        label: '集数范围',
-        text: `全 ${item.episodes} 集，位于当前集数上限（不超过 ${filters.max_episodes} 集）内。`,
+        label: isEn ? 'Episodes' : '集数范围',
+        text: isEn
+          ? `${formatEpisodes(item.episodes, locale)}, within your limit (≤ ${filters.max_episodes}).`
+          : `全 ${item.episodes} 集，位于当前集数上限（不超过 ${filters.max_episodes} 集）内。`,
       });
     } else {
       lines.push({
         id: 'episode-info',
-        label: '集数信息',
-        text: `服务端返回该动漫为 ${item.episodes} 集。`,
+        label: isEn ? 'Episodes' : '集数信息',
+        text: isEn
+          ? `Server returned ${formatEpisodes(item.episodes, locale)}.`
+          : `服务端返回该动漫为 ${item.episodes} 集。`,
       });
     }
   }
@@ -175,14 +194,18 @@ export function buildGroundedExplanations(
     if (filters.max_minutes != null && item.minutes <= filters.max_minutes) {
       lines.push({
         id: 'minute-limit',
-        label: '片长范围',
-        text: `片长 ${item.minutes} 分钟，位于当前片长上限（不超过 ${filters.max_minutes} 分钟）内。`,
+        label: isEn ? 'Runtime' : '片长范围',
+        text: isEn
+          ? `${formatMinutes(item.minutes, locale)}, within your limit (≤ ${filters.max_minutes} min).`
+          : `片长 ${item.minutes} 分钟，位于当前片长上限（不超过 ${filters.max_minutes} 分钟）内。`,
       });
     } else {
       lines.push({
         id: 'minute-info',
-        label: '片长信息',
-        text: `服务端返回该电影片长为 ${item.minutes} 分钟。`,
+        label: isEn ? 'Runtime' : '片长信息',
+        text: isEn
+          ? `Server returned a runtime of ${formatMinutes(item.minutes, locale)}.`
+          : `服务端返回该电影片长为 ${item.minutes} 分钟。`,
       });
     }
   }
@@ -190,8 +213,10 @@ export function buildGroundedExplanations(
   if (lines.length === 0) {
     lines.push({
       id: 'fallback',
-      label: '说明',
-      text: '当前响应未包含额外的推荐依据字段，仅按服务端返回顺序展示。',
+      label: isEn ? 'Note' : '说明',
+      text: isEn
+        ? 'No extra evidence fields were returned. Showing server order as provided.'
+        : '当前响应未包含额外的推荐依据字段，仅按服务端返回顺序展示。',
     });
   }
 

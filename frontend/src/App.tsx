@@ -31,6 +31,9 @@ import type {
 } from './types/presentation';
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
+import { lookupPresentations } from './api/presentations';
+import { displayTitle, type DisplayItem } from './presentation/bilingualTitles';
+import { useI18n } from './i18n/I18nContext';
 import { parseDomainFromItemKey } from './presentation/domainRegistry';
 import { filterThemesForDomain } from './constants/catalog';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
@@ -182,6 +185,7 @@ export function App({
   metadataProvider,
   metadataLoading = false,
 }: AppProps) {
+  const { locale, t } = useI18n();
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
   const labEnabled =
     enableRecommendationLab ?? import.meta.env.VITE_ENABLE_RECOMMENDATION_LAB === 'true';
@@ -226,7 +230,10 @@ export function App({
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
+  const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
+  const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
+  const lookupSeqRef = useRef<number>(0);
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
@@ -518,6 +525,53 @@ export function App({
     }
   }, [applySessionState, client, syncDevFaultState]);
 
+  // Independent, non-blocking bilingual movie presentation lookup.
+  // Intentionally NOT keyed on `locale` so switching languages updates titles in place with zero network calls.
+  const movieLookupKeySignature = useMemo(() => {
+    const keys = new Set<string>();
+    for (const it of session.items) {
+      if (it.item_key.startsWith('movie:wikidata:Q')) keys.add(it.item_key);
+    }
+    for (const k of Object.keys(observedItemsMap)) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    for (const k of savedKeys) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    for (const k of likedKeys) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    return Array.from(keys).sort().join('|');
+  }, [likedKeys, observedItemsMap, savedKeys, session.items]);
+
+  useEffect(() => {
+    if (!movieLookupKeySignature) {
+      setDisplayLookupFailed(false);
+      return;
+    }
+    const keys = movieLookupKeySignature.split('|').filter(Boolean);
+    const seq = (lookupSeqRef.current += 1);
+    const controller = new AbortController();
+
+    void lookupPresentations(keys, {
+      mode: client.mode,
+      signal: controller.signal,
+    }).then((result) => {
+      // Ignore aborted or stale responses so older batches never overwrite newer lists.
+      if (controller.signal.aborted || lookupSeqRef.current !== seq) {
+        return;
+      }
+      if (Object.keys(result.entries).length > 0) {
+        setDisplayEntries((prev) => ({ ...prev, ...result.entries }));
+      }
+      setDisplayLookupFailed(result.failed);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [client.mode, movieLookupKeySignature]);
+
   // Hydrate authoritative session on initial mount / page reload
   useEffect(() => {
     void refreshSession();
@@ -710,16 +764,21 @@ export function App({
         limit: 10,
       };
 
-      const domainLabel = nextDomain === 'anime' ? '动漫' : '电影';
-      const switchNotice =
-        droppedCount > 0
-          ? `已切换至${domainLabel}频道，已清除 ${droppedCount} 项不支持的筛选条件`
-          : `已切换至${domainLabel}频道`;
+      const domainLabel = t.domain[nextDomain].label;
+      const switchNotice = t.toasts.switched(domainLabel, droppedCount);
 
       // Manual domain switch calls POST /recommend only (never /chat).
       void executeRecommend(payload, switchNotice);
     },
-    [executeRecommend, labOpen, session.filters.domain, session.filters.themes, session.state_version],
+    [
+      executeRecommend,
+      labOpen,
+      session.filters.domain,
+      session.filters.themes,
+      session.state_version,
+      t.domain,
+      t.toasts,
+    ],
   );
 
   const handleUpdateFilters = useCallback(
@@ -1122,12 +1181,12 @@ export function App({
         void executeRecommend(
           payload,
           reason === 'skip'
-            ? '已跳过引导，已清除临时类型筛选'
-            : '已完成初始化，已清除临时类型筛选',
+            ? t.toasts.onboardingClearedSkip
+            : t.toasts.onboardingClearedComplete,
         );
       }
     },
-    [executeRecommend],
+    [executeRecommend, t.toasts.onboardingClearedComplete, t.toasts.onboardingClearedSkip],
   );
 
   const handleOnboardingComplete = useCallback(async () => {
@@ -1181,6 +1240,8 @@ export function App({
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
+    setDisplayEntries({});
+    setDisplayLookupFailed(false);
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
     setOnboardingSelectedGenres([]);
@@ -1293,6 +1354,8 @@ export function App({
             activeEventIds={activeEventIds}
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
+            displayEntries={displayEntries}
+            displayLookupFailed={displayLookupFailed}
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
@@ -1370,10 +1433,10 @@ export function App({
             setAssistantOpen(true);
             setMobileDrawerOpen(true);
           }}
-          aria-label="打开 Prism 助手"
+          aria-label={t.header.openAssistantAria}
         >
           <MessageSquareText size={16} style={{ color: 'var(--accent-primary)' }} />
-          <span>Prism 助手</span>
+          <span>{t.assistant.title}</span>
         </button>
       )}
 
@@ -1385,6 +1448,7 @@ export function App({
             ? effectiveMetadataProvider(detailItem)
             : null
         }
+        displayEntry={detailItem ? displayEntries[detailItem.item_key] : undefined}
         metadataLoading={metadataLoading}
         filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
         snapshotId={detailItem ? resolveSnapshotForItem(detailItem.item_key) : null}
@@ -1414,6 +1478,7 @@ export function App({
             ? effectiveMetadataProvider(chooseDraft.item)
             : null
         }
+        displayEntry={chooseDraft ? displayEntries[chooseDraft.item.item_key] : undefined}
         isAlreadyChosen={
           chooseDraft !== null &&
           chosenSelection?.item.item_key === chooseDraft.item.item_key
@@ -1421,7 +1486,8 @@ export function App({
         onConfirm={(item, domain) => {
           setChosenSelection({ item, domain });
           setChooseDraft(null);
-          showToast(`已选定《${item.title}》（仅当前页面有效）`);
+          const shown = displayTitle(item, locale, displayEntries[item.item_key]);
+          showToast(t.toasts.chosen(shown));
         }}
         onClearSelection={() => {
           setChosenSelection(null);
@@ -1435,6 +1501,7 @@ export function App({
         isOpen={libraryOpen}
         initialTab={libraryInitialTab}
         entries={libraryEntries}
+        displayEntries={displayEntries}
         activityEvents={displayedHistory}
         activeEventIds={activeEventIds}
         busy={loading}
@@ -1462,12 +1529,12 @@ export function App({
               }}
             >
               <Undo2 size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-              撤销
+              {t.dashboard.undo}
             </button>
           )}
           <button
             type="button"
-            aria-label="关闭提示"
+            aria-label={t.toasts.closeAria}
             onClick={() => setToast(null)}
             style={{
               background: 'transparent',

@@ -7,15 +7,21 @@ import {
   Heart,
   Layers,
   Play,
-  Sparkles,
 } from 'lucide-react';
 import type { DirectFeedbackAction, Domain, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
+import {
+  displaySecondaryTitle,
+  displayTitle,
+  type DisplayItem,
+} from '../presentation/bilingualTitles';
 import {
   resolveDisplayTitles,
   resolveRuntimeMinutes,
   uniqueTags,
 } from '../presentation/mediaMetadata';
+import { useI18n } from '../i18n/I18nContext';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { ItemArtwork } from './ItemArtwork';
 
 interface RecommendationCardProps {
@@ -23,6 +29,7 @@ interface RecommendationCardProps {
   rank: number;
   domain: Domain;
   metadata: MediaPresentationMetadata | null;
+  displayEntry?: DisplayItem;
   snapshotId: string | null;
   busy: boolean;
   isSaved: boolean;
@@ -38,6 +45,7 @@ export function RecommendationCard({
   rank,
   domain,
   metadata,
+  displayEntry,
   snapshotId,
   busy,
   isSaved,
@@ -47,25 +55,33 @@ export function RecommendationCard({
   onOpenDetail,
   onChooseItem,
 }: RecommendationCardProps) {
+  const { locale, t } = useI18n();
   const actionsDisabled = busy || !snapshotId;
   const isAnime = domain === 'anime';
 
-  const { primaryTitle, originalTitle } = resolveDisplayTitles(item, metadata);
+  const fallbackTitles = resolveDisplayTitles(item, metadata);
+  const hasMatchingDisplayEntry = displayEntry && displayEntry.item_key === item.item_key;
+  const primaryTitle = hasMatchingDisplayEntry
+    ? displayTitle(item, locale, displayEntry)
+    : fallbackTitles.primaryTitle;
+  const originalTitle = hasMatchingDisplayEntry
+    ? displaySecondaryTitle(item, locale, displayEntry)
+    : fallbackTitles.originalTitle;
+  const effectivePosterUrl =
+    (hasMatchingDisplayEntry ? displayEntry.poster_url : null) ?? metadata?.poster_url ?? null;
+
   const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
   const evidenceTags = uniqueTags(item.evidence);
 
-  // Domain-differentiated metadata emphasis:
-  // Anime emphasizes episode count, themes, and series info.
-  // Movie emphasizes runtime, genres, and release year.
   const secondaryMetaParts: string[] = [];
   if (isAnime) {
     if (metadata?.series_info) secondaryMetaParts.push(metadata.series_info);
     if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
   } else {
     if (metadata?.release_year) secondaryMetaParts.push(`${metadata.release_year}`);
-    if (runtimeMinutes != null) secondaryMetaParts.push(`${runtimeMinutes} 分钟`);
+    if (runtimeMinutes != null) secondaryMetaParts.push(formatMinutes(runtimeMinutes, locale));
   }
 
   return (
@@ -74,54 +90,53 @@ export function RecommendationCard({
         isLiked ? 'is-liked' : ''
       } ${isChosen ? 'is-chosen' : ''}`}
       data-testid={`rec-card-${item.item_key}`}
-      style={{ animationDelay: `${Math.min(rank - 1, 5) * 45}ms` }}
     >
       <button
         type="button"
         className="rec-artwork-btn"
         onClick={() => onOpenDetail(item)}
-        aria-label={`查看《${primaryTitle}》详情`}
+        aria-label={t.card.viewDetailAria(primaryTitle)}
       >
         <div className="rec-artwork">
           <span className="rec-rank-badge mono-num">#{rank}</span>
 
           <div className="rec-corner-badges">
             {isChosen && (
-              <span className="rec-state-badge rec-state-badge--chosen" title="本次已选">
+              <span className="rec-state-badge rec-state-badge--chosen" title={t.card.chosenBadge}>
                 <Play size={10} fill="currentColor" />
-                本次已选
+                {t.card.chosenBadge}
               </span>
             )}
             {isSaved && (
-              <span className="rec-state-badge" title="已收藏">
+              <span className="rec-state-badge" title={t.card.savedBadge}>
                 <Bookmark size={10} fill="currentColor" />
-                已收藏
+                {t.card.savedBadge}
               </span>
             )}
             {isLiked && (
-              <span className="rec-state-badge rec-state-badge--like" title="已喜欢">
+              <span className="rec-state-badge rec-state-badge--like" title={t.card.likedBadge}>
                 <Heart size={10} fill="currentColor" />
-                已喜欢
+                {t.card.likedBadge}
               </span>
             )}
             {isAnime && item.episodes != null && (
               <span className="rec-metric-badge mono-num">
                 <Layers size={11} />
-                {item.episodes} 集
+                {formatEpisodes(item.episodes, locale)}
               </span>
             )}
             {!isAnime && runtimeMinutes != null && (
               <span className="rec-metric-badge mono-num">
                 <Clock size={11} />
-                {runtimeMinutes} 分钟
+                {formatMinutes(runtimeMinutes, locale)}
               </span>
             )}
           </div>
 
           <ItemArtwork
-            posterUrl={metadata?.poster_url}
+            posterUrl={effectivePosterUrl}
             posterAlt={metadata?.poster_alt}
-            posterKind={metadata?.poster_kind}
+            posterKind={effectivePosterUrl ? undefined : metadata?.poster_kind}
             domain={domain}
             title={primaryTitle}
             tags={uniqueTags(isAnime ? metadata?.themes : metadata?.genres, evidenceTags)}
@@ -151,11 +166,11 @@ export function RecommendationCard({
             <div className="rec-meta-line">
               {isAnime ? (
                 <>
-                  <span>{metadata?.series_info ?? '动漫'}</span>
+                  <span>{metadata?.series_info ?? t.card.animeSeriesFallback}</span>
                   {item.episodes != null && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="mono-num">全 {item.episodes} 集</span>
+                      <span className="mono-num">{formatEpisodes(item.episodes, locale, true)}</span>
                     </>
                   )}
                   {metadata?.release_year && (
@@ -173,12 +188,12 @@ export function RecommendationCard({
                       {metadata.release_year}
                     </span>
                   ) : (
-                    <span>电影</span>
+                    <span>{t.card.movieFallback}</span>
                   )}
                   {runtimeMinutes != null && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="mono-num">{runtimeMinutes} 分钟</span>
+                      <span className="mono-num">{formatMinutes(runtimeMinutes, locale)}</span>
                     </>
                   )}
                 </>
@@ -187,54 +202,51 @@ export function RecommendationCard({
           </div>
         </div>
 
-        {/* Domain-specific tags (shown only when available) */}
         {isAnime && themes.length > 0 && (
-          <div className="meta-tag-row" aria-label="主题">
+          <div className="meta-tag-row" aria-label={t.filters.animeThemeLabel}>
             {themes.map((theme) => (
               <span key={theme} className="meta-tag">
-                {theme}
+                {translateTheme(theme, locale)}
               </span>
             ))}
           </div>
         )}
 
         {!isAnime && genres.length > 0 && (
-          <div className="meta-tag-row" aria-label="类型">
+          <div className="meta-tag-row" aria-label={t.filters.movieThemeLabel}>
             {genres.map((genre) => (
               <span key={genre} className="meta-tag">
-                {genre}
+                {translateTheme(genre, locale)}
               </span>
             ))}
           </div>
         )}
 
-        {/* Grounded Recommendation Evidence (no ranking score or percentage) */}
         {evidenceTags.length > 0 && (
           <div className="evidence-row">
-            <span className="evidence-label">推荐依据</span>
+            <span className="evidence-label">{t.card.evidenceLabel}</span>
             {evidenceTags.map((ev) => (
               <span key={ev} className="evidence-chip">
-                <Sparkles size={10} />
-                {ev}
+                {translateTheme(ev, locale)}
               </span>
             ))}
           </div>
         )}
 
         {secondaryMetaParts.length === 0 && evidenceTags.length === 0 && (
-          <p className="rec-subtle-empty">点击卡片查看推荐说明与可用信息。</p>
+          <p className="rec-subtle-empty">{t.card.subtleEmpty}</p>
         )}
 
-        <div className="rec-actions" role="group" aria-label={`${item.title} 操作`}>
+        <div className="rec-actions" role="group" aria-label={primaryTitle}>
           <button
             type="button"
             className="card-action-btn card-action-btn--watched"
             disabled={actionsDisabled}
             onClick={() => onFeedback('watched', item)}
-            title="标记已看并从当前列表移除"
+            title={t.card.watched}
           >
             <Check size={13} />
-            <span>看过</span>
+            <span>{t.card.watched}</span>
           </button>
           <button
             type="button"
@@ -242,10 +254,10 @@ export function RecommendationCard({
             disabled={actionsDisabled}
             aria-pressed={isSaved}
             onClick={() => onFeedback('save', item)}
-            title="收藏此作品"
+            title={t.card.save}
           >
             <Bookmark size={13} fill={isSaved ? 'currentColor' : 'none'} />
-            <span>{isSaved ? '已收藏' : '收藏'}</span>
+            <span>{isSaved ? t.card.saved : t.card.save}</span>
           </button>
           <button
             type="button"
@@ -253,20 +265,20 @@ export function RecommendationCard({
             disabled={actionsDisabled}
             aria-pressed={isLiked}
             onClick={() => onFeedback('like', item)}
-            title="标记喜欢"
+            title={t.card.like}
           >
             <Heart size={13} fill={isLiked ? 'currentColor' : 'none'} />
-            <span>{isLiked ? '已喜欢' : '喜欢'}</span>
+            <span>{isLiked ? t.card.liked : t.card.like}</span>
           </button>
           <button
             type="button"
             className="card-action-btn"
             disabled={actionsDisabled}
             onClick={() => onFeedback('skip', item)}
-            title="暂时跳过"
+            title={t.card.skip}
           >
             <FastForward size={13} />
-            <span>跳过</span>
+            <span>{t.card.skip}</span>
           </button>
         </div>
 
@@ -279,7 +291,7 @@ export function RecommendationCard({
             onClick={() => onChooseItem(item)}
           >
             <Play size={13} fill="currentColor" aria-hidden="true" />
-            <span>{isChosen ? '已选定 · 查看决定' : '就看这个'}</span>
+            <span>{isChosen ? t.card.chosen : t.card.choose}</span>
           </button>
         )}
       </div>

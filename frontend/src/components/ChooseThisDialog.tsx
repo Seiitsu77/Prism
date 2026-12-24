@@ -1,13 +1,20 @@
 import { useId, useRef } from 'react';
-import { Calendar, CheckCircle2, Clock, Layers, Play, Sparkles, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Layers, Play, X } from 'lucide-react';
 import type { Domain, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
+import {
+  displaySecondaryTitle,
+  displayTitle,
+  type DisplayItem,
+} from '../presentation/bilingualTitles';
 import { getDomainLabel } from '../presentation/domainRegistry';
 import {
   resolveDisplayTitles,
   resolveRuntimeMinutes,
   uniqueTags,
 } from '../presentation/mediaMetadata';
+import { useI18n } from '../i18n/I18nContext';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ItemArtwork } from './ItemArtwork';
 import { MetadataAttribution } from './MetadataAttribution';
@@ -16,6 +23,7 @@ interface ChooseThisDialogProps {
   item: Item | null;
   domain: Domain;
   metadata: MediaPresentationMetadata | null;
+  displayEntry?: DisplayItem;
   isAlreadyChosen: boolean;
   onConfirm: (item: Item, domain: Domain) => void;
   onClearSelection: () => void;
@@ -30,11 +38,13 @@ export function ChooseThisDialog({
   item,
   domain,
   metadata,
+  displayEntry,
   isAlreadyChosen,
   onConfirm,
   onClearSelection,
   onClose,
 }: ChooseThisDialogProps) {
+  const { locale, t } = useI18n();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
@@ -50,10 +60,21 @@ export function ChooseThisDialog({
   if (!item) return null;
 
   const isAnime = domain === 'anime';
-  const { primaryTitle, originalTitle } = resolveDisplayTitles(item, metadata);
+  const fallbackTitles = resolveDisplayTitles(item, metadata);
+  const hasMatchingDisplayEntry = displayEntry && displayEntry.item_key === item.item_key;
+  const primaryTitle = hasMatchingDisplayEntry
+    ? displayTitle(item, locale, displayEntry)
+    : fallbackTitles.primaryTitle;
+  const originalTitle = hasMatchingDisplayEntry
+    ? displaySecondaryTitle(item, locale, displayEntry)
+    : fallbackTitles.originalTitle;
+  const effectivePosterUrl =
+    (hasMatchingDisplayEntry ? displayEntry.poster_url : null) ?? metadata?.poster_url ?? null;
+
   const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const evidence = uniqueTags(item.evidence);
+  const sep = locale === 'en' ? ', ' : '、';
 
   return (
     <div
@@ -76,12 +97,12 @@ export function ChooseThisDialog({
         <div className="choose-dialog-head">
           <span className="choose-eyebrow">
             <Play size={11} fill="currentColor" aria-hidden="true" />
-            <span>就看这个 · 本次决定确认</span>
+            <span>{t.choose.eyebrow}</span>
           </span>
           <button
             type="button"
             className="icon-btn"
-            aria-label="返回继续浏览"
+            aria-label={t.choose.backAria}
             onClick={onClose}
           >
             <X size={16} />
@@ -91,9 +112,9 @@ export function ChooseThisDialog({
         <div className="choose-preview">
           <div className="choose-artwork">
             <ItemArtwork
-              posterUrl={metadata?.poster_url}
+              posterUrl={effectivePosterUrl}
               posterAlt={metadata?.poster_alt}
-              posterKind={metadata?.poster_kind}
+              posterKind={effectivePosterUrl ? undefined : metadata?.poster_kind}
               domain={domain}
               title={primaryTitle}
               tags={uniqueTags(genres, evidence)}
@@ -104,7 +125,7 @@ export function ChooseThisDialog({
           </div>
 
           <div className="choose-copy">
-            <div className="choose-domain-pill">{getDomainLabel(domain)}</div>
+            <div className="choose-domain-pill">{getDomainLabel(domain, locale)}</div>
             <h2 id={titleId} className="choose-title">
               {primaryTitle}
             </h2>
@@ -120,22 +141,22 @@ export function ChooseThisDialog({
               {isAnime && item.episodes != null && (
                 <span className="mono-num">
                   <Layers size={12} aria-hidden="true" />
-                  全 {item.episodes} 集
+                  {formatEpisodes(item.episodes, locale, true)}
                 </span>
               )}
               {!isAnime && runtimeMinutes != null && (
                 <span className="mono-num">
                   <Clock size={12} aria-hidden="true" />
-                  {runtimeMinutes} 分钟
+                  {formatMinutes(runtimeMinutes, locale)}
                 </span>
               )}
             </div>
 
             {genres.length > 0 && (
-              <div className="choose-tags" aria-label="类型">
+              <div className="choose-tags" aria-label={t.filters.movieThemeLabel}>
                 {genres.slice(0, 4).map((g) => (
                   <span key={g} className="meta-tag">
-                    {g}
+                    {translateTheme(g, locale)}
                   </span>
                 ))}
               </div>
@@ -143,16 +164,18 @@ export function ChooseThisDialog({
 
             {evidence.length > 0 && (
               <div className="choose-evidence">
-                <Sparkles size={11} aria-hidden="true" />
-                <span>依据：{evidence.join('、')}</span>
+                <span>
+                  {t.choose.evidencePrefix(
+                    evidence.map((e) => translateTheme(e, locale)).join(sep),
+                  )}
+                </span>
               </div>
             )}
           </div>
         </div>
 
         <p className="choose-local-note" data-testid="choose-local-note">
-          本次选择仅保存在<strong>当前页面内存</strong>中，不会写入服务端记录或上传任何统计数据。
-          与「喜欢」「收藏」「看过」相互独立。
+          {t.choose.localNote}
         </p>
 
         <MetadataAttribution metadata={metadata} compact />
@@ -166,7 +189,7 @@ export function ChooseThisDialog({
             onClick={() => onConfirm(item, domain)}
           >
             <CheckCircle2 size={15} aria-hidden="true" />
-            <span>{isAlreadyChosen ? '保持这个选择' : '确定就看这部'}</span>
+            <span>{isAlreadyChosen ? t.choose.confirmKeep : t.choose.confirmPick}</span>
           </button>
 
           {isAlreadyChosen && (
@@ -176,7 +199,7 @@ export function ChooseThisDialog({
               data-testid="choose-clear-btn"
               onClick={onClearSelection}
             >
-              取消本次选择
+              {t.choose.clear}
             </button>
           )}
 
@@ -186,7 +209,7 @@ export function ChooseThisDialog({
             data-testid="choose-back-btn"
             onClick={onClose}
           >
-            返回继续浏览
+            {t.choose.back}
           </button>
         </div>
       </div>

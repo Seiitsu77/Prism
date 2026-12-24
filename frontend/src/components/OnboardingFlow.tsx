@@ -16,8 +16,11 @@ import {
 } from 'lucide-react';
 import type { Domain, Item, PrismApiError } from '../types/contract';
 import type { MetadataProvider } from '../types/presentation';
+import { displayTitle, type DisplayItem } from '../presentation/bilingualTitles';
 import { MOVIE_TARGET_GENRES } from '../constants/catalog';
 import { uniqueTags } from '../presentation/mediaMetadata';
+import { useI18n } from '../i18n/I18nContext';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { ItemArtwork } from './ItemArtwork';
 import { describeError, type RequestErrorSource } from './DashboardView';
 
@@ -39,6 +42,7 @@ interface OnboardingFlowProps {
   errorSource?: RequestErrorSource | null;
   canRetry?: boolean;
   metadataProvider: MetadataProvider | null;
+  displayEntries?: Record<string, DisplayItem>;
   onChooseDomain: (domain: Domain) => void;
   onToggleGenre?: (genre: string) => void;
   onDiscoverWithGenres?: (genres: string[]) => void;
@@ -68,6 +72,7 @@ export function OnboardingFlow({
   errorSource = null,
   canRetry = false,
   metadataProvider,
+  displayEntries = {},
   onChooseDomain,
   onToggleGenre,
   onDiscoverWithGenres,
@@ -82,15 +87,15 @@ export function OnboardingFlow({
   onSkip,
   onOpenAssistant,
 }: OnboardingFlowProps) {
+  const { locale, t } = useI18n();
   const isAnime = selectedDomain === 'anime';
-  // Authoritative liked count from server feedback (never derived from visible items,
-  // because personalized backends may immediately remove liked items from recommendations).
+  const sep = locale === 'en' ? ', ' : '、';
   const likedCount = likedKeys.length;
   const hiddenLikedInDomain = likedKeys.filter(
     (key) => key.startsWith(`${selectedDomain}:`) && !items.some((it) => it.item_key === key),
   ).length;
   const queueBusy = submittingItemKeys.size > 0;
-  const errorMeta = error ? describeError(error, errorSource) : null;
+  const errorMeta = error ? describeError(error, errorSource, locale) : null;
 
   const progressState: 'empty' | 'partial' | 'ready' =
     likedCount === 0 ? 'empty' : likedCount >= TARGET_LIKE_GOAL ? 'ready' : 'partial';
@@ -100,30 +105,28 @@ export function OnboardingFlow({
     return (
       <section
         className="onboarding-card"
-        aria-label="首次使用引导"
+        aria-label={t.onboarding.domainTitle}
         data-testid="onboarding-flow"
         data-step="domain"
       >
         <div className="onboarding-top">
-          <span className="onboarding-step-pill mono-num">STEP 1 / 2+</span>
+          <span className="onboarding-step-pill mono-num">{t.onboarding.step1Pill}</span>
           <button
             type="button"
             className="onboarding-skip-link"
             onClick={onSkip}
             data-testid="onboarding-skip-btn"
           >
-            跳过引导，直接探索
+            {t.onboarding.skipAndExplore}
           </button>
         </div>
 
         <div className="onboarding-copy">
-          <h2 className="onboarding-title">欢迎来到 Prism，你想先探索哪个频道？</h2>
-          <p className="onboarding-desc">
-            选一个起步频道发现首批推荐。你可以随时通过顶部标签或助手切换频道，并保留共享主题偏好。
-          </p>
+          <h2 className="onboarding-title">{t.onboarding.domainTitle}</h2>
+          <p className="onboarding-desc">{t.onboarding.domainDesc}</p>
         </div>
 
-        <div className="onboarding-domain-grid" role="group" aria-label="选择起步频道">
+        <div className="onboarding-domain-grid" role="group" aria-label={t.domainSwitchAria}>
           <button
             type="button"
             className="onboarding-domain-choice onboarding-domain-choice--anime"
@@ -135,8 +138,8 @@ export function OnboardingFlow({
               <Sparkles size={20} />
             </div>
             <div className="onboarding-domain-text">
-              <span className="onboarding-domain-name">动漫 · Anime</span>
-              <span className="onboarding-domain-meta">按主题与集数上限探索画廊片单</span>
+              <span className="onboarding-domain-name">{t.onboarding.animeChoiceTitle}</span>
+              <span className="onboarding-domain-meta">{t.onboarding.animeChoiceMeta}</span>
             </div>
             <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
           </button>
@@ -152,8 +155,8 @@ export function OnboardingFlow({
               <Film size={20} />
             </div>
             <div className="onboarding-domain-text">
-              <span className="onboarding-domain-name">电影 · Movie</span>
-              <span className="onboarding-domain-meta">先选感兴趣的类型（可选），再挑几部喜欢的影片</span>
+              <span className="onboarding-domain-name">{t.onboarding.movieChoiceTitle}</span>
+              <span className="onboarding-domain-meta">{t.onboarding.movieChoiceMeta}</span>
             </div>
             <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
           </button>
@@ -166,11 +169,9 @@ export function OnboardingFlow({
             onClick={onOpenAssistant}
           >
             <MessageSquareText size={14} />
-            <span>打开 Prism 助手</span>
+            <span>{t.onboarding.openAssistant}</span>
           </button>
-          <span className="onboarding-hint">
-            也可直接点击上方「动漫 / 电影」标签开始浏览
-          </span>
+          <span className="onboarding-hint">{t.onboarding.domainHint}</span>
         </div>
       </section>
     );
@@ -180,7 +181,7 @@ export function OnboardingFlow({
     return (
       <section
         className="onboarding-card onboarding-card--wide"
-        aria-label="选择感兴趣的电影类型"
+        aria-label={t.onboarding.genresTitle}
         data-testid="onboarding-flow"
         data-step="genres"
       >
@@ -194,9 +195,9 @@ export function OnboardingFlow({
               data-testid="onboarding-back-domain-btn"
             >
               <ArrowLeft size={13} />
-              <span>重选频道</span>
+              <span>{t.onboarding.backDomain}</span>
             </button>
-            <span className="onboarding-step-pill mono-num">STEP 2 / 3</span>
+            <span className="onboarding-step-pill mono-num">{t.onboarding.step2Pill}</span>
           </div>
           <button
             type="button"
@@ -205,22 +206,23 @@ export function OnboardingFlow({
             onClick={onSkip}
             data-testid="onboarding-skip-btn"
           >
-            跳过引导
+            {t.onboarding.skip}
           </button>
         </div>
 
         <div className="onboarding-copy">
-          <h2 className="onboarding-title">你平时更常看哪类电影？（可多选）</h2>
+          <h2 className="onboarding-title">{t.onboarding.genresTitle}</h2>
           <p className="onboarding-desc">
-            这里的选择<strong>仅用于寻找首批候选电影</strong>，不会自动写入你的长期喜欢记录。
-            只有你在下一步真实点击「喜欢」的影片，才会成为明确偏好。
+            {t.onboarding.genresDescPrefix}
+            <strong>{t.onboarding.genresDescStrong}</strong>
+            {t.onboarding.genresDescSuffix}
           </p>
         </div>
 
         <div
           className="onboarding-genre-grid"
           role="group"
-          aria-label="电影初始化类型选择"
+          aria-label={t.filters.movieGenresAria}
           data-testid="onboarding-genre-grid"
         >
           {MOVIE_TARGET_GENRES.map((genre) => {
@@ -236,7 +238,7 @@ export function OnboardingFlow({
                 onClick={() => onToggleGenre?.(genre)}
               >
                 <Tag size={11} aria-hidden="true" />
-                <span>{genre}</span>
+                <span>{translateTheme(genre, locale)}</span>
               </button>
             );
           })}
@@ -250,7 +252,7 @@ export function OnboardingFlow({
             data-testid="onboarding-unsure-genres-btn"
             onClick={() => onDiscoverWithGenres?.([])}
           >
-            <span>不确定口味，直接看看</span>
+            <span>{t.onboarding.unsureBtn}</span>
           </button>
 
           <button
@@ -262,8 +264,8 @@ export function OnboardingFlow({
           >
             <span>
               {selectedGenres.length > 0
-                ? `找候选电影（已选 ${selectedGenres.length} 类）`
-                : '获取首批候选电影'}
+                ? t.onboarding.fetchWithCount(selectedGenres.length)
+                : t.onboarding.fetchNoCount}
             </span>
             <ArrowRight size={14} />
           </button>
@@ -290,7 +292,7 @@ export function OnboardingFlow({
               data-testid="onboarding-back-genres-btn"
             >
               <ArrowLeft size={13} />
-              <span>重选类型</span>
+              <span>{t.onboarding.backGenres}</span>
             </button>
           ) : (
             <button
@@ -301,11 +303,11 @@ export function OnboardingFlow({
               data-testid="onboarding-back-domain-btn"
             >
               <ArrowLeft size={13} />
-              <span>重选频道</span>
+              <span>{t.onboarding.backDomain}</span>
             </button>
           )}
           <span className="onboarding-step-pill mono-num">
-            {isAnime ? 'STEP 2 / 2' : 'STEP 3 / 3'}
+            {isAnime ? t.onboarding.step2of2Pill : t.onboarding.step3Pill}
           </span>
         </div>
         <button
@@ -315,32 +317,28 @@ export function OnboardingFlow({
           onClick={onSkip}
           data-testid="onboarding-skip-btn"
         >
-          跳过引导
+          {t.onboarding.skip}
         </button>
       </div>
 
       <div className="onboarding-copy">
         <h2 className="onboarding-title">
-          挑几部真正喜欢的{isAnime ? '动漫' : '电影'}（可选）
+          {t.onboarding.prefsTitle(t.domain[selectedDomain].label)}
         </h2>
-        <p className="onboarding-desc">
-          鼓励挑选约 <strong>{TARGET_LIKE_GOAL} 部</strong>喜欢的作品作为起步参考，但非强制。
-          每次点击「喜欢」会按顺序同步至当前会话，完成后将为你返回常规推荐。
-        </p>
+        <p className="onboarding-desc">{t.onboarding.prefsDesc}</p>
       </div>
 
-      {/* Temporary seed filter disclosure (Movie only) */}
       {!isAnime && activeSeedGenres.length > 0 && (
         <div className="onboarding-seed-filter-note" data-testid="onboarding-seed-filter-note">
           <Tag size={12} aria-hidden="true" />
           <span>
-            当前候选按临时类型筛选：<strong>{activeSeedGenres.join('、')}</strong>
-            （仅用于挑片，完成后将自动清除临时筛选）
+            {t.onboarding.seedFilterNote(
+              activeSeedGenres.map((g) => translateTheme(g, locale)).join(sep),
+            )}
           </span>
         </div>
       )}
 
-      {/* Visual like-count progress bar (never claims trained model or match %) */}
       <div
         className={`onboarding-progress onboarding-progress--${progressState}`}
         data-testid="onboarding-progress-state"
@@ -349,13 +347,13 @@ export function OnboardingFlow({
         <div className="onboarding-progress-head">
           <span className="onboarding-progress-label">
             {progressState === 'empty'
-              ? `尚未选择喜欢的${isAnime ? '动漫' : '电影'} · 建议挑 ${TARGET_LIKE_GOAL} 部（也可直接进入）`
+              ? t.onboarding.progressEmpty
               : progressState === 'partial'
-                ? `已选择 ${likedCount} / ${TARGET_LIKE_GOAL} 部 · 再挑 ${TARGET_LIKE_GOAL - likedCount} 部可提供更多起步参考，也可随时完成`
-                : `已选择 ${likedCount} 部 · 已收集不错数量的明确喜欢，随时可以进入发现空间`}
+                ? t.onboarding.progressPartial(likedCount)
+                : t.onboarding.progressReady(likedCount)}
           </span>
           <span className="onboarding-progress-count mono-num">
-            {likedCount}/{TARGET_LIKE_GOAL}+
+            {t.onboarding.progressCount(likedCount)}
           </span>
         </div>
         <div className="onboarding-progress-track" aria-hidden="true">
@@ -369,7 +367,7 @@ export function OnboardingFlow({
       {queueBusy && (
         <div className="onboarding-sync-note" role="status" aria-live="polite" data-testid="onboarding-sync-note">
           <Loader2 size={13} className="onboarding-spinner" />
-          <span>正在按顺序保存你的偏好记录…（完成前请稍候）</span>
+          <span>{t.onboarding.syncing}</span>
         </div>
       )}
 
@@ -403,7 +401,7 @@ export function OnboardingFlow({
                 disabled={loading || queueBusy}
               >
                 <RefreshCw size={13} />
-                <span>刷新当前列表</span>
+                <span>{t.dashboard.refreshList}</span>
               </button>
             )}
             {canRetry && onRetry && (
@@ -414,12 +412,12 @@ export function OnboardingFlow({
                 disabled={loading || queueBusy}
               >
                 <RotateCcw size={13} />
-                <span>重试原请求</span>
+                <span>{t.dashboard.retryOriginal}</span>
               </button>
             )}
             {onDismissError && (
               <button type="button" className="icon-btn" onClick={onDismissError}>
-                忽略
+                {t.dashboard.dismiss}
               </button>
             )}
           </div>
@@ -443,14 +441,14 @@ export function OnboardingFlow({
         <div className="onboarding-empty-seeds" data-testid="onboarding-empty-seeds">
           <p>
             {likedCount > 0
-              ? `当前${isAnime ? '动漫' : '电影'}频道的初始推荐已全部处理（已记录 ${likedCount} 项喜欢），你可以进入发现空间继续探索。`
-              : `当前${isAnime ? '动漫' : '电影'}频道暂时没有返回可选择的初始作品。`}
+              ? t.onboarding.emptySeedsWithLikes(likedCount)
+              : t.onboarding.emptySeeds}
           </p>
           <div className="onboarding-empty-actions">
             {!isAnime && onBackToGenres && (
               <button type="button" className="icon-btn" onClick={onBackToGenres} disabled={loading}>
                 <ArrowLeft size={13} />
-                <span>返回重选类型</span>
+                <span>{t.onboarding.backGenres}</span>
               </button>
             )}
             {!isAnime && activeSeedGenres.length > 0 && onDiscoverWithGenres && (
@@ -460,12 +458,12 @@ export function OnboardingFlow({
                 onClick={() => onDiscoverWithGenres([])}
                 disabled={loading}
               >
-                <span>不限类型重新找片</span>
+                <span>{t.onboarding.relaxGenresBtn}</span>
               </button>
             )}
             <button type="button" className="icon-btn" onClick={onRetryDiscover} disabled={loading}>
               <RotateCcw size={13} />
-              <span>重新获取</span>
+              <span>{t.onboarding.retryDiscoverBtn}</span>
             </button>
             <button
               type="button"
@@ -473,7 +471,7 @@ export function OnboardingFlow({
               onClick={() => onChooseDomain(isAnime ? 'movie' : 'anime')}
               disabled={loading}
             >
-              <span>试试{isAnime ? '电影' : '动漫'}频道</span>
+              <span>{isAnime ? t.dashboard.switchToMovie : t.dashboard.switchToAnime}</span>
             </button>
           </div>
         </div>
@@ -481,6 +479,11 @@ export function OnboardingFlow({
         <div className="onboarding-seed-grid" data-testid="onboarding-seed-grid">
           {items.map((item) => {
             const metadata = metadataProvider ? metadataProvider(item) : null;
+            const displayEntry = displayEntries[item.item_key];
+            const shownTitle =
+              displayEntry && displayEntry.item_key === item.item_key
+                ? displayTitle(item, locale, displayEntry)
+                : item.title;
             const isLiked = likedKeys.includes(item.item_key);
             const isSubmitting = submittingItemKeys.has(item.item_key);
             const canSubmit = Boolean(snapshotId) && !isLiked && !isSubmitting;
@@ -494,11 +497,11 @@ export function OnboardingFlow({
               >
                 <div className="onboarding-seed-art">
                   <ItemArtwork
-                    posterUrl={metadata?.poster_url}
+                    posterUrl={(displayEntry?.item_key === item.item_key ? displayEntry.poster_url : null) ?? metadata?.poster_url}
                     posterAlt={metadata?.poster_alt}
                     posterKind={metadata?.poster_kind}
                     domain={selectedDomain}
-                    title={item.title}
+                    title={shownTitle}
                     tags={tags}
                     releaseYear={metadata?.release_year ?? null}
                     runtimeMinutes={!isAnime ? item.minutes ?? null : null}
@@ -507,27 +510,27 @@ export function OnboardingFlow({
                   {isLiked && (
                     <span className="onboarding-liked-badge">
                       <Check size={11} />
-                      已喜欢
+                      {t.onboarding.likedBadge}
                     </span>
                   )}
                 </div>
 
                 <div className="onboarding-seed-body">
-                  <h3 className="onboarding-seed-title">{item.title}</h3>
+                  <h3 className="onboarding-seed-title">{shownTitle}</h3>
                   <div className="onboarding-seed-meta">
                     {isAnime && item.episodes != null && (
                       <span className="mono-num">
-                        <Layers size={11} /> {item.episodes} 集
+                        <Layers size={11} /> {formatEpisodes(item.episodes, locale)}
                       </span>
                     )}
                     {!isAnime && item.minutes != null && (
                       <span className="mono-num">
-                        <Clock size={11} /> {item.minutes} 分钟
+                        <Clock size={11} /> {formatMinutes(item.minutes, locale)}
                       </span>
                     )}
                     {tags.map((tag) => (
                       <span key={tag} className="onboarding-seed-tag">
-                        {tag}
+                        {translateTheme(tag, locale)}
                       </span>
                     ))}
                   </div>
@@ -543,17 +546,17 @@ export function OnboardingFlow({
                     {isSubmitting ? (
                       <>
                         <Loader2 size={13} className="onboarding-spinner" />
-                        <span>同步中…</span>
+                        <span>{t.onboarding.submittingBtn}</span>
                       </>
                     ) : isLiked ? (
                       <>
                         <Heart size={13} fill="currentColor" />
-                        <span>已喜欢</span>
+                        <span>{t.onboarding.likedBtn}</span>
                       </>
                     ) : (
                       <>
                         <Heart size={13} />
-                        <span>喜欢</span>
+                        <span>{t.onboarding.likeBtn}</span>
                       </>
                     )}
                   </button>
@@ -565,20 +568,14 @@ export function OnboardingFlow({
       )}
 
       {!snapshotId && items.length > 0 && (
-        <p className="detail-unavailable">
-          当前列表缺少有效快照标识，暂不支持提交喜欢；你仍可直接进入发现空间。
-        </p>
+        <p className="detail-unavailable">{t.detail.snapshotUnavailable}</p>
       )}
 
       <div className="onboarding-footer onboarding-footer--actions">
         <span className="onboarding-hint mono-num" data-testid="onboarding-liked-summary">
           {likedCount > 0
-            ? `已记录 ${likedCount} 项明确喜欢${
-                hiddenLikedInDomain > 0 && items.length > 0
-                  ? '（已喜欢作品已从推荐中移除，可在片库查看或撤销）'
-                  : ''
-              }`
-            : '未选择也可以继续'}
+            ? t.onboarding.likedSummary(likedCount, hiddenLikedInDomain)
+            : t.onboarding.skipHint}
         </span>
         <button
           type="button"
@@ -587,7 +584,9 @@ export function OnboardingFlow({
           data-testid="onboarding-continue-btn"
           onClick={onComplete}
         >
-          <span>{likedCount > 0 ? '完成并进入发现空间' : '继续进入发现空间'}</span>
+          <span>
+            {likedCount > 0 ? t.onboarding.continueBtn : t.onboarding.continueEmptyBtn}
+          </span>
           <ArrowRight size={14} />
         </button>
       </div>

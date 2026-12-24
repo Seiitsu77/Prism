@@ -5,6 +5,7 @@ import {
   CopyCheck,
   Film,
   FlaskConical,
+  Globe,
   LineChart,
   MessageSquareText,
   PanelRightClose,
@@ -14,7 +15,8 @@ import {
 } from 'lucide-react';
 import type { Domain, MockFaultMode, SessionState } from '../types/contract';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
-import { DOMAIN_REGISTRY, SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
+import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
+import { useI18n } from '../i18n/I18nContext';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
@@ -40,14 +42,14 @@ interface HeaderBarProps {
   onSendSamplePrompt: (message: string) => void;
 }
 
-const FAULT_OPTIONS: Array<{ value: MockFaultMode; label: string }> = [
-  { value: 'none', label: '正常响应' },
-  { value: 'slow', label: '加载延迟' },
-  { value: 'empty', label: '空结果' },
-  { value: 'stale_409', label: '状态过期 (409)' },
-  { value: 'idempotency_conflict_409', label: '标识冲突 (409)' },
-  { value: 'unavailable_503', label: '服务不可用 (503)' },
-  { value: 'not_found_404', label: '快照失效 (404)' },
+const FAULT_OPTIONS: Array<{ value: MockFaultMode; zh: string; en: string }> = [
+  { value: 'none', zh: '正常响应', en: 'Normal' },
+  { value: 'slow', zh: '加载延迟', en: 'Slow' },
+  { value: 'empty', zh: '空结果', en: 'Empty' },
+  { value: 'stale_409', zh: '状态过期 (409)', en: 'Stale (409)' },
+  { value: 'idempotency_conflict_409', zh: '标识冲突 (409)', en: 'Conflict (409)' },
+  { value: 'unavailable_503', zh: '服务不可用 (503)', en: 'Error (503)' },
+  { value: 'not_found_404', zh: '快照失效 (404)', en: 'Not found (404)' },
 ];
 
 export function HeaderBar({
@@ -72,6 +74,7 @@ export function HeaderBar({
   onRunDuplicateFeedbackTest,
   onSendSamplePrompt,
 }: HeaderBarProps) {
+  const { locale, toggleLocale, t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -94,39 +97,48 @@ export function HeaderBar({
         </div>
         <div className="prism-brand-copy">
           <span className="prism-wordmark">PRISM</span>
-          <span className="prism-tagline">个性化娱乐发现空间</span>
+          <span className="prism-tagline">{t.brandTagline}</span>
         </div>
       </div>
 
-      <nav className="domain-switcher" role="tablist" aria-label="频道切换">
+      <nav className="domain-switcher" role="tablist" aria-label={t.domainSwitchAria}>
         <div className="domain-switcher-thumb" data-active={domain} aria-hidden="true" />
-        {SUPPORTED_DOMAINS.map((domainId) => {
-          const descriptor = DOMAIN_REGISTRY[domainId];
-          return (
-            <button
-              key={domainId}
-              type="button"
-              role="tab"
-              aria-selected={domain === domainId}
-              className="domain-tab"
-              onClick={() => {
-                if (labOpen || domain !== domainId) onDomainSwitch(domainId);
-              }}
-            >
-              {domainId === 'anime' ? <Sparkles size={14} /> : <Film size={14} />}
-              <span>{descriptor.label}</span>
-            </button>
-          );
-        })}
+        {SUPPORTED_DOMAINS.map((domainId) => (
+          <button
+            key={domainId}
+            type="button"
+            role="tab"
+            aria-selected={domain === domainId}
+            className="domain-tab"
+            onClick={() => {
+              if (labOpen || domain !== domainId) onDomainSwitch(domainId);
+            }}
+          >
+            {domainId === 'anime' ? <Sparkles size={14} /> : <Film size={14} />}
+            <span>{t.domain[domainId].label}</span>
+          </button>
+        ))}
       </nav>
 
       <div className="prism-header-actions">
+        <button
+          type="button"
+          className="icon-btn locale-switch-btn"
+          aria-label={t.localeSwitchAria}
+          data-testid="locale-toggle-btn"
+          data-locale={locale}
+          onClick={toggleLocale}
+        >
+          <Globe size={13} aria-hidden="true" />
+          <span className="locale-switch-label">{t.localeToggleLabel}</span>
+        </button>
+
         {showRecommendationLab && (
           <button
             type="button"
             className={`icon-btn ${labOpen ? 'is-active' : ''}`}
             aria-pressed={labOpen}
-            aria-label="打开 Recommendation Lab"
+            aria-label={t.header.labAria}
             data-testid="open-lab-btn"
             onClick={onToggleLab}
           >
@@ -139,12 +151,12 @@ export function HeaderBar({
           type="button"
           className={`icon-btn ${libraryOpen ? 'is-active' : ''}`}
           aria-pressed={libraryOpen}
-          aria-label="打开我的片库"
+          aria-label={t.header.libraryAria}
           data-testid="open-library-btn"
           onClick={onOpenLibrary}
         >
           <Bookmark size={14} />
-          <span className="header-btn-text">片库</span>
+          <span className="header-btn-text">{t.header.library}</span>
           {libraryCount > 0 && (
             <span className="header-count-pill mono-num" data-testid="library-count-pill">
               {libraryCount}
@@ -158,20 +170,20 @@ export function HeaderBar({
               type="button"
               className={`icon-btn ${menuOpen || faultMode !== 'none' ? 'is-active' : ''}`}
               aria-expanded={menuOpen}
-              aria-label="开发模拟工具"
+              aria-label={t.header.devToolsAria}
               data-testid="dev-tools-toggle"
               onClick={() => setMenuOpen((prev) => !prev)}
             >
               <FlaskConical size={14} />
               <span className="desktop-only">
-                {faultMode === 'none' ? '模拟工具' : '已设异常'}
+                {faultMode === 'none' ? t.header.devTools : t.header.devToolsFault}
               </span>
             </button>
 
             {menuOpen && (
-              <div className="mock-popover" role="dialog" aria-label="开发模拟控制台">
+              <div className="mock-popover" role="dialog" aria-label={t.header.devConsoleTitle}>
                 <div className="mock-popover-title">
-                  <span>开发模拟控制台</span>
+                  <span>{t.header.devConsoleTitle}</span>
                   <span className="mono-num" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
                     v{session.state_version} · {session.snapshot_id ?? 'null'}
                   </span>
@@ -179,7 +191,7 @@ export function HeaderBar({
 
                 <div>
                   <div className="mock-popover-sub" style={{ marginBottom: 6 }}>
-                    快捷演示指令（使用随机 UUID 请求标识）
+                    {t.header.devPromptsSub}
                   </div>
                   <div className="prompt-chip-list">
                     {GUIDED_FLOW_PROMPTS.map((item) => (
@@ -204,7 +216,7 @@ export function HeaderBar({
 
                 <div>
                   <div className="mock-popover-sub" style={{ marginBottom: 6 }}>
-                    异常注入（单次生效）
+                    {t.header.devFaultSub}
                   </div>
                   <div className="fault-grid">
                     {FAULT_OPTIONS.map((opt) => (
@@ -214,7 +226,7 @@ export function HeaderBar({
                         className={`fault-chip ${faultMode === opt.value ? 'is-active' : ''}`}
                         onClick={() => onSetFaultMode(opt.value)}
                       >
-                        {opt.label}
+                        {locale === 'en' ? opt.en : opt.zh}
                       </button>
                     ))}
                   </div>
@@ -232,7 +244,7 @@ export function HeaderBar({
                     }}
                   >
                     <CopyCheck size={13} />
-                    <span>重发上次反馈（幂等验证）</span>
+                    <span>{t.header.devResend}</span>
                   </button>
                   <button
                     type="button"
@@ -245,7 +257,7 @@ export function HeaderBar({
                     }}
                   >
                     <RefreshCw size={13} />
-                    <span>刷新会话</span>
+                    <span>{t.header.devRefresh}</span>
                   </button>
                   <button
                     type="button"
@@ -258,7 +270,7 @@ export function HeaderBar({
                     }}
                   >
                     <RotateCcw size={13} />
-                    <span>重置会话</span>
+                    <span>{t.header.devReset}</span>
                   </button>
                 </div>
 
@@ -283,11 +295,11 @@ export function HeaderBar({
           type="button"
           className={`icon-btn desktop-only ${assistantOpen ? 'is-active' : ''}`}
           aria-pressed={assistantOpen}
-          aria-label={assistantOpen ? '收起助手面板' : '展开助手面板'}
+          aria-label={assistantOpen ? t.header.collapseAssistantAria : t.header.expandAssistantAria}
           onClick={onToggleAssistant}
         >
           {assistantOpen ? <PanelRightClose size={14} /> : <MessageSquareText size={14} />}
-          <span>{assistantOpen ? '收起助手' : '助手'}</span>
+          <span>{assistantOpen ? t.header.collapseAssistant : t.header.assistant}</span>
         </button>
       </div>
     </header>

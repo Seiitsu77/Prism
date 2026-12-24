@@ -6,6 +6,8 @@ import {
   resolveGenrePalette,
   type GeometricMotif,
 } from '../presentation/genrePalette';
+import { useI18n } from '../i18n/I18nContext';
+import { formatMinutes, translateTheme } from '../i18n/messages';
 
 interface ItemArtworkProps {
   posterUrl?: MediaPresentationMetadata['poster_url'];
@@ -173,6 +175,7 @@ export function ItemArtwork({
   runtimeMinutes = null,
   compact = false,
 }: ItemArtworkProps) {
+  const { locale, t } = useI18n();
   const safeUrl = sanitizePosterUrl(posterUrl);
   const [imgFailed, setImgFailed] = useState(false);
   const uid = useId().replace(/:/g, '');
@@ -185,7 +188,7 @@ export function ItemArtwork({
     return (
       <img
         src={safeUrl}
-        alt={posterAlt?.trim() || `${title} 海报`}
+        alt={posterAlt?.trim() || t.card.posterAlt(title)}
         className="poster-image"
         loading="lazy"
         decoding="async"
@@ -356,22 +359,23 @@ export function ItemArtwork({
     );
   }
 
-  // Intentional poster-free typographic cinema plate for Movies
+  // Intentional poster-free typographic 2:3 cinema plate for Movies
   if (domain === 'movie') {
     const palette = resolveGenrePalette(tags, domain, title);
-    const primaryLabel = tags.find((t) => t.trim().length > 0)?.trim() ?? null;
+    const rawPrimaryLabel = tags.find((tag) => tag.trim().length > 0)?.trim() ?? null;
+    const primaryLabel = rawPrimaryLabel ? translateTheme(rawPrimaryLabel, locale) : null;
     const monogram = buildEditorialMonogram(title);
 
     return (
       <div
         className={`cinema-plate ${compact ? 'cinema-plate--compact' : ''}`}
         role="img"
-        aria-label={`${title} 影片视觉卡片`}
+        aria-label={t.card.editorialAlt(title)}
         data-testid="poster-placeholder"
         data-variant="editorial-movie"
         data-palette={palette.key}
         style={{
-          background: `radial-gradient(120% 95% at 84% 22%, ${palette.glow} 0%, transparent 56%), linear-gradient(${palette.angleDeg}deg, ${palette.bgStart} 0%, ${palette.bgMid} 52%, ${palette.bgEnd} 100%)`,
+          background: `linear-gradient(${palette.angleDeg}deg, ${palette.bgStart} 0%, ${palette.bgEnd} 100%)`,
           ['--plate-accent' as string]: palette.accent,
         }}
       >
@@ -397,7 +401,7 @@ export function ItemArtwork({
             <div className="cinema-plate-meta mono-num">
               {releaseYear != null && <span>{releaseYear}</span>}
               {releaseYear != null && runtimeMinutes != null && <span>·</span>}
-              {runtimeMinutes != null && <span>{runtimeMinutes} 分钟</span>}
+              {runtimeMinutes != null && <span>{formatMinutes(runtimeMinutes, locale)}</span>}
             </div>
           )}
         </div>
@@ -405,7 +409,7 @@ export function ItemArtwork({
     );
   }
 
-  // Minimal prism placeholder for Anime when no artwork is provided
+  // Minimal placeholder for Anime when no artwork is provided
   const palette = resolveGenrePalette(tags, 'anime', title);
   const gradId = `poster-placeholder-anime-${uid}`;
 
@@ -413,28 +417,28 @@ export function ItemArtwork({
     <div
       className="poster-placeholder"
       role="img"
-      aria-label={`${title} 暂无海报`}
+      aria-label={`${title} ${t.card.noPoster}`}
       data-testid="poster-placeholder"
       style={{
-        background: `radial-gradient(100% 80% at 50% 25%, ${palette.glow} 0%, transparent 60%), linear-gradient(145deg, ${palette.bgStart} 0%, ${palette.bgEnd} 100%)`,
+        background: `linear-gradient(155deg, ${palette.bgStart} 0%, ${palette.bgEnd} 100%)`,
       }}
     >
-      <svg width="42" height="42" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <svg width="36" height="36" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id={gradId} x1="4" y1="6" x2="28" y2="26" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={palette.accent} stopOpacity="0.68" />
-            <stop offset="100%" stopColor={palette.secondary} stopOpacity="0.58" />
+            <stop offset="0%" stopColor={palette.accent} stopOpacity="0.55" />
+            <stop offset="100%" stopColor={palette.secondary} stopOpacity="0.45" />
           </linearGradient>
         </defs>
         <path
           d="M16 5 L26 25 H6 Z"
-          fill="rgba(255,255,255,0.03)"
+          fill="none"
           stroke={`url(#${gradId})`}
-          strokeWidth="1.5"
+          strokeWidth="1.4"
           strokeLinejoin="round"
         />
       </svg>
-      <span className="poster-placeholder-label">暂无海报</span>
+      <span className="poster-placeholder-label">{t.card.noPoster}</span>
     </div>
   );
 }
