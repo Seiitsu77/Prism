@@ -1,13 +1,30 @@
 # Prism
-多领域娱乐推荐应用 · Phase 0
+多领域娱乐推荐 Web 应用，当前开放电影与动漫接口。默认前端使用模拟数据，后端使用合成目录、内存会话和规则解析。无需模型 Key 即可联调。
 
-首版用动漫和电影验证一件事：用户说“换成电影，两小时以内”后，助手记得之前聊的主题，移除动漫集数限制，并能准确处理“第二部看过了”。游戏、剧集和语音留到跨频道流程通过验收之后。当前提交是开发基线，尚未实现业务功能。
+## 开始联调
+
+从仓库根目录，在隔离的 Python 环境中运行以下命令。
+
+```powershell
+python -m pip install -r app/requirements-dev.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-config app/logging.json
+```
+
+另开 PowerShell，在同一目录启动前端，打开 http://127.0.0.1:5173 。
+
+```powershell
+npm --prefix frontend ci
+$env:VITE_PRISM_API_MODE = "http"
+npm --prefix frontend run dev
+```
+
+[API 契约](contracts/README.md) · [3B 集成验收、复现步骤及发布限制](docs/phase3b-acceptance.md) · [本机电影目录](docs/agent/local-real-catalog.md)
 
 ## Windows 初始化
-在 PowerShell 运行下列命令。需要 Git、Python 3.10+ 和该私有仓库的访问权限。父目录、空格和空的 prism-main 均支持。
+在 PowerShell 运行下列命令。需要 Git、Python 3.10+ 和该仓库的访问权限。父目录、空格和空的 prism-main 均支持。
 
 ~~~powershell
-$root = 'C:\Toy Project\Prism'
+$root = 'C:\Study\Toy project\Prism'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
 Set-Location -LiteralPath $root -ErrorAction Stop
 if (!(Test-Path '.\prism-main\.git')) {
