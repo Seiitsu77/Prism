@@ -1,3 +1,26 @@
+# Phase 2.6B · 电影双语展示
+
+从干净的 `feature/recommendation`、`22db88e` 执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only origin/main`，快进到 `555efb8`。任务包最初不在指定的单层路径，最终从 `../Prism-26B/Prism-26B/` 只读核对 START.md、codex_titles.py、sample.json 和相关样例校验规则。
+
+- `ml/bilingual_titles.py` 复用主目录和清单摘要校验，独立选取大陆中文与英美地区英文标签。保留申请键、空值和快照，支持带依据的本地单片修正。按键与 v4 全量核对，先检查 Git 忽略状态才写新文件。未改推荐输入、排序、应用或公共契约。
+- [双语交接](phase26b_titles.md)记录汇总、绝对路径、SHA-256、命令和修正格式。5,000 个键一致。修正后双语 814、仅大陆 186、仅英文 3,726、双缺失 274。中文模式回退英文 74.52%。本地单片修正已核对，其他字段与 v4 双文件未变。真实文件、修正表、单片信息均未提交。
+- `tests/ml/test_bilingual_titles.py` 自编样例覆盖选名、异常键、地区、修正、完整性、范围及独占发布。七项单测通过。样例输出与任务包 sample.json 结构和值逐项一致。另行只读复算真实主文件全部标签、唯一键和输出摘要，只有指定的一处大陆字段变动。ML 顶层 pytest 108 项、1,564 个子测试通过，unittest 108 项通过，测试有重叠。范围检查通过。
+- 本机项目和常用模型缓存未发现可用的 E5 权重，未下载、未做预训练推理，未生成真实向量。无新模型实验。后端查询、授权导入、数据库和前端切换由相应负责人在隔离环境验证。无其他契约变更请求。
+
+```powershell
+$py = '.\ml\raw\v23\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+& $py -S -m ml.bilingual_titles ..\prism-claude\data\catalog-5000.jsonl
+& $py -S -m ml.bilingual_titles ..\prism-claude\data\catalog-5000.jsonl --overrides ml\raw\phase26b\corrections.json --output ml\raw\phase26b\titles-v1.json
+& $py -S -m unittest tests.ml.test_bilingual_titles
+$py = '.\ml\.venv\Scripts\python.exe'
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q -p no:cacheprovider @($suite.FullName)
+& $py -m unittest discover -s tests/ml
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
 # Phase 2.6A · 多领域语义检索准备
 
 从干净的 `feature/recommendation`、`7ca4b59` 执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only origin/main`，同步至 `28e05a8`。与 2.5A 对照，结构化策略、排序、冷启动文件完全不变。
