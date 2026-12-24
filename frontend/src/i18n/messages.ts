@@ -275,6 +275,8 @@ export interface UiDictionary {
     undone: string;
     retry: string;
     thinkingAria: string;
+    progressShort: string;
+    progressLong: string;
     followupsLabel: string;
     startersLabel: string;
     shortcutsAria: string;
@@ -552,7 +554,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       undo: '撤销',
       undone: '已撤销',
       retry: '重试',
-      thinkingAria: '助手思考中',
+      thinkingAria: '助手处理中',
+      progressShort: '正在整理条件…',
+      progressLong: '还在处理中，请稍候…',
       followupsLabel: '继续追问',
       startersLabel: '快捷表达',
       shortcutsAria: '快捷偏好表达',
@@ -843,7 +847,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       undo: 'Undo',
       undone: 'Undone',
       retry: 'Retry',
-      thinkingAria: 'Assistant is thinking',
+      thinkingAria: 'Assistant is working',
+      progressShort: 'Updating filters…',
+      progressLong: 'Still working on it…',
       followupsLabel: 'Follow-ups',
       startersLabel: 'Quick prompts (ZH)',
       shortcutsAria: 'Quick preference prompts',

@@ -33,6 +33,8 @@ export type RequestErrorSource = 'session' | 'recommend' | 'feedback' | 'chat';
 interface DashboardViewProps {
   session: SessionState;
   loading: boolean;
+  /** True while a chat request is in flight: keeps current list visible while disabling duplicate mutations. */
+  actionsBusy?: boolean;
   error: PrismApiError | null;
   errorSource?: RequestErrorSource | null;
   canRetry: boolean;
@@ -142,6 +144,7 @@ export function describeError(
 export function DashboardView({
   session,
   loading,
+  actionsBusy = false,
   error,
   errorSource = null,
   canRetry,
@@ -188,6 +191,7 @@ export function DashboardView({
   const isAnime = domain === 'anime';
   const otherDomain: Domain = isAnime ? 'movie' : 'anime';
 
+  const controlsBusy = loading || actionsBusy;
   const hasFilters =
     session.filters.themes.length > 0 ||
     (isAnime && session.filters.max_episodes != null) ||
@@ -279,7 +283,7 @@ export function DashboardView({
       </section>
 
       {/* Domain-specific Filter Bar */}
-      <FilterBar filters={session.filters} busy={loading} onUpdateFilters={onUpdateFilters} />
+      <FilterBar filters={session.filters} busy={controlsBusy} onUpdateFilters={onUpdateFilters} />
 
       {/* Local-only final selection confirmation banner */}
       {chosenItem && (
@@ -592,7 +596,7 @@ export function DashboardView({
               metadata={metadataProvider ? metadataProvider(item) : null}
               displayEntry={displayEntries[item.item_key]}
               snapshotId={session.snapshot_id}
-              busy={loading}
+              busy={controlsBusy}
               isSaved={savedKeys.includes(item.item_key)}
               isLiked={likedKeys.includes(item.item_key)}
               isChosen={chosenItem?.item.item_key === item.item_key}
@@ -633,7 +637,7 @@ export function DashboardView({
                         <button
                           type="button"
                           className="msg-inline-action"
-                          disabled={loading}
+                          disabled={controlsBusy}
                           onClick={() => onUndoEvent(ev.event_id)}
                         >
                           <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
