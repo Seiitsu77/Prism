@@ -38,6 +38,7 @@ interface HeaderBarProps {
   onSetFaultMode: (mode: MockFaultMode) => void;
   onRefreshSession: () => void;
   onResetSession: () => void;
+  onOpenAiPreview?: () => void;
   onRunDuplicateFeedbackTest: () => void;
   onSendSamplePrompt: (message: string) => void;
 }
@@ -71,6 +72,7 @@ export function HeaderBar({
   onSetFaultMode,
   onRefreshSession,
   onResetSession,
+  onOpenAiPreview,
   onRunDuplicateFeedbackTest,
   onSendSamplePrompt,
 }: HeaderBarProps) {
@@ -272,6 +274,21 @@ export function HeaderBar({
                     <RotateCcw size={13} />
                     <span>{t.header.devReset}</span>
                   </button>
+                  {onOpenAiPreview && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ flex: '1 1 100%', justifyContent: 'center' }}
+                      data-testid="open-ai-preview-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAiPreview();
+                      }}
+                    >
+                      <FlaskConical size={13} />
+                      <span>{t.header.devAiPreview}</span>
+                    </button>
+                  )}
                 </div>
 
                 <pre className="code-preview" style={{ maxHeight: 130, fontSize: 10 }}>

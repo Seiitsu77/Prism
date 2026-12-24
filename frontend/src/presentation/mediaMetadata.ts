@@ -131,10 +131,10 @@ export function buildGroundedExplanations(
     const renderedEvidence = item.evidence.map((e) => translateTheme(e, locale)).join(sep);
     lines.push({
       id: 'evidence-match',
-      label: isEn ? 'Evidence' : '推荐依据',
+      label: isEn ? 'Related tags' : '相关标签',
       text: isEn
-        ? `Matched recommendation evidence: ${renderedEvidence}.`
-        : `与当前推荐证据匹配：${renderedEvidence}。`,
+        ? `Returned tags for this item: ${renderedEvidence} (may reflect active filters rather than personalized ranking).`
+        : `服务端返回的相关标签：${renderedEvidence}（可能仅来自当前筛选条件，不单独代表个性化因果）。`,
     });
   }
 

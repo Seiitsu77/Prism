@@ -43,6 +43,8 @@ interface OnboardingFlowProps {
   canRetry?: boolean;
   metadataProvider: MetadataProvider | null;
   displayEntries?: Record<string, DisplayItem>;
+  /** True in HTTP mode so brand-new sessions prioritize Movies while keeping Anime & Skip visible. */
+  preferMovieFirst?: boolean;
   onChooseDomain: (domain: Domain) => void;
   onToggleGenre?: (genre: string) => void;
   onDiscoverWithGenres?: (genres: string[]) => void;
@@ -73,6 +75,7 @@ export function OnboardingFlow({
   canRetry = false,
   metadataProvider,
   displayEntries = {},
+  preferMovieFirst = false,
   onChooseDomain,
   onToggleGenre,
   onDiscoverWithGenres,
@@ -124,42 +127,87 @@ export function OnboardingFlow({
         <div className="onboarding-copy">
           <h2 className="onboarding-title">{t.onboarding.domainTitle}</h2>
           <p className="onboarding-desc">{t.onboarding.domainDesc}</p>
+          {preferMovieFirst && (
+            <p className="onboarding-http-note" data-testid="onboarding-http-movie-hint">
+              {t.onboarding.httpMovieHint}
+            </p>
+          )}
         </div>
 
         <div className="onboarding-domain-grid" role="group" aria-label={t.domainSwitchAria}>
-          <button
-            type="button"
-            className="onboarding-domain-choice onboarding-domain-choice--anime"
-            disabled={loading}
-            data-testid="onboarding-choose-anime"
-            onClick={() => onChooseDomain('anime')}
-          >
-            <div className="onboarding-domain-icon">
-              <Sparkles size={20} />
-            </div>
-            <div className="onboarding-domain-text">
-              <span className="onboarding-domain-name">{t.onboarding.animeChoiceTitle}</span>
-              <span className="onboarding-domain-meta">{t.onboarding.animeChoiceMeta}</span>
-            </div>
-            <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
-          </button>
+          {preferMovieFirst ? (
+            <>
+              <button
+                type="button"
+                className="onboarding-domain-choice onboarding-domain-choice--movie onboarding-domain-choice--primary"
+                disabled={loading}
+                data-testid="onboarding-choose-movie"
+                onClick={() => onChooseDomain('movie')}
+              >
+                <div className="onboarding-domain-icon">
+                  <Film size={20} />
+                </div>
+                <div className="onboarding-domain-text">
+                  <span className="onboarding-domain-name">{t.onboarding.movieChoiceTitle}</span>
+                  <span className="onboarding-domain-meta">{t.onboarding.movieChoiceMeta}</span>
+                </div>
+                <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
+              </button>
 
-          <button
-            type="button"
-            className="onboarding-domain-choice onboarding-domain-choice--movie"
-            disabled={loading}
-            data-testid="onboarding-choose-movie"
-            onClick={() => onChooseDomain('movie')}
-          >
-            <div className="onboarding-domain-icon">
-              <Film size={20} />
-            </div>
-            <div className="onboarding-domain-text">
-              <span className="onboarding-domain-name">{t.onboarding.movieChoiceTitle}</span>
-              <span className="onboarding-domain-meta">{t.onboarding.movieChoiceMeta}</span>
-            </div>
-            <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
-          </button>
+              <button
+                type="button"
+                className="onboarding-domain-choice onboarding-domain-choice--anime"
+                disabled={loading}
+                data-testid="onboarding-choose-anime"
+                onClick={() => onChooseDomain('anime')}
+              >
+                <div className="onboarding-domain-icon">
+                  <Sparkles size={20} />
+                </div>
+                <div className="onboarding-domain-text">
+                  <span className="onboarding-domain-name">{t.onboarding.animeChoiceTitle}</span>
+                  <span className="onboarding-domain-meta">{t.onboarding.animeChoiceMeta}</span>
+                </div>
+                <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="onboarding-domain-choice onboarding-domain-choice--anime"
+                disabled={loading}
+                data-testid="onboarding-choose-anime"
+                onClick={() => onChooseDomain('anime')}
+              >
+                <div className="onboarding-domain-icon">
+                  <Sparkles size={20} />
+                </div>
+                <div className="onboarding-domain-text">
+                  <span className="onboarding-domain-name">{t.onboarding.animeChoiceTitle}</span>
+                  <span className="onboarding-domain-meta">{t.onboarding.animeChoiceMeta}</span>
+                </div>
+                <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="onboarding-domain-choice onboarding-domain-choice--movie"
+                disabled={loading}
+                data-testid="onboarding-choose-movie"
+                onClick={() => onChooseDomain('movie')}
+              >
+                <div className="onboarding-domain-icon">
+                  <Film size={20} />
+                </div>
+                <div className="onboarding-domain-text">
+                  <span className="onboarding-domain-name">{t.onboarding.movieChoiceTitle}</span>
+                  <span className="onboarding-domain-meta">{t.onboarding.movieChoiceMeta}</span>
+                </div>
+                <ArrowRight size={16} className="onboarding-domain-arrow" aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
 
         <div className="onboarding-footer">

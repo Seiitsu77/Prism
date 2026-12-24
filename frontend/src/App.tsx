@@ -44,6 +44,7 @@ import { AssistantPanel, type ContextChangeHighlight, type RestoreDraftRequest }
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer, type LibraryTab } from './components/LibraryDrawer';
 import { ChooseThisDialog } from './components/ChooseThisDialog';
+import { AiSettingsPreviewModal } from './components/AiSettingsPreviewModal';
 import type { OnboardingStep } from './components/OnboardingFlow';
 
 const ONBOARDING_STORAGE_KEY = 'prism.onboarding.completed.v1';
@@ -232,6 +233,7 @@ export function App({
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<LibraryTab>('saved');
   const [labOpen, setLabOpen] = useState<boolean>(false);
+  const [aiPreviewOpen, setAiPreviewOpen] = useState<boolean>(false);
   // Strictly in-memory local-only final selection ("就看这个") — never persisted or sent to backend.
   const [chooseDraft, setChooseDraft] = useState<{ item: Item; domain: Domain } | null>(null);
   const [chosenSelection, setChosenSelection] = useState<{ item: Item; domain: Domain } | null>(null);
@@ -1235,6 +1237,15 @@ export function App({
         !hadFeedbackFailure &&
         latest.filters.domain === 'movie' &&
         latest.filters.themes.length > 0;
+      const shouldLoadDefaultMoviesOnHttpSkip =
+        reason === 'skip' &&
+        client.mode === 'http' &&
+        onboardingStep === 'domain' &&
+        !shouldClearSeedFilters &&
+        !hadFeedbackFailure &&
+        latest.state_version === 0 &&
+        latest.items.length === 0 &&
+        !latest.snapshot_id;
 
       writeOnboardingCompleted();
       setOnboardingCompleted(true);
@@ -1259,9 +1270,21 @@ export function App({
         void executeRecommend(payload, {
           kind: reason === 'skip' ? 'onboardingClearedSkip' : 'onboardingClearedComplete',
         });
+      } else if (shouldLoadDefaultMoviesOnHttpSkip) {
+        // First-time HTTP visitor who skips onboarding lands directly on movies (via /recommend, no /chat).
+        const payload: RecommendRequest = {
+          request_id: createId(),
+          state_version: latest.state_version,
+          filters: {
+            domain: 'movie',
+            themes: [],
+          },
+          limit: 10,
+        };
+        void executeRecommend(payload);
       }
     },
-    [executeRecommend],
+    [client.mode, executeRecommend, onboardingStep],
   );
 
   const handleOnboardingComplete = useCallback(async () => {
@@ -1385,6 +1408,7 @@ export function App({
         onSetFaultMode={handleSetFaultMode}
         onRefreshSession={() => void refreshSession()}
         onResetSession={handleResetSession}
+        onOpenAiPreview={devToolsEnabled ? () => setAiPreviewOpen(true) : undefined}
         onRunDuplicateFeedbackTest={handleRunDuplicateFeedbackTest}
         onSendSamplePrompt={handleSendMessage}
       />
@@ -1434,6 +1458,7 @@ export function App({
             metadataProvider={effectiveMetadataProvider}
             displayEntries={displayEntries}
             displayLookupFailed={displayLookupFailed}
+            preferMovieFirst={client.mode === 'http'}
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
@@ -1592,6 +1617,14 @@ export function App({
         }}
         onUndoEvent={handleUndoEvent}
       />
+
+      {/* Mock / Dev-Only AI Settings Preview (strictly hidden on production HTTP UI) */}
+      {devToolsEnabled && (
+        <AiSettingsPreviewModal
+          isOpen={aiPreviewOpen}
+          onClose={() => setAiPreviewOpen(false)}
+        />
+      )}
 
       {/* Floating Feedback / Undo Toast */}
       {toast && (

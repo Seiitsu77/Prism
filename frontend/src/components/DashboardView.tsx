@@ -46,6 +46,7 @@ interface DashboardViewProps {
   metadataProvider: MetadataProvider | null;
   displayEntries?: Record<string, DisplayItem>;
   displayLookupFailed?: boolean;
+  preferMovieFirst?: boolean;
   showOnboarding?: boolean;
   onboardingStep?: OnboardingStep;
   onboardingDomain?: Domain;
@@ -156,6 +157,7 @@ export function DashboardView({
   metadataProvider,
   displayEntries = {},
   displayLookupFailed = false,
+  preferMovieFirst = false,
   showOnboarding = false,
   onboardingStep = 'domain',
   onboardingDomain,
@@ -436,6 +438,7 @@ export function DashboardView({
           canRetry={canRetry}
           metadataProvider={metadataProvider}
           displayEntries={displayEntries}
+          preferMovieFirst={preferMovieFirst}
           onChooseDomain={onOnboardingChooseDomain}
           onToggleGenre={onOnboardingToggleGenre}
           onDiscoverWithGenres={onOnboardingDiscoverWithGenres}
@@ -503,6 +506,7 @@ export function DashboardView({
               submittingItemKeys={onboardingSubmittingKeys ?? new Set()}
               error={error}
               metadataProvider={metadataProvider}
+              preferMovieFirst={preferMovieFirst}
               onChooseDomain={onOnboardingChooseDomain}
               onLikeItem={onOnboardingLikeItem}
               onBackToDomain={onOnboardingBackToDomain}

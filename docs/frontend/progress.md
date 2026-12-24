@@ -540,3 +540,34 @@
 - **未测项与限制**：
   - 本轮未连接真实后端语义解析服务（mock 模式不执行本地自然语言解析，澄清回复按约定展示演示说明）；真实后端“2020 年以后”等限制说明与跨轮澄清联调待集成环境验证。
   - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未新增依赖，未合并或部署。
+
+## 20. Phase 3B 完成：首次访问电影优先引导、诚实标签语义与模拟 AI 设置预览
+- **基线同步**：已确认 `e1199b3` 已合入 `origin/main`（PR #32，`738da65`），工作区干净并 fast-forward 至 `738da65`。
+- **核心改动**：
+  1. **HTTP 模式首访电影优先引导（`App.tsx`, `DashboardView.tsx`, `OnboardingFlow.tsx`, `phase3b.css`）**：
+     - 仅在 `client.mode === 'http'` 时，向全新空会话的引导第 1 步优先展示「电影 · Movie」入口及说明（不修改服务端初始空会话字段，不声称动漫未上线），同时保留清晰的「动漫 · Anime」和「跳过引导」。
+     - 首访用户若直接从第 1 步点击「跳过引导」，通过现有 `POST /api/v2/recommend`（`domain: 'movie', themes: []`，无 `/chat`）直接加载电影列表；手动选择动漫、已有快照、老会话或刷新后的非空动漫会话均保持原状不被拉回电影；`mock` 模式保持原有双频道顺序不变。
+     - 若从类型选择步（`genres`）或偏好步跳过，延续 Phase 2.5A/2.5B 的零多余请求与临时筛选清理逻辑。
+  2. **诚实标签语义与清晰反馈区分（`messages.ts`, `mediaMetadata.ts`）**：
+     - 将卡片和详情页的 `推荐依据` / `Evidence` 文案调整为更诚实的 **`相关标签` / `Related tags`**，并在说明中明确提示标签可能仅来自当前筛选条件，不单独代表个性化因果；绝不展示虚构匹配百分比、画像、在线状态或评分。
+     - 保持「喜欢」「收藏」「已看」「跳过」「撤销」各自独立，复用服务端权威反馈与片库已喜欢撤销入口。
+  3. **开发/mock 工具内 AI 设置预览弹窗（`AiSettingsPreviewModal.tsx`, `HeaderBar.tsx`, `App.tsx`, `useDialogA11y.ts`）**：
+     - 仅在 `devToolsEnabled`（开发/mock 模式）下挂载，从顶部模拟工具弹窗进入；**正式 HTTP 页面不展示该菜单、任何密钥输入框、TV/Game 或语音按钮**。
+     - 完整覆盖基础模式（无需 Key）、可选模型入口（假提供方 + 只读占位符 `demo-key-placeholder-••••`）、连接中、连接失败、回到基础模式 5 个状态；明确标注模拟，零可编辑密码/密钥框、零存储写入、零日志、零网络请求。
+     - 修复 `useDialogA11y.ts` 焦点恢复缺陷：当弹窗从已卸载 popover 内部打开导致 `document.activeElement` 退回 `document.body` 时，正确回退至 `fallbackFocusSelector`（`[data-testid="dev-tools-toggle"]`）。
+- **未来最小后端契约提案（待评审，暂未接入）**：
+  - 若未来正式支持 Web BYOK / 多提供方模型配置，建议先在公共契约评审最小只读能力声明与连接状态字段：
+    - `GET /api/v2/assistant/capabilities` → `{ mode: "basic" | "configured", supported_providers: Array<{ id: string, label: string, requires_key: boolean, host_accessible: boolean }> }`（注：服务端无法直接访问访客本机 Ollama）。
+    - 可选会话级连接测试结果（绝不回传、落库或记录明文密钥）。
+- **60 秒人工演示步骤**：
+  1. **已真实接入**：在 HTTP 空会话（已清除本地 `prism.onboarding.completed.v1`）打开首页 → 确认优先显示「电影 · Movie」与「动漫 / 跳过」→ 点「跳过引导」直入电影推荐 → 点「喜欢」确认计数独立于「收藏」→ 打开「片库 / 已喜欢」撤销 → 切换 `English` / `简体中文` 确认「相关标签 / Related tags」与助手会话保持不变。
+  2. **仅供开发预览**：在 mock 模式打开顶部「模拟工具 → AI 设置预览（模拟）」→ 依次点击「预览可选模型入口 → 模拟连接测试 → 回到基础模式」→ 按 `Escape` 确认关闭且焦点回到「模拟工具」按钮。
+- **验证命令与结果**：
+  - `git diff --check`：通过
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**19 passed / 118 passed**（`19.77s`；新增 `phase3b.test.tsx` 3 项测试覆盖 HTTP 新会话优先电影/跳过直入电影无 `/chat`/手选动漫保留、非空动漫刷新不被拉回/诚实相关标签/503 失败不假成功/点赞收藏独立与撤销/中英切换、mock AI 预览无密钥输入/零存储与零请求/`Escape` 焦点恢复）。
+  - `npm --prefix frontend run build`：通过（`index-DqmduNbi.js` `411.01 kB` / `122.31 kB` gzip，`index-BPyiq7OT.css` `78.37 kB` / `14.07 kB` gzip，`RecommendationLab-CSINNIJJ.js` `582.36 kB` / `162.83 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **未验证事项与限制**：
+  - 本轮使用隔离 HTTP mock 客户端验证，未连接真实 FastAPI + PostgreSQL 服务与真实模型；真实两端不同喜欢历史对照排序及“取消时长，其他照旧”联调待集成验收执行。
+  - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未合并或部署。

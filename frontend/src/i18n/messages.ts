@@ -81,6 +81,7 @@ export interface UiDictionary {
     devResend: string;
     devRefresh: string;
     devReset: string;
+    devAiPreview: string;
   };
   domain: Record<
     Domain,
@@ -234,6 +235,7 @@ export interface UiDictionary {
     movieChoiceMeta: string;
     openAssistant: string;
     domainHint: string;
+    httpMovieHint: string;
     genresTitle: string;
     genresDescPrefix: string;
     genresDescStrong: string;
@@ -349,6 +351,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       devResend: '重发上次反馈（幂等验证）',
       devRefresh: '刷新会话',
       devReset: '重置会话',
+      devAiPreview: 'AI 设置预览（模拟）',
     },
     domain: {
       anime: {
@@ -437,8 +440,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       chosenBadge: '本次已选',
       savedBadge: '已收藏',
       likedBadge: '已喜欢',
-      evidenceLabel: '推荐依据',
-      subtleEmpty: '点击卡片查看推荐说明与可用信息。',
+      evidenceLabel: '相关标签',
+      subtleEmpty: '点击卡片查看可用信息与标签说明。',
       watched: '看过',
       save: '收藏',
       saved: '已收藏',
@@ -513,6 +516,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       movieChoiceMeta: '先选感兴趣的类型（可选），再挑几部喜欢的影片',
       openAssistant: '打开 Prism 助手',
       domainHint: '也可直接点击上方「动漫 / 电影」标签开始浏览',
+      httpMovieHint: '默认优先推荐电影片单（无需模型 Key），仍可随时手选动漫或跳过引导。',
       genresTitle: '你平时更常看哪类电影？（可多选）',
       genresDescPrefix: '这里的选择',
       genresDescStrong: '仅用于寻找首批候选电影',
@@ -642,6 +646,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       devResend: 'Resend last feedback (idempotency)',
       devRefresh: 'Refresh session',
       devReset: 'Reset session',
+      devAiPreview: 'AI settings preview (mock)',
     },
     domain: {
       anime: {
@@ -730,8 +735,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       chosenBadge: 'Picked',
       savedBadge: 'Saved',
       likedBadge: 'Liked',
-      evidenceLabel: 'Evidence',
-      subtleEmpty: 'Click card for available details and recommendation notes.',
+      evidenceLabel: 'Related tags',
+      subtleEmpty: 'Click card for available details and tag notes.',
       watched: 'Watched',
       save: 'Save',
       saved: 'Saved',
@@ -806,6 +811,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       movieChoiceMeta: 'Optionally pick genres first, then like a few films',
       openAssistant: 'Open Assistant',
       domainHint: 'Or switch directly using the Anime / Movies tabs above',
+      httpMovieHint: 'Movies are prioritized first (no API key required). You can still pick Anime or skip anytime.',
       genresTitle: 'Which movie genres do you enjoy? (Optional)',
       genresDescPrefix: 'Selections here are ',
       genresDescStrong: 'only used to fetch initial candidates',
