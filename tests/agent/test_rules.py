@@ -1,10 +1,11 @@
 import itertools
+import re
 import time
 
 import pytest
 
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.lexicon import number
+from app.agent.lexicon import NUM, number
 from app.agent.questions import NOT_RECORDED, NOT_UNDONE
 from app.agent.rules import _HELPER_WORDS, RuleIntentParser
 from app.schemas import make_filters
@@ -250,6 +251,12 @@ def test_theme_word_that_is_also_a_title_is_a_theme():
 ])
 def test_number(text, value):
     assert number(text) == value
+
+
+def test_a_number_is_not_tried_again_from_each_of_its_digits():
+    """A thousand digits without a unit once took half a second, in every pattern that looks for a number."""
+    assert [m.start() for m in re.finditer(f"(?={NUM})", "1234集")] == [0]
+    assert [m[0] for m in re.finditer(NUM, "12.5小时，345分钟，第2部，二十四集")] == ["12.5", "345", "2", "二十四"]
 
 
 def test_long_repetitive_messages_stay_cheap():

@@ -18,7 +18,8 @@ DOMAIN_WORDS = {
 }
 DOMAIN = "|".join(DOMAIN_WORDS.values())
 NAMED_DOMAIN = "|".join(f"(?P<{name}>{words})" for name, words in DOMAIN_WORDS.items())
-NUM = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十百半]+)"
+# Restarting at every digit repeats the same failed unit search on each suffix.
+NUM = r"(?:(?<!\d)\d+(?:\.\d+)?|[零一二两三四五六七八九十百半]+)"
 
 # Stands in for a title, so words inside titles are never read as instructions.
 TITLE = "\ue000"
