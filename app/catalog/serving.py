@@ -108,7 +108,7 @@ class PostgresCatalog:
             return Candidates(current if revision is None else revision, self.records(versions), also)
 
     def check(self) -> None:
-        check_ready(self._engine)
+        check_ready(self._engine, serving=True)
 
     def warn_if_empty(self) -> None:
         """An empty catalogue is valid, but usually somebody imported records and did not approve them."""

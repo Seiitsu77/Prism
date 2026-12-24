@@ -269,6 +269,25 @@ media_presentations = Table(
     Index(None, "source"),
 )
 
+# The names of films in simplified Chinese (mainland China) and in English. Nothing but showing them uses these.
+localized_titles = Table(
+    "localized_titles", metadata,
+    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), primary_key=True),
+    Column("source", Text, nullable=False),
+    # Of the catalogue that the names were checked against.
+    Column("snapshot", Text, nullable=False),
+    # Null if it is known that there is none. An item without a row has not been looked at.
+    Column("title_zh_cn", Text),
+    Column("title_en", Text),
+    _now("created_at"),
+    _now("updated_at"),
+    CheckConstraint("source ~ '^[a-z0-9_-]+$'", name="source"),
+    CheckConstraint(r"snapshot ~ '\S'", name="snapshot"),
+    CheckConstraint(r"title_zh_cn ~ '\S' AND char_length(title_zh_cn) <= 300", name="title_zh_cn"),
+    CheckConstraint(r"title_en ~ '\S' AND char_length(title_en) <= 300", name="title_en"),
+    CheckConstraint(f"source !~* {RESEARCH}", name="research"),
+)
+
 # What each source may be used for. The latest decision about a use counts, and none means no.
 source_permissions = Table(
     "source_permissions", metadata,

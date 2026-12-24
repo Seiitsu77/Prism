@@ -28,6 +28,7 @@ NEEDS = {
     "exportable": ("embed", "redistribute"),
     "vectors": ("embed",),
     "presentations": ("store", "display"),
+    "titles": ("store", "display"),
 }
 
 _LATEST = """
@@ -43,13 +44,15 @@ _IN_USE = """
     ), imported AS (SELECT source, count(*) AS imported FROM media_items GROUP BY 1
     ), vectors AS (SELECT split_part(item_key, ':', 2) AS source, count(*) AS vectors FROM media_embeddings GROUP BY 1
     ), presentations AS (SELECT source, count(*) AS presentations FROM media_presentations GROUP BY 1
+    ), titles AS (SELECT source, count(*) AS titles FROM localized_titles GROUP BY 1
     )
     SELECT source, coalesce(imported, 0) AS imported, coalesce(served, 0) AS served, coalesce(semantic, 0) AS semantic,
            coalesce(exportable, 0) AS exportable, coalesce(vectors, 0) AS vectors,
-           coalesce(presentations, 0) AS presentations
+           coalesce(presentations, 0) AS presentations, coalesce(titles, 0) AS titles
       FROM (SELECT DISTINCT source FROM source_permissions) decided
       FULL JOIN imported USING (source) FULL JOIN served USING (source)
       FULL JOIN vectors USING (source) FULL JOIN presentations USING (source)
+      FULL JOIN titles USING (source)
      ORDER BY source"""
 
 

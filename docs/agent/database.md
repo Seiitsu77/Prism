@@ -50,6 +50,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | 写入并审核三部合成作品（可重复执行） | `app\.venv\Scripts\python -m app.db seed` |
 | 登记来源许可、查看登记，见 [source-permissions.md](source-permissions.md) | `… -m app.db allow`、`deny`、`permissions` |
 | 导入、删除展示资料，格式见 [source-permissions.md](source-permissions.md#展示资料) | `… -m app.db import-presentations`、`remove-presentations` |
+| 导入、删除电影的中英文片名，格式见 [bilingual-titles.md](bilingual-titles.md) | `… -m app.db import-titles`、`remove-titles` |
 | 导入作品记录，格式见 [catalog-import.md](catalog-import.md) | `app\.venv\Scripts\python -m app.db import <文件>` |
 | 审核、撤下、查看目录，见 [model-serving.md](model-serving.md#作品怎样才能被推荐) | `… -m app.db approve`、`withdraw`、`catalog` |
 | 检查元数据是否适合语义用途，见 [metadata-readiness.md](metadata-readiness.md#质量诊断) | `… -m app.db metadata-quality` |
@@ -63,7 +64,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 ## 迁移与回滚
 
-- 服务**不会**自动建表或升级。版本不符时拒绝启动，并提示要执行的命令。
+- 服务**不会**自动建表或升级。版本不符时拒绝启动，并提示要执行的命令。唯一的例外是 `0006`：服务可以启动，只有片名查询不可用。
 - 每次迁移在一个事务内完成，失败时表结构保持原样。
 - 迁移文件里的 SQL 是固定的。修改 `app/db/tables.py` 后要另写新迁移，测试会比对两者的列、约束和索引。
 - 初始迁移会执行 `CREATE EXTENSION vector`，本地容器的账号有此权限。托管数据库可能要由管理员先启用。
@@ -76,6 +77,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | `0004` | `catalog_entries.semantic_export`（是否允许导出放行的文本），默认“否” |
 | `0005` | `source_permissions`（来源许可登记）和 `media_presentations`（展示资料） |
 | `0006` | `recommendation_snapshots.avoided`（用户在对话里排除的电影类型），默认为空 |
+| `0007` | `localized_titles`（电影的中英文片名） |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
@@ -87,7 +89,9 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 `0006` 只加一列，以前的列表都记为“没有排除”，因为那时还不能排除。规则见 [movie-genres.md](movie-genres.md#怎样保存)。
 
-回滚会删除数据，所以有数据时拒绝执行。`0006` 检查有没有用户排除过类型。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0007` 只新增一张表，不改动已有内容。新旧版本与新旧数据库的组合见 [bilingual-titles.md](bilingual-titles.md#升级与回滚)。
+
+回滚会删除数据，所以有数据时拒绝执行。`0007` 检查有没有片名。`0006` 检查有没有用户排除过类型。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -107,6 +111,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 | `impressions` | 客户端上报的实际曝光 | 已建表，**无写入方** |
 | `media_items` `media_sources` `media_relations` | 导入的作品、来源、作品间关系 | 使用中，**待审核**，推荐不读取 |
 | `media_presentations` | 只给人看的资料：原名、原始语言、年份。每个作品、每个来源一行 | 可导入和删除，**还没有接口读取** |
+| `localized_titles` | 电影的大陆译名和英文名，每部一行 | 可导入和删除，由[片名查询](bilingual-titles.md#查询)读取，推荐不读取 |
 | `source_permissions` | 每个来源、每种用途的许可决定，只增不改，以最新的为准 | 使用中，导入、审核、导出和向量导入都先查它 |
 | `catalog_revisions` | 审核目录的每个版本：操作、依据、时间 | 使用中 |
 | `catalog_entries` | 审核过的作品内容，以及它在哪些目录版本中有效 | 使用中，推荐只读这张表 |

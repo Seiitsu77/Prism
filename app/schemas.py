@@ -1,4 +1,4 @@
-"""Pydantic models for the v2 contract (contracts/README.md)."""
+"""Pydantic models for the v2 contract (contracts/README.md), and for looking up what is only shown."""
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
@@ -20,6 +20,8 @@ Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 Version = Annotated[int, Field(strict=True, ge=0)]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
 Limit = Annotated[int, Field(strict=True, ge=1, le=50)]
+# The only films with localized titles. At most 128 characters, like every item key.
+MovieKey = Annotated[str, StringConstraints(pattern=r"^movie:wikidata:Q[1-9][0-9]{0,111}$")]
 
 
 class _Filters(BaseModel):
@@ -167,6 +169,23 @@ class ChatResponse(StateResponse):
 
 class FeedbackResponse(StateResponse):
     event_id: str
+
+
+class LookupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item_keys: Annotated[list[MovieKey], Field(min_length=1, max_length=50)]
+
+
+class DisplayItem(BaseModel):
+    item_key: str
+    title_zh_cn: str | None = Field(description="中国大陆译名；null 表示已确认没有")
+    title_en: str | None = Field(description="英文名；null 表示已确认没有")
+    poster_url: None = Field(default=None, description="预留，目前总是 null")
+
+
+class LookupResponse(BaseModel):
+    items: list[DisplayItem] = Field(description="按首次请求的顺序；不能展示的作品不在其中")
 
 
 class ErrorBody(BaseModel):

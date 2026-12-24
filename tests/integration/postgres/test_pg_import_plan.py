@@ -170,7 +170,7 @@ def test_the_plan_from_the_first_permission_to_a_restart_and_back(operator, brow
     assert (code, checked["usable"], checked["films"], checked["vocabulary"]) == (0, True, len(FILMS), 4)
 
     # Nothing works before the upgrade, and nothing gets in without a permission.
-    with pytest.raises(SystemExit, match="at 0005, expected 0006"):
+    with pytest.raises(SystemExit, match="at 0005, expected 0007"):
         main(["check"])
     assert operator.run(command("alembic"))[0] is None
     assert operator.run(command("app.db check")) == (0, "Database is ready.")

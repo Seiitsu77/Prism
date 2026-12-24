@@ -143,7 +143,7 @@ def test_a_denial_stops_exports_and_vectors_but_deletes_nothing(library, allow, 
     assert {m.item_key for m in shop.catalog().candidates("movie").items} == {"movie:archive:1", "movie:archive:2"}
     report = found(shop)
     assert report["in_use"] == {"imported": 2, "served": 2, "semantic": 2, "exportable": 2, "vectors": 2,
-                                "presentations": 0}
+                                "presentations": 0, "titles": 0}
     assert report["not_permitted"] == {
         name: f"archive has no permission for {use!r}: it was denied" for name, use in (
             ("imported", "store"), ("served", "store"), ("semantic", "embed"), ("exportable", "embed"),
