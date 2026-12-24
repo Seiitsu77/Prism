@@ -8,6 +8,7 @@
 |---|---|
 | `rules`（默认） | 只用固定规则。不能筛选的条件、以及一句话里的反馈加搜索会追问，[详见下文](#默认的-rules-模式) |
 | `hybrid` | 规则先读。规则没有完全读懂的**搜索**，再交给本机 Ollama 里的 `qwen3.5:9b` 提议，由程序核对后才执行 |
+| `llm_first` | 每条消息都先由同一个模型读，并让它看到当前条件和片单，再由程序核对。见 [llm-first.md](llm-first.md) |
 
 接口、契约样例、快照和数据库都没有变化，没有新的依赖和迁移。
 
@@ -33,7 +34,7 @@ Remove-Item Env:PRISM_INTENT_MODE
 
 | 环境变量 | 取值 | 默认 | 含义 |
 |---|---|---|---|
-| `PRISM_INTENT_MODE` | `rules`、`hybrid` | `rules` | 见上 |
+| `PRISM_INTENT_MODE` | `rules`、`hybrid`、`llm_first` | `rules` | 见上 |
 | `PRISM_INTENT_TIMEOUT_SECONDS` | 1 至 60 的整数 | 8 | 一条消息最多等模型多久，包括检查、连接和读完回答 |
 | `PRISM_INTENT_CONCURRENCY` | 1 至 8 的整数 | 1 | 同时最多几条消息在等模型。名额用完时不排队，直接追问 |
 

@@ -10,6 +10,53 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 3B：让模型先读完整的意图
+
+用法、核对规则、日志和限制见 [llm-first.md](llm-first.md)。**默认仍是 `rules`，`rules` 和 `hybrid` 的行为没有变化。** v2 接口、`contracts/`、推荐算法、数据库、依赖、冻结题库和评分器都没有改动。没有合并和部署。
+
+- **`PRISM_INTENT_MODE=llm_first`**：每条消息先问一次本机模型，不先用规则判断。模型能看到当前频道、主题、上限、排除项和按顺序的片名，没有编号、会话和反馈记录。
+- **推理封装成提供方接口**（`providers.py`），目前只有本机 Ollama。地址限制、超时、并发和不下载与 `hybrid` 共用同一段代码。确定性的假实现只在测试目录里，服务不能选用它。
+- **模型填固定的表**，写明保留、替换、增加、去掉、清空和依据的原话，由程序核对后转回已有的意图。只取消一项排除、只去掉上限、换频道清除另一种单位都能表达。
+- **模型不能单独造成写入**：规则要独立读出同一动作、同一部作品。模型没有可用的回答时，规则只执行完全读懂的搜索，不写入反馈。
+- **日志区分三件事**：模型提议的种类、核对后的种类、请求是否提交成功。
+- **两组对照命令** `python -m tests.agent.compare_context`，唯一的区别是有没有当前上下文，规则不代答。
+- **[Web BYOK 提案](web-byok-proposal.md)** 只是文档。没有收集密钥的入口，也没有新接口。
+
+**本机模型的两组对照**（冻结的 100 条，各一次，[详见结果](llm-first.md#结果2026-12-24)）：
+
+| 严格命中 | 只给这句话 | 加上当前上下文 | 改善 | 退步 |
+|---|---|---|---|---|
+| 全部 100 | 85 | 88 | 5 | 2 |
+| 搜索 60 | 45 | 48 | 5 | 2 |
+| 反馈 20 / 追问 20 | 20 / 20 | 20 / 20 | 0 | 0 |
+
+模型提议的错误写入分别是 4 条和 7 条，核对之后都是 0。两组各调用模型 100 次，没有降级，P95 约 1.08 秒。**净增 3 条不足以证明上下文有帮助**，核对也把 8 条本来正确的搜索改成了追问。默认模式没有因为成绩而改变。
+
+**测试结果**（Python 3.13.15，下面的[测试结果](#测试结果)表是 Phase 3A 时的数字）：
+
+| 测试 | 通过 |
+|---|---|
+| 单元测试 `tests/agent` | 1973 |
+| `tests/api`，12 种存储、目录、个性化和解析设置各一遍 | 每遍 332 |
+| 数据库专项 `tests/integration/postgres`，真实 PostgreSQL 16 | 581 |
+| 其余集成测试 | 582 |
+| Wikidata 取数命令 | 530 |
+
+`python scripts/check_scope.py` 和 `git diff --check` 通过。没有新的依赖，所以没有在 Python 3.10 上重跑，只检查了 3.10 的语法。
+
+**怎样验证的**：
+
+- 新的自动测试：读法和核对 217 条，HTTP 32 条，真实 PostgreSQL 12 条，后者直接查事件表，确认条件变化不留下反馈、每次收藏恰好一条、误提议一条也没有。6,000 种随机提议里，每一次写入都与规则独立读出的完全相同。
+- 现有的整套 HTTP 测试也在这个模式下运行：`$env:PRISM_TEST_INTENT_MODE = 'llm_first'`，内存和 PostgreSQL 都通过。
+- 逐处改坏新代码 112 处，补充测试后都能发现。起初有 37 处没有测试能发现。
+- 与共同起点 `738da65` 逐条比较 `rules` 和 `hybrid`：37,668 次比较，没有一处不同，`hybrid` 发给模型的请求逐字节相同。
+- 用真实的本机模型走完验收流程（内存存储，自带的示例作品）：「最多 100 分钟」、「取消时长，其他照旧」只去掉上限，「如果我说喜欢第二部会怎么样？」没有写入，标记看过和撤销各一次，第二次撤销提示没有可以撤销的反馈。
+- 提示词只用 47 条自编的句子开发，没有打开过题目和参考答案。
+
+**没有验证**：真实用户的说法，与真实前端联调，多人同时使用模型，其他显卡上的速度。模型读错但没有明确矛盾的主题，程序发现不了。
+
+**顺带说明**：上一轮的 `5b1d60f`（单项条件的明确修改直接执行）没有写进本文，正式题目的混合模式成绩由 67 升到 72，搜索 32/60，反馈和追问都是 20/20。**已知的小问题，没有改**：`rules` 和 `hybrid` 在已经有 20 个主题时再加一个会返回 503，不会写入。
+
 ## Phase 3A：混合解析和澄清
 
 用法、流程、日志和限制见 [hybrid-intents.md](hybrid-intents.md)。**默认仍是 `rules`，但它与 `main` 不再相同：误写反馈和漏掉条件的搜索现在会追问（见下）。没有修改 v2 接口、`contracts/`、推荐算法、数据库和依赖。** 没有合并和部署。
@@ -455,7 +502,7 @@ python scripts\check_scope.py
 | `PRISM_CATALOG` | `bundled` | 设为 `postgres` 时使用审核过的数据库目录，要求引擎为 `domains`。组合见 [model-serving.md](model-serving.md#配置) |
 | `PRISM_STORAGE` | `memory` | 设为 `postgres` 时使用数据库，配置有误就拒绝启动 |
 | `PRISM_PERSONALIZATION` | `off` | 设为 `labels`、`labels_cold_start` 或 `semantic` 时，喜欢的作品影响排序。要求数据库目录，见 [personalization.md](personalization.md#开启) |
-| `PRISM_INTENT_MODE` | `rules` | 设为 `hybrid` 时，规则没有完全读懂的搜索再问本机的 Ollama。另有 `PRISM_INTENT_TIMEOUT_SECONDS` 和 `PRISM_INTENT_CONCURRENCY`，见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) |
+| `PRISM_INTENT_MODE` | `rules` | 设为 `hybrid` 时，规则没有完全读懂的搜索再问本机的 Ollama。设为 `llm_first` 时模型先读每条消息，见 [llm-first.md](llm-first.md)。另有 `PRISM_INTENT_TIMEOUT_SECONDS` 和 `PRISM_INTENT_CONCURRENCY`，见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) |
 | `PRISM_EMBEDDING_MODEL`、`PRISM_EMBEDDING_VERSION`、`PRISM_EMBEDDING_DIMENSION` | 无 | 上一项为 `semantic` 时必填，指明使用哪一套向量 |
 | `PRISM_DATABASE_URL` | 无 | 存储或目录为 `postgres` 时必填。含密码，不要写入代码或日志 |
 | `PRISM_SKIP_TTL_HOURS` | `24` | 跳过后隐藏多少小时，1 至 8760 的整数，其他值拒绝启动 |
@@ -525,7 +572,7 @@ HTTP 路由 main.py
 | `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py`，Phase 2.6B 新增 `tests/api/test_title_lookup.py` 和 `tests/integration/test_title_files.py`（片名查询和文件格式），Phase 3A 新增 `tests/agent/` 下的 `test_conditions.py`（不能筛选的条件、反馈加搜索）、`test_hybrid.py`、`test_evidence.py`、`test_local_model.py`、`fake_ollama.py`（假 Ollama）、离线评测 `evaluate_intents.py` 及其测试，以及 `tests/api/test_hybrid_chat.py` |
 | `tests/integration/wikidata/` | Phase 2.4B 新增：取数命令的测试，用自编条目和模拟接口，禁止连接外部地址 |
 | `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料）。Phase 2.4D 新增 `test_pg_import_plan.py`（按导入方案的命令走完全程）。Phase 2.5A 新增 `test_pg_strategies.py`（更换策略、重算快照）和 `test_pg_validation.py`（比较工具），接口的单元测试在 `tests/agent/test_strategies.py`，测试用的策略在 `tests/integration/ranking.py`。Phase 2.6B 新增 `test_pg_titles.py`（片名的导入、查询和删除） |
-| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 取数命令、Wikidata 转换程序的格式、产品指标提案、契约扩展提案、电影的中英文片名和混合解析 |
+| `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 取数命令、Wikidata 转换程序的格式、产品指标提案、契约扩展提案、电影的中英文片名、混合解析、模型先读和 Web BYOK 提案 |
 
 ## 测试结果
 
@@ -678,5 +725,5 @@ HTTP 路由 main.py
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
 4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，并已合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。类型词表已签核，Wikidata 的 `store` 和 `display` 已批准。接下来先定下导入方案里[还没有解决的几项](wikidata-import-plan.md#一开始之前)，再执行导入。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，并判断[结构化排序的几处异常](structured-ranking.md#发现的异常)。新的排序方法按[排序策略的接口](ranking-strategies.md#接口)接入，用[同一条命令](ranking-strategies.md#比较新旧策略)与现有的策略比较。
-6. 集成负责人用真实的 100 条分别评测 `rules` 和 `hybrid`，命令见[离线评测](hybrid-intents.md#离线评测)。根据结果决定是否默认启用混合解析。Gemini 仍未批准，不接入。
+6. 决定 `llm_first` 是否只作为可选开关给少数人试用，并准备一批没有参与过开发的新说法再评测。[现有 100 条](llm-first.md#结果2026-12-24)已经用作多轮回归。Gemini 仍未批准，不接入。
 7. 公开部署前加上限流和过期数据清理。
