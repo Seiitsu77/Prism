@@ -1,6 +1,6 @@
 # Phase 3A · 对话意图配对评测
 
-评分入口是 [dialog_eval.py](../../tests/ml/dialog_eval.py)，演练生成器是 [dialog_drill.py](../../tests/ml/dialog_drill.py)。均可在仓库根目录用 Python 3.10+ 标准库运行，无需启动应用、模型或数据库。本轮未获得两侧真实预测，**规则与混合策略的实际配对结果、Qwen 时延、调用比例和真实反馈误写均未测**。
+评分入口是 [dialog_eval.py](../../tests/ml/dialog_eval.py)，演练生成器是 [dialog_drill.py](../../tests/ml/dialog_drill.py)。均可在仓库根目录用 Python 3.10+ 标准库运行，无需启动应用、模型或数据库。已用 Claude 的规则模式和关闭模型的混合模式验证导出兼容性。**启用模型后的配对成绩、Qwen 时延、实际模型调用比例和数据库误写仍未测。**
 
 ## 集成时怎么用
 
@@ -23,16 +23,18 @@ $r.right.telemetry
 
 ### 输入示例
 
-每行是一个 UTF-8 JSON 对象。以下仅展示格式，计时和路由为可选字段。示例数字与模型无关。
+每行是一个 UTF-8 JSON 对象。以下仅展示格式，计时、路由和诊断码为可选字段。示例数字与模型无关。
 
 ```jsonl
-{"id":"P001","intent":{"kind":"search","themes":["科幻"],"max_minutes":90},"route":"rules","elapsed_ms":1.2}
-{"id":"P004","error":{"code":"synthetic_timeout"},"route":"model","elapsed_ms":500}
+{"id":"P001","intent":{"kind":"search","themes":["科幻"],"max_minutes":90},"route":"rules","reason":"complete","elapsed_ms":1.2}
+{"id":"P004","error":"ValidationError"}
+{"id":"P012","intent":{"kind":"clarify","question":"请再说明一下？"},"route":"fallback","reason":"busy","elapsed_ms":0.8}
 {"id":"P072","intent":{"kind":"feedback","action":"save","ordinal":-1}}
 {"id":"P081","intent":{"kind":"clarify","question":"是否保留现有列表？"}}
 ```
 
-- 每行必须有 id，另从 intent 和 error 中选一个，可附 route 和 elapsed_ms。错误原文无需满足意图结构，不在报告中重放。两个字段同时出现或同时缺失记 invalid_envelope。额外动作和超出定义的字段判错，不靠移除多余字段取得正确分数。
+- 每行必须有 id，另从 intent 和 error 中选一个，可附 route、reason 和 elapsed_ms。错误原文无需满足意图结构，不在报告中重放。两个字段同时出现或同时缺失记 invalid_envelope。额外动作和超出定义的字段判错，不靠移除多余字段取得正确分数。
+- `reason` 仅接受记录顶层的诊断码，格式为 `[a-z][a-z0-9_]*`，例如 complete、two_steps、accepted、busy。可省略。格式错误时指出文件和 ID 并停止。合法值只按 `route/reason` 汇总至 `telemetry.route_reasons`，不改变意图得分或写入风险，也不等同于评分器自己的失败归因。
 - `intent` 使用当前 v2 的 search / feedback / clarify / undo。搜索主题、排除列表缺失或 null 表示继承，空数组表示清空，非空代表替换，比较去重后的集合。avoid 仅接受基线的 13 个标准电影类型。长度须为正整数，不做字符串或布尔值转换。同频道自动保留未取消的上限，切换频道清除旧上限。携带另一频道的数值判错。遵循参考脚本，未明示频道且 drop_limit 指向另一频道也判错。严格小于两小时为 119 分钟，两小时以内为 120 分钟。
 - 反馈比较动作与当前三项列表的目标。序号要求 JSON 整数，从 1 起，负数从末尾算。使用标题时必须唯一命中，不能同时指定序号。频道不符、越界和目标歧义都不通过。澄清要求 1–300 字的 question，不评价措辞。此题库没有授权撤销的正例。
 - `wrong_write_proposals` 按失败 ID 去重计数。非反馈题中的反馈或撤销信号归入 unauthorized_write，反馈题上的错误写入提议归入 incorrect_feedback。结构检查也查找嵌套的反馈 / 撤销类型和动作字段，包括带多余动作的无效记录。仅描述动作的普通文本不触发。该信号用于保守筛查，不能证明后端执行了动作。`actual_database_miswrites` 保持 null。
@@ -42,8 +44,26 @@ $r.right.telemetry
 `groups` 按 ID 配对，方向为 left → right。每组的 n 包含错误行。both_correct、improved、regressed、both_wrong 四项互斥且合计为 n。两侧失败 ID、改善 ID、回退 ID 和共同失败 ID 均按题库顺序排列。failure_ids_by_reason 给出各侧失败归因。搜索语言按每组五题的固定顺序划分，前三题中文、第四题英文、第五题混合。另输出 20 个 group/ 子组。
 
 - 两侧分别以文件第一条记录作为首请求，first_id 标识该题，first_timed 为 0 或 1。其耗时缺失时 first_ms 为 null，不挪用下一条。后续有耗时的记录（含失败行）构成 warm_timed，P50 取中位数，P95 取升序第 ⌈0.95n⌉ 项。空样本为 null。乱序不改变配对得分，但若文件顺序不代表执行顺序，则不可据此解释冷启动。耗时为导出方提供的单次解析耗时，不能推断端到端延迟。
-- 路由按完整字符串匹配。默认 model、llm、ollama、qwen 表示尝试模型，rule、rules 表示未尝试。调用比例按请求计，单次请求内的重试不重复计数。model_calls / known_route 得到 call_rate_known。只有全部请求的路由可判定才提供 call_rate_all。未提供路由时调用次数与比例为 null。routes、missing_route 可用于检查覆盖情况。
-- 若集成方确认 fallback 代表尝试模型后回退，可在命令中追加 `--called model fallback --not-called rules`，两份列表会替换默认值，不能重叠。未明确的路由不擅自归类。
+
+### Claude 导出路由
+
+两侧的 `telemetry.routes` 提供次数，`telemetry.route_rates` 提供下表五种路由各占全部 n 行的比例。缺路由行（包括仅含 id、error 的记录）仍在分母，计入 missing_route，因此五项不一定合计为 100%。整份文件无路由时比例均为 null。
+
+| 路由 | 含义 | 模型提议证据 |
+|---|---|---|
+| rules | 规则直接处理 | 未调用 |
+| guard | 前置检查拦截并追问 | 未调用 |
+| model | 模型提议通过 | 有 |
+| rejected | 提议被拒或模型要求追问 | 有 |
+| fallback | 未得到可用结果 | 未知 |
+
+`model_proposals` 是 model 与 rejected 的数量之和。另提供 `accepted_given_proposal` 和 `rejected_given_proposal`，只以这两类的合计为分母。没有提议时两项为 null。路由描述处理过程，不能用来判断答题正误。
+
+默认 `model_calls` 仅统计 model 和 rejected，`known_route` 仅含能判别调用状态的请求。其比值为 `call_rate_known`。全部行都能判定时才提供 `call_rate_all`。fallback 可能来自 loading、busy、off 或超时，不据此推断实际推理次数。没有可判定请求时调用次数与比例留空。
+
+如需兼容其他导出器，`--called` 与 `--not-called` 可追加明确的路由别名，例如 `--called ollama qwen --not-called rule`。不能覆盖上述五类的定义，未声明的其他路由报错。
+
+**跨模块检查**使用 Claude 545bd0d 的 `tests.agent.evaluate_intents` 对冻结题库分别执行 rules 和 hybrid --without-model。后者 100 条全部读入，rules 45%、guard 27%、model 0%、rejected 0%、fallback 28%（均为 off）。规则与关闭模型的混合模式分别为 60/100 和 64/100。两份文件的 200 个判定均与参考脚本一致。这只验证无模型条件下的导出与评分，不能据此评估模型收益。
 
 ## 可复现的人工演练
 
@@ -74,4 +94,4 @@ P001 漏掉时长，P011 切到电影后仍带集数，P004 双方都显式声�
 
 ### 对照资料与未测项
 
-任务包 baseline.txt 在 44752c5 上记录了规则结果，搜索 22/60、明确反馈 20/20、澄清 18/20，合计 60/100。只有聚合值，无法据此重建逐题差异。待集成方提供同批规则与混合策略预测后，再检查建议门槛（搜索至少 42/60、反馈与澄清各 20/20），实际反馈误写为零须由独立端到端验证确认。五条一组的改写彼此相关，不能把本题库成绩外推到真实用户、推荐相关性或个性化效果。
+任务包 baseline.txt 在 44752c5 上记录了规则结果，搜索 22/60、明确反馈 20/20、澄清 18/20，合计 60/100。只有聚合值，无法据此重建逐题差异。待集成方提供同批规则与启用模型的混合策略预测后，再检查建议门槛（搜索至少 42/60、反馈与澄清各 20/20），实际反馈误写为零须由独立端到端验证确认。五条一组的改写彼此相关，不能把本题库成绩外推到真实用户、推荐相关性或个性化效果。

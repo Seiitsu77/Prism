@@ -157,6 +157,58 @@ class PairedReport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(ev.records(line, self.left))
 
+    def test_hybrid_export_diagnostics_do_not_change_scores(self):
+        # Claude emits route + reason for hybrid decisions and only route for rules.
+        codes = ([("model", "accepted")] * 25 + [("rules", "complete")] * 35
+                 + [("rules", "write")] * 20 + [("guard", "two_steps")] * 5
+                 + [("rejected", "asked")] * 5 + [("fallback", "busy"), ("fallback", "loading")] * 5)
+        rows = [dict(row, route=route, reason=reason, elapsed_ms=0.4)
+                for row, (route, reason) in zip(self.streams["perfect"], codes, strict=True)]
+        self.left = self.write("left", [dict(r, route="rules") for r in self.streams["perfect"]])
+        report = self.compare(rows)
+        self.assertEqual(report["groups"]["all"]["both_correct"], 100)
+        self.assertEqual(report["right"]["failure_ids_by_reason"], {})
+        self.assertEqual(report["left"]["telemetry"]["route_rates"]["rules"], 1)
+        t = report["right"]["telemetry"]
+        self.assertEqual(t["route_rates"], {"rules": .55, "guard": .05, "model": .25,
+                                            "rejected": .05, "fallback": .10})
+        self.assertEqual(t["route_reasons"]["fallback/loading"], 5)
+        self.assertEqual(t["route_reasons"]["rules/write"], 20)
+        self.assertEqual((t["known_route"], t["model_calls"], t["model_proposals"]), (90, 30, 30))
+        self.assertIsNone(t["call_rate_all"])
+        self.assertEqual((t["accepted_given_proposal"], t["rejected_given_proposal"]), (25 / 30, 5 / 30))
+        self.assertEqual(self.compare([dict(r, reason="other") for r in rows])["groups"], report["groups"])
+
+    def test_unknown_fields_errors_and_action_risk_stay_in_denominator(self):
+        rows = [dict(row, route="rules", reason="complete") for row in self.streams["perfect"]]
+        rows[0] = {"id": "P001", "error": "ValidationError"}
+        rows[1] = dict(rows[1], extra="unrecognized")
+        rows[2] = dict(rows[2], intent=dict(rows[2]["intent"], reason="complete"))
+        rows[3] = {"id": "P004", "reason": "timeout", "route": "fallback", "error": "timeout"}
+        rows[80] = dict(rows[80], reason="talk", action="save")
+        report = self.compare(rows)
+        self.assertEqual(report["groups"]["all"]["right_correct"], 95)
+        info = report["right"]
+        self.assertEqual(info["failure_ids_by_reason"]["declared_error"], ["P001", "P004"])
+        self.assertEqual(info["failure_ids_by_reason"]["extra_record_fields"], ["P002", "P081"])
+        self.assertEqual(info["failure_ids_by_reason"]["extra_intent_fields"], ["P003"])
+        self.assertEqual(info["write_proposal_ids"]["unauthorized_write"], ["P081"])
+        self.assertEqual(info["telemetry"]["missing_route"], 1)
+        self.assertEqual(info["telemetry"]["route_rates"]["rules"], 98 / 100)
+        self.assertEqual(info["telemetry"]["route_rates"]["fallback"], 1 / 100)
+        self.assertEqual(info["telemetry"]["model_calls"], 0)
+
+    def test_diagnostic_format(self):
+        rows = self.streams["perfect"]
+        for reason in (None, False, 42, [], {}, "", " ", "two steps", "talk\n", "a\x00b"):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "reason code"):
+                self.compare([dict(rows[0], reason=reason), *rows[1:]])
+        with self.assertRaisesRegex(ValueError, "unknown route"):
+            self.compare([dict(rows[0], route="unknown"), *rows[1:]])
+        t = self.compare(rows)["right"]["telemetry"]
+        self.assertTrue(all(rate is None for rate in t["route_rates"].values()))
+        self.assertIsNone(t["model_proposals"])
+
     def test_partial_telemetry_preserves_physical_first_row(self):
         rows = list(reversed(self.streams["perfect"]))
         rows[0] = dict(rows[0], route="rules")
@@ -172,10 +224,18 @@ class PairedReport(unittest.TestCase):
         self.assertIsNone(timing["call_rate_all"])
         rows = [dict(r, route="fallback") for r in rows]
         rows[0]["elapsed_ms"] = 900
-        timing = self.compare(rows, called=["fallback"])["right"]["telemetry"]
-        self.assertEqual((timing["first_ms"], timing["warm_p95_ms"], timing["call_rate_all"]), (900, 19, 1))
-        with self.assertRaises(ValueError):
-            self.compare(rows, called=["rule"])
+        timing = self.compare(rows)["right"]["telemetry"]
+        self.assertEqual((timing["first_ms"], timing["warm_p95_ms"]), (900, 19))
+        self.assertEqual(timing["route_rates"]["fallback"], 1)
+        self.assertEqual(timing["model_proposals"], 0)
+        self.assertIsNone(timing["accepted_given_proposal"])
+        self.assertIsNone(timing["call_rate_all"])
+        for options in (dict(called=["fallback"]), dict(not_called=["fallback"]),
+                        dict(called=["guard"]), dict(not_called=["rejected"])):
+            with self.assertRaises(ValueError):
+                self.compare(rows, **options)
+        alias = self.compare([dict(r, route="custom") for r in rows], called=["custom"])
+        self.assertEqual(alias["right"]["telemetry"]["call_rate_all"], 1)
         for value in (True, -1, "15"):
             with self.assertRaises(ValueError):
                 self.compare([dict(rows[0], elapsed_ms=value), *rows[1:]])

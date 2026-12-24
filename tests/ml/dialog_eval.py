@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -20,8 +21,11 @@ FIELDS = {
     "undo": {"kind", "action"},
     "clarify": {"kind", "question"},
 }
-CALLED = ("model", "llm", "ollama", "qwen")
-NOT_CALLED = ("rule", "rules")
+# A fallback may precede inference (e.g. loading or busy) or follow a timeout.
+CALLED = ("model", "rejected")
+NOT_CALLED = ("rules", "guard")
+ROUTES = (*NOT_CALLED, *CALLED, "fallback")
+REASON = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def distinct_fields(pairs):
@@ -58,7 +62,7 @@ def load_cases(path=CASES):
     return list(records(raw, path))
 
 
-def predictions(path, ids):
+def predictions(path, ids, routes=ROUTES):
     rows = {}
     for row in records(path.read_bytes(), path):
         key = row["id"]
@@ -70,8 +74,10 @@ def predictions(path, ids):
         if ms is not None and (type(ms) not in (int, float) or ms < 0 or not math.isfinite(ms)):
             raise ValueError(f"{path}: {key}: expected finite nonnegative elapsed_ms")
         route = row.get("route")
-        if route is not None and (not isinstance(route, str) or not route.strip()):
-            raise ValueError(f"{path}: {key}: expected nonempty route")
+        if route is not None and (not isinstance(route, str) or not route.strip() or route not in routes):
+            raise ValueError(f"{path}: {key}: unknown route")
+        if "reason" in row and (not isinstance(row["reason"], str) or not REASON.fullmatch(row["reason"])):
+            raise ValueError(f"{path}: {key}: expected a reason code")
         rows[key] = row
     if missing := ids - rows.keys():
         raise ValueError(f"{path}: missing ids {', '.join(sorted(missing))}")
@@ -179,7 +185,7 @@ class Outcome:
 def score(case, row):
     want = case["expected"]
     try:
-        if row.keys() - {"id", "intent", "error", "route", "elapsed_ms"}:
+        if row.keys() - {"id", "intent", "error", "route", "reason", "elapsed_ms"}:
             raise Invalid("extra_record_fields")
         if ("intent" in row) == ("error" in row):
             raise Invalid("invalid_envelope")
@@ -207,6 +213,11 @@ def telemetry(rows, called, not_called):
     first, *rest = rows.values()
     warm = sorted(row["elapsed_ms"] for row in rest if row.get("elapsed_ms") is not None)
     routes = Counter(row.get("route") for row in rows.values())
+    reasons = Counter(f"{row.get('route') or 'unrouted'}/{row['reason']}"
+                      for row in rows.values() if "reason" in row)
+    # The five shares use all prediction rows, including errors without routing metadata.
+    routed = len(rows) - routes[None]
+    proposals = routes["model"] + routes["rejected"]
     calls = sum(routes[r] for r in called)
     known = calls + sum(routes[r] for r in not_called)
     return {
@@ -214,7 +225,12 @@ def telemetry(rows, called, not_called):
         "first_timed": int(first.get("elapsed_ms") is not None), "warm_timed": len(warm),
         "warm_p50_ms": statistics.median(warm) if warm else None,
         "warm_p95_ms": warm[math.ceil(0.95 * len(warm)) - 1] if warm else None,
-        "routes": {r: n for r, n in routes.items() if r is not None},
+        "routes": {r: routes[r] for r in sorted({*ROUTES, *called, *not_called})},
+        "route_rates": {r: routes[r] / len(rows) if routed else None for r in ROUTES},
+        "route_reasons": dict(reasons),
+        "model_proposals": proposals if routed else None,
+        "accepted_given_proposal": routes["model"] / proposals if proposals else None,
+        "rejected_given_proposal": routes["rejected"] / proposals if proposals else None,
         "missing_route": routes[None], "known_route": known, "model_calls": calls if known else None,
         "call_rate_known": calls / known if known else None,
         "call_rate_all": calls / len(rows) if known == len(rows) else None,
@@ -248,13 +264,14 @@ def diagnostics(scores):
             "wrong_write_proposals": sum(map(len, risks.values())), "actual_database_miswrites": None}
 
 
-def compare(cases_path, left_path, right_path, *, called=CALLED, not_called=NOT_CALLED):
-    called, not_called = set(called), set(not_called)
-    if called & not_called:
-        raise ValueError("overlapping route definitions")
+def compare(cases_path, left_path, right_path, *, called=(), not_called=()):
+    called, not_called = set(CALLED).union(called), set(NOT_CALLED).union(not_called)
+    if called & not_called or "fallback" in (called | not_called):
+        raise ValueError("route definitions overlap or override a reserved route")
+    routes = called | not_called | {"fallback"}
     cases = load_cases(cases_path)
     ids = {c["id"] for c in cases}
-    left, right = (predictions(path, ids) for path in (left_path, right_path))
+    left, right = (predictions(path, ids, routes) for path in (left_path, right_path))
     buckets = defaultdict(list)
     for index, case in enumerate(cases):
         kind = case["expected"]["kind"]
@@ -272,7 +289,7 @@ def compare(cases_path, left_path, right_path, *, called=CALLED, not_called=NOT_
     a, b = evaluate(left), evaluate(right)
     return {
         "cases_sha256": FROZEN,
-        "route_mapping": {"called": sorted(called), "not_called": sorted(not_called)},
+        "route_mapping": {"called": sorted(called), "not_called": sorted(not_called), "unknown": ["fallback"]},
         "left": {**diagnostics(a), "telemetry": telemetry(left, called, not_called)},
         "right": {**diagnostics(b), "telemetry": telemetry(right, called, not_called)},
         "groups": {name: paired(keys, a, b) for name, keys in buckets.items()},
@@ -284,8 +301,8 @@ def main():
     parser.add_argument("--cases", type=Path, default=CASES)
     parser.add_argument("--left", type=Path, required=True, help="baseline predictions")
     parser.add_argument("--right", type=Path, required=True, help="candidate predictions")
-    parser.add_argument("--called", nargs="+", default=CALLED, help="route names with a model attempt")
-    parser.add_argument("--not-called", nargs="+", default=NOT_CALLED, help="route names without a model attempt")
+    parser.add_argument("--called", nargs="+", default=(), help="additional routes with confirmed model use")
+    parser.add_argument("--not-called", nargs="+", default=(), help="additional routes without model use")
     parser.add_argument("--output", type=Path, help="new JSON report, defaults to stdout")
     args = parser.parse_args()
     try:

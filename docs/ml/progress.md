@@ -1,3 +1,44 @@
+# Phase 3A · 兼容 Claude 的 Hybrid 诊断字段
+
+在 feature/recommendation 的 cef6444 复现了集成问题。给合成满分预测的每行增加 reason 后，100 条全部被判 extra_record_fields。修复后同一批正确意图随五种路由和原因码输入，100 条均判对。此项仅验证格式兼容。
+
+- `tests/ml/dialog_eval.py` 接受可选顶层 reason，按后端机器码格式校验并汇总，保留原有意图打分、未知字段判错与故障分母。按全部 ID 分别报告 rules、guard、model、rejected、fallback。fallback 不推断调用状态，禁止用路由参数将其整体计作实际推理。已取得提议的分母单列为 model + rejected。
+- `tests/ml/test_dialog_eval.py` 增加导出格式、异常诊断码、额外动作、故障行、路由比例和回退保护回归。[交接文档](phase3a_dialog_eval.md)更新输入示例与分母。题库 SHA-256 与冻结值一致，参考答案和评价门槛未改。
+- Claude 545bd0d 的实际导出器在合成题上得到 rules 60/100、hybrid --without-model 64/100。后者的 28 条 fallback/off 未计作推理，未出现 extra_record_fields。两份导出加四份人工演练，与外部参考评分逐题比对 600/600 一致。unittest 及发现各 15 项通过，pytest 15 项、40 个子测试通过。范围检查通过。无测试失败。导出文件留在本机忽略目录。
+- 未调用真实模型，未测启用模型后的 Hybrid 分数及数据库误写。集成方可用修复后的 CLI 直接重新评分原始两份预测，无须重新推理。无新增契约请求。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch origin
+$env:PYTHONIOENCODING = 'utf-8'
+python -B -S -m unittest -v tests.ml.test_dialog_eval
+python -B -S -m unittest discover -s tests/ml -p 'test_dialog*.py'
+& .\ml\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider tests/ml/test_dialog_eval.py
+$py=(Resolve-Path '.\ml\.venv\Scripts\python.exe').Path
+$cases=(Resolve-Path 'tests/ml/fixtures/cases.jsonl').Path
+$out=Join-Path $PWD 'tests/ml/.cache/phase3a-routes'
+[void][IO.Directory]::CreateDirectory($out)
+if((Test-Path "$out/rules.jsonl") -or (Test-Path "$out/no-model.jsonl")){throw 'Use a new output directory'}
+Push-Location -LiteralPath ../prism-claude
+try {
+    & $py -B -E -s -X utf8 -m tests.agent.evaluate_intents --cases $cases --out "$out/rules.jsonl" --mode rules
+    if($LASTEXITCODE){exit 1}
+    & $py -B -E -s -X utf8 -m tests.agent.evaluate_intents --cases $cases --out "$out/no-model.jsonl" --mode hybrid --without-model
+    if($LASTEXITCODE){exit 1}
+} finally {Pop-Location}
+python -B -S -m tests.ml.dialog_eval --cases $cases --left "$out/rules.jsonl" --right "$out/no-model.jsonl" --output "$out/report.json"
+if($LASTEXITCODE){exit 1}
+# 另四份人工预测沿用下节生成命令。使用参考脚本 --detail 按 ID 比对失败集合。
+$kit = '../Prism-3A/Prism-3A'
+foreach ($name in 'rules','no-model') {
+    & $py -B "$kit/evaluate.py" --detail --predictions "$out/$name.jsonl"
+}
+Get-FileHash tests/ml/fixtures/cases.jsonl
+python -B scripts/check_scope.py
+git diff --cached --check
+```
+
 # Phase 3A · 独立对话意图配对评测
 
 从干净的 feature/recommendation 执行 git fetch origin 和 git merge --ff-only origin/main，基线 44752c5 已是最新 main。仅修改 tests/ml 与 docs/ml。没有应用、共享契约、推荐逻辑或依赖变更。未访问真实目录和译名试验数据，无外部模型调用。
