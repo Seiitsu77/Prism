@@ -4,7 +4,7 @@ import time
 import pytest
 
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.rules import _HELPER_WORDS, RuleIntentParser, _number
+from app.agent.rules import _HELPER_WORDS, RuleIntentParser, number
 from app.schemas import make_filters
 
 ANIME = IntentContext(make_filters("anime", ["心理博弈"], 12), ("纸上迷宫",))
@@ -207,7 +207,7 @@ def test_theme_word_that_is_also_a_title_is_a_theme():
     ("半", 0.5), ("1.5", 1.5), ("二三十", None),
 ])
 def test_number(text, value):
-    assert _number(text) == value
+    assert number(text) == value
 
 
 def test_long_repetitive_messages_stay_cheap():

@@ -1,6 +1,6 @@
 # 推荐服务
 
-更新于 2026-12-23，分支 `feature/agent-backend`。
+更新于 2026-12-24，分支 `feature/agent-backend`。
 
 推荐可以来自 PostgreSQL 里**经过审核的作品目录**。排序仍由推荐模块的 `backend.domains.recommend_from` 完成，后端只负责准备候选、记录版本和处理故障。
 
@@ -14,6 +14,7 @@
 | `PRISM_CATALOG` | `bundled`：引擎自带的作品；`postgres`：审核过的目录 | `bundled` |
 | `PRISM_STORAGE` | `memory`、`postgres` | `memory` |
 | `PRISM_PERSONALIZATION` | `off`、`labels`、`labels_cold_start`、`structured`、`structured_mmr`、`semantic`，除 `off` 以外都要求数据库目录。见 [personalization.md](personalization.md#开启) | `off` |
+| `PRISM_INTENT_MODE` | `rules`、`hybrid`：规则没有完全读懂的搜索再问本机的 Ollama。超时和并发的设置见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) | `rules` |
 
 | 引擎 | 目录 | 会话 | 结果 |
 |---|---|---|---|

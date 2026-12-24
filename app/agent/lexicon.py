@@ -25,3 +25,12 @@ TITLE = "\ue000"
 
 SWITCH = re.compile(
     rf"(?:换(?!掉)|切换?|转|改(?!编))(?:成|到|为|看|个|部)?[^,。;!?换切转改]{{0,10}}?(?:{NAMED_DOMAIN})")
+
+
+def en(words: str) -> str:
+    """English words, also right next to Chinese ones, where \\b finds no boundary."""
+    return rf"(?<![a-z])(?:{words})(?![a-z])"
+
+
+# "Movies", "sci-fi movies", "really good stuff": what an adjective in front of it describes.
+ANY_WORK = r"(?:[a-z-]+ ){0,2}(?:movies?|films?|flicks?|anime|shows?|releases?|ones?|stuff|titles?|episodes?)"

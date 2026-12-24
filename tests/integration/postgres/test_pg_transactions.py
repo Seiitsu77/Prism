@@ -6,8 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import event as sa_event
 
+from app.agent.hybrid import HybridIntentParser
 from app.agent.rules import RuleIntentParser
 from app.engine.fake import FakeEngine
+from tests.agent.fake_ollama import FakeOllama, proposal
 
 
 def race(jobs):
@@ -187,3 +189,30 @@ def test_a_new_visitor_whose_request_fails_leaves_no_session(boot, browser, sql,
     assert helpers.error_code(api.chat("换成电影", state_version=5)) == (409, "STALE_STATE")
     assert helpers.error_code(api.feedback("save", "movie:demo:1", snapshot_id="s")) == (404, "SNAPSHOT_NOT_FOUND")
     assert sql("SELECT count(*) FROM sessions") == before
+
+
+def test_no_transaction_stays_open_while_ollama_answers(boot, browser, sql, helpers):
+    """The same with the hybrid parser, seen from the other end of the line, and a write that overtakes it."""
+    ollama, observed = FakeOllama(), []
+    ollama.says(proposal([("心理博弈", "烧脑")]))
+    ready = ollama.replies["/api/chat"]
+
+    def look(_):
+        observed.append((app.state.database.pool.checkedout(), sql(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND pid <> pg_backend_pid() AND (state <> 'idle' OR xact_start IS NOT NULL)")[0][0]))
+        if len(observed) == 2:
+            assert fast.feedback("save", "movie:demo:1").status_code == 200
+        return ready
+
+    ollama.replies["/api/chat"] = look
+    try:
+        app = boot(parser=HybridIntentParser(ollama.model()))
+        slow = browser(app)
+        assert slow.chat("来部烧脑的电影").json()["state_version"] == 1
+        fast = browser(boot(), slow)
+        assert helpers.error_code(slow.chat("来点烧脑的")) == (409, "STALE_STATE")
+        assert observed == [(0, 0), (0, 0)]
+        assert slow.session().json()["state_version"] == 2
+    finally:
+        ollama.close()

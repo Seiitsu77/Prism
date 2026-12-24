@@ -30,6 +30,12 @@ class Settings:
     embedding_model: str | None = None
     embedding_version: str | None = None
     embedding_dimension: int | None = None
+    # Who reads chat messages: only the fixed rules, or (`hybrid`) also the model in the Ollama on this computer
+    # for searches that the rules do not fully understand. docs/agent/hybrid-intents.md
+    intent_mode: str = "rules"
+    # The most that one message may wait for the model, in seconds, and how many may do so at once.
+    intent_timeout: float = 8.0
+    intent_concurrency: int = 1
     # Must be on wherever the site is served over HTTPS. Off by default for local HTTP.
     cookie_secure: bool = False
 
@@ -45,6 +51,9 @@ class Settings:
             embedding_model=env.get("PRISM_EMBEDDING_MODEL"),
             embedding_version=env.get("PRISM_EMBEDDING_VERSION"),
             embedding_dimension=_dimension("PRISM_EMBEDDING_DIMENSION", env.get("PRISM_EMBEDDING_DIMENSION")),
+            intent_mode=env.get("PRISM_INTENT_MODE", cls.intent_mode),
+            intent_timeout=_whole("PRISM_INTENT_TIMEOUT_SECONDS", env.get("PRISM_INTENT_TIMEOUT_SECONDS", "8"), 60),
+            intent_concurrency=_whole("PRISM_INTENT_CONCURRENCY", env.get("PRISM_INTENT_CONCURRENCY", "1"), 8),
             cookie_secure=env.get("PRISM_COOKIE_SECURE", "0") == "1",
         )
 
@@ -57,7 +66,8 @@ class Settings:
         for name, value, allowed in (("PRISM_ENGINE", self.engine, ("fake", "domains")),
                                      ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
                                      ("PRISM_CATALOG", self.catalog, ("bundled", "postgres")),
-                                     ("PRISM_PERSONALIZATION", self.personalization, PERSONALIZATION)):
+                                     ("PRISM_PERSONALIZATION", self.personalization, PERSONALIZATION),
+                                     ("PRISM_INTENT_MODE", self.intent_mode, ("rules", "hybrid"))):
             if value not in allowed:
                 raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
         if self.catalog == "postgres" and self.engine != "domains":
@@ -80,6 +90,12 @@ def _dimension(name: str, value: str | None) -> int | None:
         return None
     if not re.fullmatch(r"[1-9][0-9]{0,4}", value) or int(value) > 16000:
         raise ValueError(f"{name} must be a whole number from 1 to 16000")
+    return int(value)
+
+
+def _whole(name: str, value: str, most: int) -> int:
+    if not re.fullmatch(r"[1-9][0-9]?", value) or int(value) > most:
+        raise ValueError(f"{name} must be a whole number from 1 to {most}")
     return int(value)
 
 
