@@ -1,3 +1,46 @@
+# Phase 2.7A · 片名候选离线验证
+
+在干净的 feature/recommendation 从 8f8ed6b 快进至 5c9a279。按双层解压目录 `../Prism-27A/Prism-27A/` 中的 START.md、CODEX.md 和合成参考样例执行。[审计结果与复现命令](phase27a_titles.md)含两张覆盖表、模型状态、授权前提、冻结样本摘要、待审导出验证和下一步。
+
+- 新增 `ml/title_pilot/` 的 __init__.py、__main__.py、audit.py、cases.py、models.py、pipeline.py。复用 2.6B 标题校验与独占输出，分开真实聚合审计、合成试跑和人工审核。SQLite 只保存单进程实验进度、增量缓存及额度。无应用、数据库服务、排序或契约改动。新测试在 `tests/ml/test_title_pilot.py`，文档在 `docs/ml/phase27a_titles.md` 和本文件。
+- 5,000 个 v4 键与双语快照摘要一致。修正后大陆片名 1,000 部，余下 4,000 部中有五类中文线索之一的共 3,194 部。海报 149 部、普通图片 893 部、合计去重 925 部。图片可用性及版权待审。合成 200 条固定抽样及两条待审样例仅存本地，导出与 review-sample.json 逐项一致。
+- 初次检查 Ollama 未运行，list 自动启动服务。两个指定 Qwen 均 not_installed。两款 Gemini 均 cloud_disabled。未下载模型、读取密钥、调用模型或产生付费。store/display 以外的真实本地推理和外发需分别授权。无真实质量或耗时测量。后续先用已安装的指定 9B 做合成烟测，再检查前 20 条。无公共契约变更请求。
+- 任务包 8 项与新增标准库 17 项通过。研究环境最终 pytest 185 项通过、1,572 个子测试通过、5 项跳过，unittest 125 项中同样跳过 5 项。此环境缺少后端解析与应用适配依赖。改用项目现有 ml/.venv 运行顶层 pytest 125 项及 1,564 个子测试全部通过，unittest 125 项全部通过，补齐上述 5 项。两套结果重叠，不相加。范围检查通过。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch origin
+git merge --ff-only --quiet origin/main
+nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv
+$env:OLLAMA_HOST = '127.0.0.1:11434'
+$env:NO_PROXY = '127.0.0.1'
+ollama --version
+ollama list
+$ref = '../Prism-27A/Prism-27A'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:HF_HOME = "$PWD\ml\raw\hf"
+$env:OMP_NUM_THREADS = '1'
+& $py -B -S "$ref/pilot.py" check
+& $py -B -S "$ref/test_pilot.py"
+& $py -B -S "$ref/pilot.py" audit ..\prism-claude\data\catalog-5000.jsonl
+# 本轮 CLI 审计、冻结、四模型预检和内存替身比对命令见 phase27a_titles.md
+& $py -B -S -m unittest tests.ml.test_title_pilot
+& $py -B -m pytest -q -rs -p no:cacheprovider tests/ml
+& $py -B -m unittest discover -s tests/ml
+$py = '.\ml\.venv\Scripts\python.exe'
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q -p no:cacheprovider @($suite.FullName)
+& $py -m unittest discover -s tests/ml
+git fetch origin
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
 # Phase 2.6B · 电影双语展示
 
 从干净的 `feature/recommendation`、`22db88e` 执行 `git status -sb`、`git branch --show-current`、`git fetch origin`、`git merge --ff-only origin/main`，快进到 `555efb8`。任务包最初不在指定的单层路径，最终从 `../Prism-26B/Prism-26B/` 只读核对 START.md、codex_titles.py、sample.json 和相关样例校验规则。
