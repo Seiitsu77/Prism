@@ -1,3 +1,35 @@
+# Phase 3B · Anime V1 首轮离线验证
+
+在 feature/recommendation 从干净工作区快进到共同基线 738da657a932da2b952c1b7aa28caf124d1f25c6。只用自编数据。保留公开推荐、Movie Structured V2、默认目录及 Phase 3A 冻结资产。无依赖或 Python 兼容要求变更。
+
+- 新增 `backend/domains/anime.py`，复用已有硬过滤、标签 Jaccard、系列去重和冷启动散列。唯一挑战方案 anime-idf-1 基于全目录文档频率，当前有效喜欢按键去重，缺乏可区分证据时稳定探索。
+- 新增 `ml/anime_pilot.py` 和 `tests/ml/test_anime_pilot.py`，支持自编目录及 Bangumi 格式的只读诊断、证据追溯与两策略对照。新增 [接入与前五结果](phase3b_anime.md)、[真实来源准备](anime_sources.md)，更新本文件。
+- 11 个场景中每种策略共输出 48 项，四类违规均为零。交换池外奇幻和日常喜欢，榜首 a1 与 b1 随之切换。只有泛标签重合时，IDF 与空偏好逐项相同。归档适配样例 3 条，最多 12 集时 3 条未知，0 条超限，0 条可选。未放宽条件。
+- Python 3.13.15，旧基线通过，标准库新增 14 项通过。ML 顶层 pytest 163 项及 1,619 个子测试通过，unittest 发现 163 项通过。文档示例在临时目录验证通过，PYTHONHASHSEED 取 1 和 97 的 demo 输出逐字节相同。范围和空白检查通过。无测试失败。
+- 90% 泛标签阈值未经真实用户验证，小目录和稀有噪声有风险。未运行封存研究实验，未接入服务、采集真实目录、调用模型或验证真实偏好效果。无公共契约变更请求。下轮由 Claude 决定如何向策略提供完整批准快照，由产品方决定最小字段授权审查和可靠集数来源。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch origin
+git rev-parse origin/main
+git merge --ff-only --quiet origin/main
+$env:PYTHONIOENCODING = 'utf-8'
+python -B -S '../Prism-3B/Prism-3B/check_taste.py'
+python -B -S -m ml.anime_pilot demo
+python -B -S -m unittest discover -s tests/ml -p 'test_anime*.py'
+$py = '.\ml\.venv\Scripts\python.exe'
+$suite = Get-ChildItem tests/ml -File -Filter 'test_*.py'
+& $py -B -m pytest -q -p no:cacheprovider @($suite.FullName)
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& $py -B -m unittest discover -s tests/ml
+python scripts/check_scope.py
+git diff --check
+git status --short
+git diff --cached --stat
+git diff --cached --check
+```
+
 # Phase 3A · 兼容 Claude 的 Hybrid 诊断字段
 
 在 feature/recommendation 的 cef6444 复现了集成问题。给合成满分预测的每行增加 reason 后，100 条全部被判 extra_record_fields。修复后同一批正确意图随五种路由和原因码输入，100 条均判对。此项仅验证格式兼容。
