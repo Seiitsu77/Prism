@@ -40,7 +40,20 @@ class _Totals:
         return counts | rates
 
 
-_totals = _Totals()
+class _Routes:
+    """Since this process started, too. Apart from the others, which only count requests for a list."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts = dict.fromkeys(("rules", "guard", "model", "rejected", "fallback"), 0)
+
+    def count(self, route: str) -> dict[str, int]:
+        with self._lock:
+            self._counts[route] += 1
+            return dict(self._counts)
+
+
+_totals, _routes = _Totals(), _Routes()
 
 
 def totals() -> dict[str, Any]:
@@ -62,7 +75,7 @@ def request(route: str) -> Iterator[None]:
     finally:
         _request.reset(outer)
         if "domain" in fields:  # Set as soon as the engine is asked.
-            total = _milliseconds(start)
+            total = milliseconds(start)
             empty = fields.get("returned") == 0 and not failed
             ranked = ["fallbacks" if fields["fallback"] else "as_configured"] if "strategy" in fields else []
             _write("recommendation", route=route, outcome=outcome, total_ms=total, **fields, empty=empty,
@@ -83,14 +96,19 @@ def timed(name: str) -> Iterator[None]:
         yield
     finally:
         if (current := _request.get()) is not None:
-            current[name] = round(current.get(name, 0) + _milliseconds(start), 3)
+            current[name] = round(current.get(name, 0) + milliseconds(start), 3)
 
 
 def count_database_failure() -> None:
     _write("database_failure", totals=_totals.add("database_failures"))
 
 
-def _milliseconds(start: float) -> float:
+def intent(route: str, reason: str, kind: str, total_ms: float, model_ms: float | None) -> None:
+    """How the hybrid parser came to its answer. All names are from fixed sets, and what was said is not in here."""
+    _write("intent", route=route, reason=reason, kind=kind, total_ms=total_ms, model_ms=model_ms, totals=_routes.count(route))
+
+
+def milliseconds(start: float) -> float:
     return round((perf_counter() - start) * 1000, 3)
 
 

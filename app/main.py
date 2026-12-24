@@ -52,6 +52,16 @@ def random_id(kind: str) -> str:
     return f"{kind}_{secrets.token_urlsafe(16)}"
 
 
+def make_parser(settings: Settings) -> IntentParser:
+    if settings.intent_mode == "rules":
+        return RuleIntentParser()
+    from app.agent.hybrid import HybridIntentParser
+    from app.agent.local_model import MODEL, LocalModel
+    logger.info("Prism intents: hybrid, %s in the local Ollama, at most %s s and %s at once",
+                MODEL, settings.intent_timeout, settings.intent_concurrency)
+    return HybridIntentParser(LocalModel(settings.intent_timeout, settings.intent_concurrency))
+
+
 def create_app(settings: Settings | None = None, *, engine: RecommendFn | None = None,
                parser: IntentParser | None = None, store: SessionStore | None = None,
                strategy: Strategy | None = None, new_id: Callable[[str], str] = random_id,
@@ -97,7 +107,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None,
                             over_catalog=catalog is not None and not engine)
     toolbox = Toolbox(adapter, exclusions)
-    service = PrismService(sessions, Agent(parser or RuleIntentParser(), toolbox, new_id), toolbox, new_id)
+    parser = parser or make_parser(settings)
+    service = PrismService(sessions, Agent(parser, toolbox, new_id), toolbox, new_id)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
                 settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
 

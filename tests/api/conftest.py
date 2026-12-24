@@ -6,6 +6,9 @@ With that catalogue, PRISM_TEST_PERSONALIZATION=labels turns on personalisation 
 
 `structured` and `structured_mmr` do not know quality values, which put the example films in order. So
 there the first one gets a year, which the cold start prefers to none, and its score is its place.
+
+PRISM_TEST_INTENT_MODE=hybrid reads messages with the hybrid parser and a model that never answers. Whatever
+people say here in plain words has to work without it.
 """
 import itertools
 import json
@@ -78,6 +81,7 @@ def error_code(response):
 STORAGE, CATALOG = os.environ.get("PRISM_TEST_STORAGE", "memory"), os.environ.get("PRISM_TEST_CATALOG", "bundled")
 PERSONALIZATION = os.environ.get("PRISM_TEST_PERSONALIZATION", "off")
 UNRATED = PERSONALIZATION.startswith("structured")
+INTENT_MODE = os.environ.get("PRISM_TEST_INTENT_MODE", "rules")
 
 
 def contract(response):
@@ -85,6 +89,12 @@ def contract(response):
     if not UNRATED or response["filters"]["domain"] != "movie":
         return response
     return {**response, "items": [{**item, "score": 1 / place} for place, item in enumerate(response["items"], 1)]}
+
+
+class NoModel:
+    def propose(self, message):
+        from app.agent.local_model import Unavailable
+        raise Unavailable("unreachable")
 
 
 @pytest.fixture(scope="session")
@@ -125,6 +135,9 @@ def make_app(store, database):
                             database_url=database.url.render_as_string(hide_password=False))
 
     def build(**overrides):
+        if INTENT_MODE == "hybrid":
+            from app.agent.hybrid import HybridIntentParser
+            overrides.setdefault("parser", HybridIntentParser(NoModel()))
         apps.append(create_app(settings, store=store, **overrides))
         return apps[-1]
 

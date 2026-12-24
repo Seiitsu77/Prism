@@ -8,7 +8,8 @@ from app.agent import replies
 from app.agent.genres import _SYNONYMS, MOVIE_GENRES
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lexicon import MARKS, THEMES
-from app.agent.rules import WHICH_GENRE, RuleIntentParser
+from app.agent.questions import WHICH_GENRE
+from app.agent.rules import RuleIntentParser
 from app.engine import EngineAdapter
 from app.schemas import make_filters
 

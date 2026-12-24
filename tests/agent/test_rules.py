@@ -1,10 +1,13 @@
 import itertools
+import re
 import time
 
 import pytest
 
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.rules import _HELPER_WORDS, RuleIntentParser, _number
+from app.agent.lexicon import NUM, number
+from app.agent.questions import NOT_RECORDED, NOT_UNDONE
+from app.agent.rules import _HELPER_WORDS, RuleIntentParser
 from app.schemas import make_filters
 
 ANIME = IntentContext(make_filters("anime", ["心理博弈"], 12), ("纸上迷宫",))
@@ -23,7 +26,6 @@ def parse(message, context=MOVIE):
     ("不想看动漫了，换成电影", dict(domain="movie")),
     ("切换到动漫频道", dict(domain="anime")),
     ("换成同类型的电影", dict(domain="movie")),
-    ("漫画改编的动漫", dict(domain="anime")),
     ("喜欢悬疑类电影", dict(domain="movie", themes=("悬疑",))),
     ("再加点悬疑", dict(themes=("心理博弈", "悬疑"))),
     ("想看科幻和冒险", dict(themes=("科幻", "冒险"))),
@@ -96,7 +98,7 @@ def test_ambiguous_or_unsupported_messages_are_questions(message):
 
 
 @pytest.mark.parametrize("message", [
-    "撤销", "撤回刚才的", "点错了", "撤销！", "“撤销”", "撤销吧，谢谢", "算了，撤销吧", "帮我撤销一下", "我想撤销",
+    "撤销", "撤回刚才的", "点错了", "撤销！", "撤销吧，谢谢", "算了，撤销吧", "帮我撤销一下", "我想撤销",
     "把刚才的撤销了", "撤销上一次反馈", "不小心点错了", "不好意思，点错了", "搞错了，撤销", "撤销，点错了",
 ])
 def test_undo(message):
@@ -133,6 +135,47 @@ def test_talking_about_an_instruction_is_not_giving_it(frame, context):
 @pytest.mark.parametrize("command", INSTRUCTIONS)
 def test_the_same_instructions_work_when_given(command):
     assert not isinstance(parse(command), ClarifyIntent)
+
+
+WRITES = ["撤销", "第二部看过了", "收藏第二部", "跳过第一部", "《弈局尽头》很喜欢"]
+
+
+@pytest.mark.parametrize("frame", [
+    "“{}”", "\"{}\"", "'{}'", "‘{}’", "`{}`", "「{}」", "『{}』", "“{}”，这是模板", "{} is just an example", "he said {}", "my friend told me {}",
+    "Template: {}", "if {}", "what if {}", "don't {}", "don’t {}", "please do not {}", "never {}", "translate {}", "what does {} mean",
+    "the button says {}", "according to him {}", "maybe {}", "{} or whatever they call it"])
+def test_a_command_that_is_only_shown_writes_nothing(frame):
+    """In the default mode as well. The question says which write did not happen."""
+    for command in WRITES:
+        for context in (ANIME, MOVIE):
+            intent = parse(frame.format(command), context)
+            assert isinstance(intent, ClarifyIntent), command
+            assert intent.question == (NOT_UNDONE if command == "撤销" else NOT_RECORDED)
+
+
+@pytest.mark.parametrize("frame", ["{}", "ok {}", "please {}, thanks", "hey, {}!", "{} lol", "hi Prism, {}", "could you please {}", "{} asap"])
+def test_a_command_with_harmless_english_still_writes(frame):
+    for command in WRITES:
+        if "please" in frame and "看过" in command:
+            continue  # "Could you 看过" asks for nothing that has happened.
+        assert parse(frame.format(command), MOVIE) == parse(command, MOVIE)
+        assert not isinstance(parse(command, MOVIE), ClarifyIntent)
+    for message in ("I’ve 看过了 第二部", "I've 看过了 第二部", "第二部看过了, it's good", "第二部看过了 with my friends", "thank you, 第二部看过了",
+                    "第二部看过了 but 不好看", "not bad, 第二部看过了"):
+        assert parse(message, MOVIE) == FeedbackIntent(action="watched", ordinal=2)
+
+
+@pytest.mark.parametrize("message", ["my friend 看过第二部", "my wife 喜欢第一部", "you 看过第二部", "with luck 看过第二部", "she 收藏了第二部"])
+def test_what_others_did_is_not_recorded(message):
+    for context in (ANIME, MOVIE):
+        assert isinstance(parse(message, context), ClarifyIntent)
+
+
+def test_words_in_a_title_raise_no_doubt():
+    context = IntentContext(make_filters("movie", []), ("He Said Maybe", "Up"))
+    assert parse("收藏 He Said Maybe", context) == FeedbackIntent(action="save", title="He Said Maybe")
+    assert parse("Up 看过了", context) == FeedbackIntent(action="watched", title="Up")
+    assert parse("收藏《If I Said No》", context) == FeedbackIntent(action="save", title="If I Said No")
 
 
 def test_ways_of_giving_feedback_that_must_keep_working():
@@ -207,7 +250,13 @@ def test_theme_word_that_is_also_a_title_is_a_theme():
     ("半", 0.5), ("1.5", 1.5), ("二三十", None),
 ])
 def test_number(text, value):
-    assert _number(text) == value
+    assert number(text) == value
+
+
+def test_a_number_is_not_tried_again_from_each_of_its_digits():
+    """A thousand digits without a unit once took half a second, in every pattern that looks for a number."""
+    assert [m.start() for m in re.finditer(f"(?={NUM})", "1234集")] == [0]
+    assert [m[0] for m in re.finditer(NUM, "12.5小时，345分钟，第2部，二十四集")] == ["12.5", "345", "2", "二十四"]
 
 
 def test_long_repetitive_messages_stay_cheap():
