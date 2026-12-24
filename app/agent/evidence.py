@@ -10,6 +10,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.agent import genres
+from app.agent.doubt import one_spelling
 from app.agent.lengths import without_lengths
 from app.agent.lexicon import ANY_WORK, DOMAIN_WORDS, MARKS, THEME, THEMES, TITLE, en
 from app.agent.rules import CHAT, ITEM, KEEP_THEME, SEARCH_FILLER
@@ -27,8 +28,7 @@ def prepare(message: str, titles: tuple[str, ...]) -> str:
             text = text.replace(title, TITLE)
         elif len(title) > 5:
             text = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", TITLE, text)
-    # One way to write "not", so that "don't go over" and "no horror" need no patterns of their own.
-    return re.sub(r"(?<=[a-z])n't(?![a-z])|(?<=\bdo)nt(?![a-z])", " not", text.casefold())
+    return one_spelling(text)
 
 
 # --- Conditions that nothing in the contract can express ---------------------------------------------------------

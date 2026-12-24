@@ -27,6 +27,17 @@ SWITCH = re.compile(
     rf"(?:换(?!掉)|切换?|转|改(?!编))(?:成|到|为|看|个|部)?[^,。;!?换切转改]{{0,10}}?(?:{NAMED_DOMAIN})")
 
 
+# Feedback, and taking it back.
+ACTIONS = {
+    "watched": re.compile(r"(?:看过|看完|已看)(?!的)|(?<![不想])看了(?!看|一下|一半|一点|一些|几)"),
+    "save": re.compile(r"收藏|存一下|存起来|稍后看|加入片单"),
+    "like": re.compile(r"喜欢|爱看|点赞"),
+    "skip": re.compile(r"跳过|略过|(?<!要)不想看|(?<!要)不看|不感兴趣|没兴趣"),
+}
+UNWATCHED = re.compile(r"(?:没有?|未)看")
+UNDO = re.compile(r"撤[销消回]|[标点按]错")
+
+
 def en(words: str) -> str:
     """English words, also right next to Chinese ones, where \\b finds no boundary."""
     return rf"(?<![a-z])(?:{words})(?![a-z])"

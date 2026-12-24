@@ -1,7 +1,7 @@
 """What the hybrid parser takes a message to say for certain. All sentences are made up."""
 import pytest
 
-from app.agent import evidence, instruction
+from app.agent import doubt, evidence, instruction
 from app.agent.evidence import AGAINST, EITHER, FOR
 from app.agent.lengths import Length, freed, is_vague_length, lengths, without_lengths
 
@@ -206,15 +206,18 @@ def test_words_about_a_work_on_screen(message, about):
 
 @pytest.mark.parametrize("message", [
     "if I said 收藏第二部", "he said 收藏第二部", "Template: 收藏第二部", "“收藏第二部”，这是模板", "don't 收藏第二部", "收藏第二部 maybe", "收藏第二部 or whatever they call it",
-    "please do not 收藏第二部", "translate 收藏第二部", "收藏第二部 is what the button does",
+    "please do not 收藏第二部", "translate 收藏第二部", "收藏第二部 is what the button does", "don’t 收藏第二部", "`收藏第二部`", "'收藏第二部'", "「撤销」",
+    "my friends want to 收藏第二部", "according to him 收藏第二部", "I want to 看完第二部", "看完第二部 tonight", "can you 看完第二部", "nah 收藏第二部",
 ])
 def test_a_write_that_may_be_none(message):
-    assert instruction.is_doubtful_write(read(message))
+    assert doubt.is_doubtful_write(read(message))
 
 
-@pytest.mark.parametrize("message", ["收藏第二部", "第二部看过了 nice", "please 收藏第二部, thanks", "OK 撤销", "收藏第二部，谢谢", "I already 看过了 第二部 last week"])
+@pytest.mark.parametrize("message", ["收藏第二部", "第二部看过了 nice", "please 收藏第二部, thanks", "OK 撤销", "收藏第二部，谢谢", "I already 看过了 第二部 last week",
+    "could you please 收藏第二部", "I want to 收藏第二部", "I'd like to 跳过第二部", "收藏第二部 for later", "收藏第二部 tonight", "help me 收藏第二部 right now",
+    "第二部看过了 omg", "第二部看过了, best movie ever", "thank you so much, 收藏第二部", "hi Prism, 撤销", "“第二部”收藏"])
 def test_a_write_beyond_doubt(message):
-    assert not instruction.is_doubtful_write(read(message))
+    assert not doubt.is_doubtful_write(read(message))
 
 
 @pytest.mark.parametrize(("message", "more"), [

@@ -15,6 +15,7 @@ from typing import Protocol
 
 from app import telemetry
 from app.agent import evidence, genres, instruction
+from app.agent.doubt import is_doubtful_write
 from app.agent.evidence import AGAINST, FOR
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lengths import freed as freed_in
@@ -98,7 +99,7 @@ class HybridIntentParser:
     def decide(self, message: str, context: IntentContext) -> Decision:
         message, waived = evidence.without_waived(message)
         text = evidence.prepare(message, context.titles)
-        proposed = self._rules.parse(message, context)
+        proposed = self._rules.read(message, context)
         try:
             if isinstance(proposed, (FeedbackIntent, UndoIntent)):
                 _check_write(text, proposed)
@@ -163,7 +164,7 @@ def _plain(text: str, context: IntentContext) -> Proposal | None:
 
 def _check_write(text: str, intent: FeedbackIntent | UndoIntent) -> None:
     """The rules leave out clauses that they do not know. Next to a write, those have to be harmless."""
-    if instruction.is_doubtful_write(text):
+    if is_doubtful_write(text):
         raise _Doubt("talk", NOT_UNDONE if isinstance(intent, UndoIntent) else NOT_RECORDED)
     if instruction.wants_more_than_feedback(text):
         raise _Doubt("two_steps", TWO_STEPS)

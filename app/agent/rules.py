@@ -17,8 +17,9 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.agent import genres, mood
+from app.agent.doubt import is_doubtful_write, one_spelling
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.lexicon import DOMAIN, MARKS, NAMED_DOMAIN, NUM, SWITCH, THEME, THEMES, TITLE
+from app.agent.lexicon import ACTIONS, DOMAIN, MARKS, NAMED_DOMAIN, NUM, SWITCH, THEME, THEMES, TITLE, UNDO, UNWATCHED
 from app.schemas import LIMIT_FIELD
 
 HELP = "我可以按频道、主题和长度推荐，也能记录反馈。比如“换成电影，两小时以内”或“第二个看过了”。"
@@ -38,14 +39,6 @@ WHICH_TO_AVOID = f"目前可以排除这些电影类型：{'、'.join(genres.MOV
 _MENTION = re.compile(NAMED_DOMAIN)
 
 # Actions
-ACTIONS = {
-    "watched": re.compile(r"(?:看过|看完|已看)(?!的)|(?<![不想])看了(?!看|一下|一半|一点|一些|几)"),
-    "save": re.compile(r"收藏|存一下|存起来|稍后看|加入片单"),
-    "like": re.compile(r"喜欢|爱看|点赞"),
-    "skip": re.compile(r"跳过|略过|(?<!要)不想看|(?<!要)不看|不感兴趣|没兴趣"),
-}
-UNWATCHED = re.compile(r"(?:没有?|未)看")
-UNDO = re.compile(r"撤[销消回]|[标点按]错")
 # "刚才撤销了" and "撤销的操作" report an undo. "把刚才的撤销了" asks for one.
 _ALREADY_UNDONE = re.compile(r"撤[销消回]的|^(?!.*[把将]).*撤[销消回]了(?!吧)")
 _MARKING = re.compile(r"标|记|设")
@@ -160,6 +153,13 @@ class _Reference:
 
 class RuleIntentParser:
     def parse(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
+        intent = self.read(message, context)
+        if isinstance(intent, (FeedbackIntent, UndoIntent)) and is_doubtful_write(one_spelling(_prepare(message, context)[1])):
+            return ClarifyIntent(question=NOT_UNDONE if isinstance(intent, UndoIntent) else NOT_RECORDED)
+        return intent
+
+    def read(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
+        """What the Chinese in it says. "he said 收藏第二部" and a command in quotation marks look like feedback here."""
         try:
             on_movies = context.filters.domain == "movie"
             titles, text = _prepare(message, context)

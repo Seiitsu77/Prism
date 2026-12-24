@@ -12,18 +12,18 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 ## Phase 3A：混合解析和澄清
 
-用法、流程、日志和限制见 [hybrid-intents.md](hybrid-intents.md)。**默认仍是 `rules`，行为与 `main` 逐字相同。没有修改 v2 接口、`contracts/`、数据库和依赖。** 没有合并和部署。
+用法、流程、日志和限制见 [hybrid-intents.md](hybrid-intents.md)。**默认仍是 `rules`，搜索与 `main` 相同，只修了误写反馈（见下）。没有修改 v2 接口、`contracts/`、数据库和依赖。** 没有合并和部署。
 
 - **`PRISM_INTENT_MODE=hybrid`**：规则读懂的反馈、撤销和搜索照旧直接执行，没有完全读懂的搜索才问本机 Ollama 的 `qwen3.5:9b`。地址和模型固定，拒绝远程模型和重定向，不下载。
 - **模型只提议搜索或追问**，主题、引用的原话、频道、单位、数字、否定和上下限都由程序核对，不符就追问，会话不变。
 - **不能筛选的要求会说明**：年份、评分、国家、人物、最低片长等。“不限年份”这类取消限制不受影响。
-- **引号、模板、转述、假设和英文否定都不会写入反馈。**
+- **引号、模板、转述、假设和英文否定都不会写入反馈，默认的 `rules` 模式也一样。** 后者由产品负责人在 2026-12-24 决定，两种模式共用 `app/agent/doubt.py`。以前会执行的 `he said 收藏第二部`、`“收藏第二部”` 和加引号的 `“撤销”` 现在会追问，[代价见说明](hybrid-intents.md#默认的-rules-模式)。
 - **总超时和并发可以配置**，等待期间没有锁和数据库事务。模型不可用时只执行完整确定的规则结果，否则追问。
 - **离线评测入口** `python -m tests.agent.evaluate_intents`，支持 `rules` 和 `hybrid`。
 
 **请集成负责人处理**：真实 100 条还没有跑。命令见[离线评测](hybrid-intents.md#离线评测)，两种模式各跑一次。没有打开过题目、参考答案和评分脚本。
 
-**请产品负责人看**：`rules` 模式按要求没有改动，所以[已知的误写和漏读](hybrid-intents.md#默认的-rules-模式保持原样)仍在，例如 `he said 收藏第二部` 会真的收藏。混合模式已挡住。
+**默认模式还有的问题**：[搜索仍可能只读懂一部分就执行](hybrid-intents.md#默认的-rules-模式)，例如“国产科幻电影”只看科幻。混合模式会说明或追问。`main` 上 `rules` 的旧评测成绩不包含这次修复，需要重跑。
 
 **没有验证**：正式题目的成绩，真实用户的说法，与真实前端联调，其他显卡上的速度，多人同时使用模型。
 
@@ -31,7 +31,8 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 - 模型部分全部用假 Ollama 测试，包括重定向、远程模型、缺少模型、未加载、超时、逐字节的慢回答、超大和格式错误的回答、多余或重复的字段。普通测试不调用真实模型。
 - 现有的整套 API 测试在混合模式下也运行，模型设为不可用：`$env:PRISM_TEST_INTENT_MODE = 'hybrid'`。
-- `rules` 模式与 `origin/main`（`44752c5`）逐条比较：测试里出现的 5,124 条文字，每条三种上下文，结果相同。
+- `rules` 模式与 `origin/main`（`44752c5`）逐条比较：测试里出现的 5,166 条文字，每条三种上下文。搜索和追问全部相同，只有 10 条引号、转述、假设或带有其他要求的说法从写入变成追问。另把 6 条反馈和撤销放进 71 种中英文说法里比较，也只有这一种变化。
+- 逐处改坏误写检查 17 处，测试都能发现。
 - 在 PostgreSQL 上从假 Ollama 一侧观察，等待期间没有连接和事务。等待中另一个请求先写入时，迟到的回答返回 409。
 - 逐处改坏新代码 167 处，补充测试后除一处多余的参数（已删除）外都能发现。
 - 用真实的本机模型按[文档](hybrid-intents.md#启用和关闭)启动过一次，使用内存存储和自带的示例作品，走完了从番剧换到电影、假设的说法、年份限制、收藏和撤销，结果与预期一致。
@@ -513,7 +514,7 @@ HTTP 路由 main.py
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0007` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
-| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法）。Phase 3A 新增 `hybrid.py`（混合解析）、`local_model.py`（本机 Ollama）、`evidence.py`（原话里确定的主题、频道和不支持的要求）、`lengths.py`（长度和上下限）和 `instruction.py`（是指令还是谈论） |
+| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法）。Phase 3A 新增 `doubt.py`（写入前的检查，两种模式共用）、`hybrid.py`（混合解析）、`local_model.py`（本机 Ollama）、`evidence.py`（原话里确定的主题、频道和不支持的要求）、`lengths.py`（长度和上下限）和 `instruction.py`（是指令还是谈论） |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
 | `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py`，Phase 2.6B 新增 `tests/api/test_title_lookup.py` 和 `tests/integration/test_title_files.py`（片名查询和文件格式），Phase 3A 新增 `tests/agent/` 下的 `test_hybrid.py`、`test_evidence.py`、`test_local_model.py`、`fake_ollama.py`（假 Ollama）、离线评测 `evaluate_intents.py` 及其测试，以及 `tests/api/test_hybrid_chat.py` |
@@ -525,17 +526,17 @@ HTTP 路由 main.py
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 1208 通过 | 1208 通过 |
-| API，内存存储 `tests/api` | 232 通过 | 232 通过 |
-| API，PostgreSQL 会话（同一套测试） | 232 通过 | 232 通过 |
-| API，PostgreSQL 目录（同一套测试） | 232 通过 | 232 通过 |
-| API，会话和目录都用 PostgreSQL | 232 通过 | 232 通过 |
-| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 232 通过 | 232 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=labels_cold_start` | 232 通过 | 232 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=structured` | 232 通过 | 232 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=structured_mmr` | 232 通过 | 232 通过 |
-| API，内存存储，混合解析且模型不可用（`PRISM_TEST_INTENT_MODE=hybrid`） | 232 通过 | 232 通过 |
-| API，会话和目录都用 PostgreSQL，混合解析且模型不可用 | 232 通过 | 232 通过 |
+| 单元测试 `tests/agent` | 1266 通过 | 1266 通过 |
+| API，内存存储 `tests/api` | 246 通过 | 246 通过 |
+| API，PostgreSQL 会话（同一套测试） | 246 通过 | 246 通过 |
+| API，PostgreSQL 目录（同一套测试） | 246 通过 | 246 通过 |
+| API，会话和目录都用 PostgreSQL | 246 通过 | 246 通过 |
+| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 246 通过 | 246 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=labels_cold_start` | 246 通过 | 246 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=structured` | 246 通过 | 246 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=structured_mmr` | 246 通过 | 246 通过 |
+| API，内存存储，混合解析且模型不可用（`PRISM_TEST_INTENT_MODE=hybrid`） | 246 通过 | 246 通过 |
+| API，会话和目录都用 PostgreSQL，混合解析且模型不可用 | 246 通过 | 246 通过 |
 | 数据库专项 `tests/integration/postgres` | 569 通过 | 569 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 252 通过，1 失败，见下 |
 | 接收转换结果的检查 `tests/integration/test_converted_files.py` | 34 通过 | 34 通过 |

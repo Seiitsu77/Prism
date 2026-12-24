@@ -26,6 +26,12 @@ SEARCH = [
     "第二部电影好看吗？", "第二部电影不错", "第二部电影讲的什么", "这部电影评分多少", "为什么推荐第二部电影", "推荐的依据是什么",
 ]
 
+# Quoted, reported or supposed, with or without English around it.
+SHOWN = [
+    "“收藏第二部”", "“撤销”", "`撤销`", "“第二部看过了”，这是模板", "Template: 收藏第二部", "he said 收藏第二部", "my friend told me 第二部看过了",
+    "if I said 收藏第二部", "what if I 撤销", "don't 撤销", "please do not 收藏第二部", "what does 撤销 mean", "I want to 看完第二部", "my friend 看过第二部",
+]
+
 
 class Watched:
     """A session with one saved item, so a stray undo has something to destroy."""
@@ -52,7 +58,7 @@ def watched(make_app, store, helpers):
     return Watched(make_app, store, helpers)
 
 
-@pytest.mark.parametrize("message", REPORTED + UNDO + FEEDBACK + SEARCH)
+@pytest.mark.parametrize("message", REPORTED + UNDO + FEEDBACK + SEARCH + SHOWN)
 def test_nothing_changes(watched, message):
     before = watched.everything()
     response = watched.api.chat(message)
@@ -65,7 +71,7 @@ def test_nothing_changes(watched, message):
 
 def test_a_whole_conversation_of_them_leaves_the_real_command_working(watched, helpers):
     before = watched.everything()
-    for message in REPORTED + UNDO + FEEDBACK + SEARCH:
+    for message in REPORTED + UNDO + FEEDBACK + SEARCH + SHOWN:
         watched.api.chat(message)
     assert watched.everything() == before
     assert watched.api.chat("第二部看过了").json()["state_version"] == before[0]["state_version"] + 1
