@@ -10,7 +10,10 @@ import {
 } from 'lucide-react';
 import type { FeedbackRecord, Item } from '../types/contract';
 import type { LibraryEntryView, SupportedDomain } from '../types/presentation';
+import { displayTitle, type DisplayItem } from '../presentation/bilingualTitles';
 import { getDomainLabel, parseDomainFromItemKey } from '../presentation/domainRegistry';
+import { useI18n } from '../i18n/I18nContext';
+import { formatEpisodes, formatMinutes, translateAction } from '../i18n/messages';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 
 export type LibraryTab = 'saved' | 'liked' | 'activity';
@@ -19,6 +22,7 @@ interface LibraryDrawerProps {
   isOpen: boolean;
   initialTab?: LibraryTab;
   entries: LibraryEntryView[];
+  displayEntries?: Record<string, DisplayItem>;
   activityEvents?: FeedbackRecord[];
   activeEventIds?: string[];
   busy: boolean;
@@ -29,22 +33,20 @@ interface LibraryDrawerProps {
 
 type DomainFilter = 'all' | SupportedDomain;
 
-const ACTION_BADGE_MAP: Record<
-  FeedbackRecord['action'],
-  { label: string; className: string }
-> = {
-  like: { label: '喜欢', className: 'action-type-badge action-type-badge--like' },
-  save: { label: '收藏', className: 'action-type-badge action-type-badge--save' },
-  watched: { label: '已看', className: 'action-type-badge action-type-badge--watched' },
-  skip: { label: '跳过', className: 'action-type-badge action-type-badge--skip' },
-  undo: { label: '撤销', className: 'action-type-badge' },
-  chat_event: { label: '对话操作', className: 'action-type-badge' },
+const ACTION_BADGE_CLASS: Record<FeedbackRecord['action'], string> = {
+  like: 'action-type-badge action-type-badge--like',
+  save: 'action-type-badge action-type-badge--save',
+  watched: 'action-type-badge action-type-badge--watched',
+  skip: 'action-type-badge action-type-badge--skip',
+  undo: 'action-type-badge',
+  chat_event: 'action-type-badge',
 };
 
 export function LibraryDrawer({
   isOpen,
   initialTab = 'saved',
   entries,
+  displayEntries = {},
   activityEvents = [],
   activeEventIds = [],
   busy,
@@ -52,6 +54,7 @@ export function LibraryDrawer({
   onOpenDetail,
   onUndoEvent,
 }: LibraryDrawerProps) {
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<LibraryTab>(initialTab);
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
 
@@ -90,10 +93,19 @@ export function LibraryDrawer({
     }
   }
 
+  const resolveTitle = (itemKey: string, fallbackTitle?: string): string | null => {
+    const disp = displayEntries[itemKey];
+    if (disp && disp.item_key === itemKey) {
+      return displayTitle({ item_key: itemKey, title: fallbackTitle ?? '' }, locale, disp);
+    }
+    return fallbackTitle ?? null;
+  };
+
   const renderEntryItem = (entry: LibraryEntryView) => {
     const undoEventIds = activeTab === 'saved' ? entry.saveEventIds : entry.likeEventIds;
     const latestUndoEventId =
       undoEventIds.length > 0 ? undoEventIds[undoEventIds.length - 1] : undefined;
+    const shownTitle = resolveTitle(entry.item_key, entry.title);
 
     return (
       <li
@@ -103,13 +115,13 @@ export function LibraryDrawer({
       >
         <div className="library-item-main">
           <span className="status-pill" style={{ fontSize: 10, padding: '2px 7px' }}>
-            {getDomainLabel(entry.domain)}
+            {getDomainLabel(entry.domain, locale)}
           </span>
-          {entry.title ? (
-            <span className="library-item-title">{entry.title}</span>
+          {shownTitle ? (
+            <span className="library-item-title">{shownTitle}</span>
           ) : (
             <span className="library-item-title library-item-title--muted">
-              作品详情暂未同步
+              {t.library.titlePending}
             </span>
           )}
           {entry.isLiked && entry.isSaved && (
@@ -120,15 +132,15 @@ export function LibraryDrawer({
                   : 'action-type-badge action-type-badge--save'
               }
             >
-              {activeTab === 'saved' ? '已喜欢' : '已收藏'}
+              {activeTab === 'saved' ? t.card.likedBadge : t.card.savedBadge}
             </span>
           )}
           {entry.item && (
             <span className="library-item-meta">
               {entry.domain === 'anime' && entry.item.episodes != null
-                ? `全 ${entry.item.episodes} 集`
+                ? formatEpisodes(entry.item.episodes, locale, true)
                 : entry.domain === 'movie' && entry.item.minutes != null
-                  ? `${entry.item.minutes} 分钟`
+                  ? formatMinutes(entry.item.minutes, locale)
                   : null}
             </span>
           )}
@@ -145,7 +157,7 @@ export function LibraryDrawer({
                 onOpenDetail(fullItem);
               }}
             >
-              查看详情
+              {t.library.viewDetail}
             </button>
           )}
           {latestUndoEventId && (
@@ -156,7 +168,7 @@ export function LibraryDrawer({
               onClick={() => onUndoEvent(latestUndoEventId)}
             >
               <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-              撤销
+              {t.library.undo}
             </button>
           )}
         </div>
@@ -184,22 +196,22 @@ export function LibraryDrawer({
         <div className="drawer-header">
           <div>
             <h2 id={titleId} className="library-title">
-              我的片库与偏好
+              {t.library.title}
             </h2>
-            <p className="library-subtitle">管理当前会话的收藏、明确喜欢与近期操作</p>
+            <p className="library-subtitle">{t.library.subtitle}</p>
           </div>
           <button
             ref={closeBtnRef}
             type="button"
             className="icon-btn"
-            aria-label="关闭我的片库"
+            aria-label={t.library.closeAria}
             onClick={onClose}
           >
             <X size={16} />
           </button>
         </div>
 
-        <div className="library-tabs" role="tablist" aria-label="片库与偏好分类">
+        <div className="library-tabs" role="tablist" aria-label={t.library.tabsAria}>
           <button
             type="button"
             role="tab"
@@ -212,7 +224,7 @@ export function LibraryDrawer({
             }}
           >
             <Bookmark size={13} />
-            <span>已收藏</span>
+            <span>{t.library.tabSaved}</span>
             <span className="mono-num header-count-pill">{savedEntries.length}</span>
           </button>
           <button
@@ -227,7 +239,7 @@ export function LibraryDrawer({
             }}
           >
             <Heart size={13} />
-            <span>已喜欢</span>
+            <span>{t.library.tabLiked}</span>
             <span className="mono-num header-count-pill">{likedEntries.length}</span>
           </button>
           <button
@@ -239,21 +251,21 @@ export function LibraryDrawer({
             onClick={() => setActiveTab('activity')}
           >
             <History size={13} />
-            <span>近期偏好</span>
+            <span>{t.library.tabActivity}</span>
             <span className="mono-num header-count-pill">{observableEvents.length}</span>
           </button>
         </div>
 
         <p className="library-note" data-testid="library-transparency-note">
           {activeTab === 'saved'
-            ? '收藏仅表示加入待看清单，不会自动视为「喜欢」。仅展示当前会话中可观测的明确操作。'
+            ? t.library.noteSaved
             : activeTab === 'liked'
-              ? '「喜欢」代表你的明确偏好记录，与「收藏」「已看」相互独立，支持撤销。'
-              : '按时间展示当前会话的可观测反馈（喜欢 / 收藏 / 已看 / 跳过），不会推断未经确认的偏好画像。'}
+              ? t.library.noteLiked
+              : t.library.noteActivity}
         </p>
 
         {activeTab !== 'activity' && hasMultipleDomains && (
-          <div className="library-domain-filters" role="group" aria-label="按频道筛选">
+          <div className="library-domain-filters" role="group" aria-label={t.library.domainFilterAria}>
             {(['all', 'anime', 'movie'] as const).map((filterId) => (
               <button
                 key={filterId}
@@ -263,7 +275,7 @@ export function LibraryDrawer({
                 data-testid={`library-domain-filter-${filterId}`}
                 onClick={() => setDomainFilter(filterId)}
               >
-                {filterId === 'all' ? '全部频道' : getDomainLabel(filterId)}
+                {filterId === 'all' ? t.library.allDomains : getDomainLabel(filterId, locale)}
               </button>
             ))}
           </div>
@@ -274,15 +286,18 @@ export function LibraryDrawer({
             observableEvents.length === 0 ? (
               <div className="library-empty" data-testid="library-empty">
                 <History size={22} />
-                <p>当前会话暂无明确反馈记录。你在卡片或对话中的操作会显示在这里。</p>
+                <p>{t.library.emptyActivity}</p>
               </div>
             ) : (
               <ul className="library-list" data-testid="library-activity-list">
                 {[...observableEvents].reverse().map((ev) => {
-                  const badge = ACTION_BADGE_MAP[ev.action];
+                  const badgeClass = ACTION_BADGE_CLASS[ev.action];
                   const canUndo =
                     !ev.undone && activeEventIds.includes(ev.event_id);
                   const domain = ev.item_key ? parseDomainFromItemKey(ev.item_key) : 'unknown';
+                  const shownTitle = ev.item_key
+                    ? resolveTitle(ev.item_key, ev.item_title)
+                    : ev.item_title ?? null;
 
                   return (
                     <li
@@ -291,23 +306,23 @@ export function LibraryDrawer({
                       data-testid={`library-activity-row-${ev.event_id}`}
                     >
                       <div className="library-item-main">
-                        <span className={badge.className}>
+                        <span className={badgeClass}>
                           {ev.action === 'like' && <Heart size={9} fill="currentColor" />}
                           {ev.action === 'save' && <Bookmark size={9} fill="currentColor" />}
                           {ev.action === 'watched' && <Check size={9} />}
                           {ev.action === 'skip' && <FastForward size={9} />}
-                          {badge.label}
+                          {translateAction(ev.action, locale)}
                         </span>
                         {domain !== 'unknown' && (
                           <span className="status-pill" style={{ fontSize: 10, padding: '2px 7px' }}>
-                            {getDomainLabel(domain)}
+                            {getDomainLabel(domain, locale)}
                           </span>
                         )}
-                        {ev.item_title ? (
-                          <span className="library-item-title">{ev.item_title}</span>
+                        {shownTitle ? (
+                          <span className="library-item-title">{shownTitle}</span>
                         ) : (
                           <span className="library-item-title library-item-title--muted">
-                            作品详情暂未同步
+                            {t.library.titlePending}
                           </span>
                         )}
                       </div>
@@ -321,10 +336,12 @@ export function LibraryDrawer({
                             onClick={() => onUndoEvent(ev.event_id)}
                           >
                             <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                            撤销
+                            {t.library.undo}
                           </button>
                         ) : ev.undone ? (
-                          <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>已撤销</span>
+                          <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
+                            {t.library.undone}
+                          </span>
                         ) : null}
                       </div>
                     </li>
@@ -336,9 +353,7 @@ export function LibraryDrawer({
             <div className="library-empty" data-testid="library-empty">
               {activeTab === 'saved' ? <Bookmark size={22} /> : <Heart size={22} />}
               <p>
-                {activeTab === 'saved'
-                  ? '还没有收藏的作品。点击卡片上的「收藏」即可加入片库。'
-                  : '还没有标记喜欢的作品。点击「喜欢」记录你的明确偏好。'}
+                {activeTab === 'saved' ? t.library.emptySaved : t.library.emptyLiked}
               </p>
             </div>
           ) : hasMultipleDomains && domainFilter === 'all' ? (
@@ -349,7 +364,7 @@ export function LibraryDrawer({
                 data-testid={`library-group-${group.key}`}
               >
                 <h3 className="library-group-heading">
-                  <span>{getDomainLabel(group.key)}</span>
+                  <span>{getDomainLabel(group.key, locale)}</span>
                   <span className="mono-num">({group.items.length})</span>
                 </h3>
                 <ul className="library-list">{group.items.map(renderEntryItem)}</ul>

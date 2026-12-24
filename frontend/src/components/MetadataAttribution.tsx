@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react';
 import type { MediaPresentationMetadata } from '../types/presentation';
+import { useI18n } from '../i18n/I18nContext';
 
 interface MetadataAttributionProps {
   metadata: MediaPresentationMetadata | null;
@@ -12,12 +13,15 @@ interface MetadataAttributionProps {
  * Never fabricates provider attribution in HTTP mode.
  */
 export function MetadataAttribution({ metadata, compact = false }: MetadataAttributionProps) {
+  const { locale, t } = useI18n();
   const source = metadata?.metadata_source?.trim();
   const detail = metadata?.metadata_attribution?.trim();
 
   if (!source && !detail) {
     return null;
   }
+
+  const sep = locale === 'en' ? ': ' : '：';
 
   if (compact) {
     return (
@@ -27,7 +31,11 @@ export function MetadataAttribution({ metadata, compact = false }: MetadataAttri
         data-testid="metadata-attribution"
       >
         <Info size={10} aria-hidden="true" />
-        <span>信息来源：{source || detail}</span>
+        <span>
+          {t.detail.sourceLabel}
+          {sep}
+          {source || detail}
+        </span>
       </span>
     );
   }
@@ -36,7 +44,13 @@ export function MetadataAttribution({ metadata, compact = false }: MetadataAttri
     <p className="metadata-attribution-note" data-testid="metadata-attribution">
       <Info size={12} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
       <span>
-        {source && <strong>信息来源：{source}</strong>}
+        {source && (
+          <strong>
+            {t.detail.sourceLabel}
+            {sep}
+            {source}
+          </strong>
+        )}
         {source && detail ? ' · ' : ''}
         {detail}
       </span>

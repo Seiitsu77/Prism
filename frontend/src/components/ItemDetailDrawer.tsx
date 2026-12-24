@@ -14,13 +14,20 @@ import {
 } from 'lucide-react';
 import type { DirectFeedbackAction, Filters, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
-import { DOMAIN_REGISTRY, parseDomainFromItemKey } from '../presentation/domainRegistry';
+import { parseDomainFromItemKey } from '../presentation/domainRegistry';
+import {
+  displaySecondaryTitle,
+  displayTitle,
+  type DisplayItem,
+} from '../presentation/bilingualTitles';
 import {
   buildGroundedExplanations,
   resolveDisplayTitles,
   resolveRuntimeMinutes,
   uniqueTags,
 } from '../presentation/mediaMetadata';
+import { useI18n } from '../i18n/I18nContext';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ItemArtwork } from './ItemArtwork';
 import { MetadataAttribution } from './MetadataAttribution';
@@ -28,6 +35,7 @@ import { MetadataAttribution } from './MetadataAttribution';
 interface ItemDetailDrawerProps {
   item: Item | null;
   metadata: MediaPresentationMetadata | null;
+  displayEntry?: DisplayItem;
   metadataLoading?: boolean;
   filters: Filters;
   snapshotId: string | null;
@@ -46,6 +54,7 @@ interface ItemDetailDrawerProps {
 export function ItemDetailDrawer({
   item,
   metadata,
+  displayEntry,
   metadataLoading = false,
   filters,
   snapshotId,
@@ -60,6 +69,7 @@ export function ItemDetailDrawer({
   onUndoEvent,
   onChooseItem,
 }: ItemDetailDrawerProps) {
+  const { locale, t } = useI18n();
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
@@ -76,15 +86,24 @@ export function ItemDetailDrawer({
 
   const parsedDomain = parseDomainFromItemKey(item.item_key);
   const domain = parsedDomain === 'unknown' ? filters.domain : parsedDomain;
-  const descriptor = DOMAIN_REGISTRY[domain];
   const isAnime = domain === 'anime';
   const actionsDisabled = busy || !snapshotId;
 
-  const { primaryTitle, originalTitle } = resolveDisplayTitles(item, metadata);
+  const fallbackTitles = resolveDisplayTitles(item, metadata);
+  const hasMatchingDisplayEntry = displayEntry && displayEntry.item_key === item.item_key;
+  const primaryTitle = hasMatchingDisplayEntry
+    ? displayTitle(item, locale, displayEntry)
+    : fallbackTitles.primaryTitle;
+  const originalTitle = hasMatchingDisplayEntry
+    ? displaySecondaryTitle(item, locale, displayEntry)
+    : fallbackTitles.originalTitle;
+  const effectivePosterUrl =
+    (hasMatchingDisplayEntry ? displayEntry.poster_url : null) ?? metadata?.poster_url ?? null;
+
   const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
-  const explanations = buildGroundedExplanations(item, { ...filters, domain }, metadata);
+  const explanations = buildGroundedExplanations(item, { ...filters, domain }, metadata, locale);
 
   return (
     <div
@@ -107,7 +126,7 @@ export function ItemDetailDrawer({
         <div className="drawer-header">
           <div className="drawer-header-meta">
             <span className="status-pill" style={{ fontSize: 11 }}>
-              {descriptor.label}详情
+              {t.domain[domain].detailLabel}
             </span>
             {metadata?.release_label ? (
               <span className="drawer-release-meta">{metadata.release_label}</span>
@@ -120,7 +139,7 @@ export function ItemDetailDrawer({
             ref={closeBtnRef}
             type="button"
             className="icon-btn"
-            aria-label="关闭详情"
+            aria-label={t.detail.closeAria}
             onClick={onClose}
           >
             <X size={16} />
@@ -128,11 +147,11 @@ export function ItemDetailDrawer({
         </div>
 
         <div className="drawer-scroll">
-          <div className="detail-artwork-frame">
+          <div className={`detail-artwork-frame ${!isAnime ? 'detail-artwork-frame--movie' : ''}`}>
             <ItemArtwork
-              posterUrl={metadata?.poster_url}
+              posterUrl={effectivePosterUrl}
               posterAlt={metadata?.poster_alt}
-              posterKind={metadata?.poster_kind}
+              posterKind={effectivePosterUrl ? undefined : metadata?.poster_kind}
               domain={domain}
               title={primaryTitle}
               tags={uniqueTags(genres, themes, item.evidence)}
@@ -144,19 +163,19 @@ export function ItemDetailDrawer({
               {isChosen && (
                 <span className="rec-state-badge rec-state-badge--chosen">
                   <Play size={11} fill="currentColor" />
-                  本次已选
+                  {t.card.chosenBadge}
                 </span>
               )}
               {isSaved && (
                 <span className="rec-state-badge">
                   <Bookmark size={11} fill="currentColor" />
-                  已收藏
+                  {t.card.savedBadge}
                 </span>
               )}
               {isLiked && (
                 <span className="rec-state-badge rec-state-badge--like">
                   <Heart size={11} fill="currentColor" />
-                  已喜欢
+                  {t.card.likedBadge}
                 </span>
               )}
             </div>
@@ -176,13 +195,13 @@ export function ItemDetailDrawer({
               {isAnime && item.episodes != null && (
                 <span className="detail-fact mono-num">
                   <Layers size={13} />
-                  全 {item.episodes} 集
+                  {formatEpisodes(item.episodes, locale, true)}
                 </span>
               )}
               {!isAnime && runtimeMinutes != null && (
                 <span className="detail-fact mono-num">
                   <Clock size={13} />
-                  {runtimeMinutes} 分钟
+                  {formatMinutes(runtimeMinutes, locale)}
                 </span>
               )}
               {metadata?.release_year && (
@@ -196,8 +215,7 @@ export function ItemDetailDrawer({
               )}
             </div>
 
-            {/* Available feedback actions */}
-            <div className="detail-actions" role="group" aria-label="作品反馈操作">
+            <div className="detail-actions" role="group" aria-label={t.detail.actionsAria}>
               <button
                 type="button"
                 className="card-action-btn card-action-btn--watched"
@@ -208,7 +226,7 @@ export function ItemDetailDrawer({
                 }}
               >
                 <Check size={14} />
-                <span>看过</span>
+                <span>{t.card.watched}</span>
               </button>
               <button
                 type="button"
@@ -218,7 +236,7 @@ export function ItemDetailDrawer({
                 onClick={() => onFeedback('save', item)}
               >
                 <Bookmark size={14} fill={isSaved ? 'currentColor' : 'none'} />
-                <span>{isSaved ? '已收藏' : '收藏'}</span>
+                <span>{isSaved ? t.card.saved : t.card.save}</span>
               </button>
               <button
                 type="button"
@@ -228,7 +246,7 @@ export function ItemDetailDrawer({
                 onClick={() => onFeedback('like', item)}
               >
                 <Heart size={14} fill={isLiked ? 'currentColor' : 'none'} />
-                <span>{isLiked ? '已喜欢' : '喜欢'}</span>
+                <span>{isLiked ? t.card.liked : t.card.like}</span>
               </button>
               <button
                 type="button"
@@ -240,7 +258,7 @@ export function ItemDetailDrawer({
                 }}
               >
                 <FastForward size={14} />
-                <span>跳过</span>
+                <span>{t.card.skip}</span>
               </button>
             </div>
 
@@ -253,13 +271,13 @@ export function ItemDetailDrawer({
                 onClick={() => onChooseItem(item)}
               >
                 <Play size={14} fill="currentColor" aria-hidden="true" />
-                <span>{isChosen ? '已选定 · 查看决定' : '就看这个'}</span>
+                <span>{isChosen ? t.card.chosen : t.card.choose}</span>
               </button>
             )}
 
             {!snapshotId && (
               <p className="detail-unavailable" data-testid="detail-snapshot-unavailable">
-                当前作品缺少有效列表快照，暂不支持提交新反馈；已有记录仍可撤销。
+                {t.detail.snapshotUnavailable}
               </p>
             )}
 
@@ -273,7 +291,7 @@ export function ItemDetailDrawer({
                     onClick={() => onUndoEvent(activeSaveEventId)}
                   >
                     <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                    撤销收藏
+                    {t.detail.undoSave}
                   </button>
                 )}
                 {activeLikeEventId && (
@@ -284,17 +302,16 @@ export function ItemDetailDrawer({
                     onClick={() => onUndoEvent(activeLikeEventId)}
                   >
                     <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                    撤销喜欢
+                    {t.detail.undoLike}
                   </button>
                 )}
               </div>
             )}
 
-            {/* Grounded recommendation explanation section */}
-            <section className="detail-section" aria-label="为什么 Prism 推荐这部">
+            <section className="detail-section" aria-label={t.detail.whyHeading}>
               <h3 className="detail-section-title">
                 <Sparkles size={13} style={{ color: 'var(--accent-primary)' }} />
-                <span>Why Prism recommended this</span>
+                <span>{t.detail.whyHeading}</span>
               </h3>
               <ul className="explanation-list">
                 {explanations.map((line) => (
@@ -306,9 +323,8 @@ export function ItemDetailDrawer({
               </ul>
             </section>
 
-            {/* Description with loading & unavailable states */}
-            <section className="detail-section" aria-label="作品简介">
-              <h3 className="detail-section-title">作品简介</h3>
+            <section className="detail-section" aria-label={t.detail.synopsisHeading}>
+              <h3 className="detail-section-title">{t.detail.synopsisHeading}</h3>
               {metadataLoading ? (
                 <div className="detail-meta-loading" data-testid="detail-metadata-loading">
                   <div className="skeleton-shimmer" style={{ height: 14, width: '92%', borderRadius: 6 }} />
@@ -319,25 +335,24 @@ export function ItemDetailDrawer({
                 <p className="detail-description">{metadata.description}</p>
               ) : (
                 <p className="detail-unavailable" data-testid="detail-metadata-unavailable">
-                  完整简介与发行元数据暂未提供，当前仅展示服务端返回的推荐信息。
+                  {t.detail.synopsisUnavailable}
                 </p>
               )}
               <MetadataAttribution metadata={metadata} />
             </section>
 
-            {/* Genres & Themes (only shown when available) */}
             {(genres.length > 0 || themes.length > 0) && (
-              <section className="detail-section" aria-label="类型与主题">
-                <h3 className="detail-section-title">类型与主题</h3>
+              <section className="detail-section" aria-label={t.detail.tagsHeading}>
+                <h3 className="detail-section-title">{t.detail.tagsHeading}</h3>
                 <div className="detail-tags-group">
                   {genres.map((genre) => (
                     <span key={`g-${genre}`} className="meta-tag">
-                      {genre}
+                      {translateTheme(genre, locale)}
                     </span>
                   ))}
                   {themes.map((theme) => (
                     <span key={`t-${theme}`} className="evidence-chip">
-                      {theme}
+                      {translateTheme(theme, locale)}
                     </span>
                   ))}
                 </div>

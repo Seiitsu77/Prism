@@ -19,7 +19,10 @@ import type {
   SessionState,
 } from '../types/contract';
 import type { MetadataProvider } from '../types/presentation';
-import { DOMAIN_REGISTRY } from '../presentation/domainRegistry';
+import { displayTitle, type DisplayItem } from '../presentation/bilingualTitles';
+import { useI18n } from '../i18n/I18nContext';
+import { MESSAGES } from '../i18n/messages';
+import type { Locale } from '../presentation/bilingualTitles';
 import { FilterBar } from './FilterBar';
 import { RecommendationCard } from './RecommendationCard';
 import { PrismLogo } from './PrismLogo';
@@ -39,6 +42,8 @@ interface DashboardViewProps {
   activeEventIds: string[];
   isServerFeedback: boolean;
   metadataProvider: MetadataProvider | null;
+  displayEntries?: Record<string, DisplayItem>;
+  displayLookupFailed?: boolean;
   showOnboarding?: boolean;
   onboardingStep?: OnboardingStep;
   onboardingDomain?: Domain;
@@ -69,43 +74,36 @@ interface DashboardViewProps {
   onOpenAssistant: () => void;
 }
 
-const ACTION_LABELS: Record<FeedbackRecord['action'], string> = {
-  watched: '已标记看过',
-  save: '已收藏',
-  like: '已喜欢',
-  skip: '已跳过',
-  undo: '已撤销操作',
-  chat_event: '已应用对话操作',
-};
-
 export function describeError(
   error: PrismApiError,
   source?: RequestErrorSource | null,
+  locale: Locale = 'zh-CN',
 ): { title: string; tone: 'warn' | 'err'; needsRefresh: boolean } {
+  const e = MESSAGES[locale].errors;
   if (error.code === 'IDEMPOTENCY_CONFLICT') {
     return {
-      title: '请求标识冲突，已阻止自动重试',
+      title: e.idempotencyTitle,
       tone: 'err',
       needsRefresh: true,
     };
   }
   if (error.code === 'STALE_STATE') {
     return {
-      title: '列表已过期，请刷新当前内容',
+      title: e.staleTitle,
       tone: 'warn',
       needsRefresh: true,
     };
   }
   if (error.code === 'EVENT_NOT_FOUND') {
     return {
-      title: '该操作已撤销或已失效',
+      title: e.eventNotFoundTitle,
       tone: 'warn',
       needsRefresh: true,
     };
   }
   if (error.status === 404 || error.code === 'SNAPSHOT_NOT_FOUND') {
     return {
-      title: '当前列表已失效，请重新同步',
+      title: e.snapshotNotFoundTitle,
       tone: 'warn',
       needsRefresh: true,
     };
@@ -114,17 +112,17 @@ export function describeError(
     return {
       title:
         source === 'feedback'
-          ? '记录偏好失败：服务暂时不可用'
+          ? e.unavailableFeedback
           : source === 'recommend'
-            ? '加载初始推荐失败：服务暂时不可用'
-            : '服务暂时不可用，请稍后重试',
+            ? e.unavailableRecommend
+            : e.unavailableGeneric,
       tone: 'err',
       needsRefresh: false,
     };
   }
   if (error.status === 422 || error.code === 'INVALID_PARAMS') {
     return {
-      title: '筛选或操作参数无效',
+      title: e.invalidParams,
       tone: 'warn',
       needsRefresh: false,
     };
@@ -132,10 +130,10 @@ export function describeError(
   return {
     title:
       source === 'feedback'
-        ? '记录偏好失败，请稍后重试'
+        ? e.failedFeedback
         : source === 'recommend'
-          ? '加载推荐失败，请稍后重试'
-          : '操作未完成，请稍后重试',
+          ? e.failedRecommend
+          : e.failedGeneric,
     tone: 'err',
     needsRefresh: false,
   };
@@ -153,6 +151,8 @@ export function DashboardView({
   activeEventIds,
   isServerFeedback,
   metadataProvider,
+  displayEntries = {},
+  displayLookupFailed = false,
   showOnboarding = false,
   onboardingStep = 'domain',
   onboardingDomain,
@@ -182,8 +182,9 @@ export function DashboardView({
   onDismissError,
   onOpenAssistant,
 }: DashboardViewProps) {
+  const { locale, t } = useI18n();
   const { domain } = session.filters;
-  const descriptor = DOMAIN_REGISTRY[domain];
+  const domainText = t.domain[domain];
   const isAnime = domain === 'anime';
   const otherDomain: Domain = isAnime ? 'movie' : 'anime';
 
@@ -192,12 +193,12 @@ export function DashboardView({
     (isAnime && session.filters.max_episodes != null) ||
     (!isAnime && session.filters.max_minutes != null);
 
-  const errorMeta = error ? describeError(error, errorSource) : null;
+  const errorMeta = error ? describeError(error, errorSource, locale) : null;
   const personalizationText =
     likedKeys.length > 0
-      ? `已记录 ${likedKeys.length} 项明确喜欢${hasFilters ? ' · 已应用当前筛选' : ''}`
+      ? t.dashboard.likedCountNote(likedKeys.length, hasFilters)
       : hasFilters
-        ? '已按当前筛选条件展示'
+        ? t.dashboard.filteredNote
         : null;
   const isOnboardingStepActive =
     showOnboarding &&
@@ -205,35 +206,70 @@ export function DashboardView({
       onboardingStep === 'preferences' ||
       (onboardingStep === 'domain' && (session.items.length > 0 || hasFilters)));
 
+  const resolveTitleForItem = (itemKey: string, fallbackTitle?: string): string => {
+    const entry = displayEntries[itemKey];
+    if (entry && entry.item_key === itemKey) {
+      return displayTitle({ item_key: itemKey, title: fallbackTitle ?? '' }, locale, entry);
+    }
+    return fallbackTitle ?? '';
+  };
+
+  const formatActivityText = (ev: FeedbackRecord): string => {
+    const shownTitle = ev.item_key
+      ? resolveTitleForItem(ev.item_key, ev.item_title)
+      : (ev.item_title ?? '');
+    if (!shownTitle) {
+      return ev.action === 'undo'
+        ? t.dashboard.actionPhrases.undone
+        : ev.action === 'chat_event'
+          ? t.dashboard.actionPhrases.chatEvent
+          : t.dashboard.actionPhrases[ev.action === 'like' ? 'liked' : ev.action === 'save' ? 'saved' : ev.action === 'watched' ? 'watched' : 'skipped']('');
+    }
+    switch (ev.action) {
+      case 'save':
+        return t.dashboard.actionPhrases.saved(shownTitle);
+      case 'like':
+        return t.dashboard.actionPhrases.liked(shownTitle);
+      case 'watched':
+        return t.dashboard.actionPhrases.watched(shownTitle);
+      case 'skip':
+        return t.dashboard.actionPhrases.skipped(shownTitle);
+      case 'undo':
+        return t.dashboard.actionPhrases.undone;
+      case 'chat_event':
+        return t.dashboard.actionPhrases.chatEvent;
+    }
+  };
+
   return (
     <div className="prism-main-inner">
       {/* Domain Hero — restrained editorial header */}
-      <section className="domain-hero" aria-label={descriptor.heroTitle}>
+      <section className="domain-hero" aria-label={domainText.heroTitle}>
         <div className="domain-hero-top">
           <div>
             <div className="domain-eyebrow">
               {isAnime ? <Sparkles size={12} /> : <Film size={12} />}
-              <span>{descriptor.eyebrow}</span>
+              <span>{domainText.eyebrow}</span>
             </div>
-            <h1 className="domain-title">{descriptor.heroTitle}</h1>
-            <p className="domain-subtitle">{descriptor.heroSubtitle}</p>
+            <h1 className="domain-title">{domainText.heroTitle}</h1>
+            <p className="domain-subtitle">{domainText.heroSubtitle}</p>
           </div>
 
-          <div className="summary-inline" aria-label="当前频道摘要">
+          <div className="summary-inline" aria-label={t.dashboard.summaryAria}>
             <div className="summary-pill">
-              <span className="summary-pill-label">当前推荐</span>
+              <span className="summary-pill-label">{t.dashboard.currentRecs}</span>
               <span className="summary-pill-value mono-num" data-testid="candidate-count">
                 {session.items.length}
               </span>
             </div>
             <div className="summary-pill">
-              <span className="summary-pill-label">已收藏</span>
+              <span className="summary-pill-label">{t.dashboard.saved}</span>
               <span className="summary-pill-value mono-num" data-testid="saved-count">
                 {savedKeys.length}
               </span>
             </div>
             <div className="summary-pill">
-              <span className="summary-pill-label">已喜欢</span>
+              <span className="summary-pill-label">{t.dashboard.liked}</span>
               <span className="summary-pill-value mono-num" data-testid="liked-count">
                 {likedKeys.length}
               </span>
@@ -249,7 +285,9 @@ export function DashboardView({
       {chosenItem && (
         <section
           className="chosen-banner"
-          aria-label="本次已选定观看作品"
+          aria-label={t.dashboard.chosenHeading(
+            resolveTitleForItem(chosenItem.item.item_key, chosenItem.item.title),
+          )}
           data-testid="chosen-banner"
         >
           <div className="chosen-banner-main">
@@ -258,11 +296,11 @@ export function DashboardView({
             </div>
             <div className="chosen-banner-copy">
               <div className="chosen-banner-title">
-                本次已选定：《{chosenItem.item.title}》
+                {t.dashboard.chosenHeading(
+                  resolveTitleForItem(chosenItem.item.item_key, chosenItem.item.title),
+                )}
               </div>
-              <div className="chosen-banner-sub">
-                仅保存在当前页面内存，未写入服务端记录，可随时更改或返回继续浏览。
-              </div>
+              <div className="chosen-banner-sub">{t.dashboard.chosenSub}</div>
             </div>
           </div>
           <div className="chosen-banner-actions">
@@ -271,7 +309,7 @@ export function DashboardView({
               className="icon-btn"
               onClick={() => onOpenDetail(chosenItem.item)}
             >
-              查看详情
+              {t.dashboard.viewDetail}
             </button>
             {onClearChosenItem && (
               <button
@@ -280,11 +318,18 @@ export function DashboardView({
                 data-testid="chosen-banner-clear"
                 onClick={onClearChosenItem}
               >
-                取消选择
+                {t.dashboard.clearChoice}
               </button>
             )}
           </div>
         </section>
+      )}
+
+      {/* Non-blocking bilingual lookup degraded notice (Movie only) */}
+      {displayLookupFailed && !isAnime && !isOnboardingStepActive && (
+        <p className="lookup-fallback-note" role="note" data-testid="lookup-fallback-note">
+          {t.dashboard.lookupErrorNote}
+        </p>
       )}
 
       {/* Error / Conflict Banner (suppressed here during Onboarding Step 2+ to avoid duplicates) */}
@@ -313,17 +358,17 @@ export function DashboardView({
             {errorMeta.needsRefresh && (
               <button type="button" className="accent-btn" onClick={onRefreshSession}>
                 <RefreshCw size={13} />
-                <span>刷新当前列表</span>
+                <span>{t.dashboard.refreshList}</span>
               </button>
             )}
             {canRetry && (
               <button type="button" className="accent-btn" onClick={onRetry}>
                 <RotateCcw size={13} />
-                <span>重试原请求</span>
+                <span>{t.dashboard.retryOriginal}</span>
               </button>
             )}
             <button type="button" className="icon-btn" onClick={onDismissError}>
-              忽略
+              {t.dashboard.dismiss}
             </button>
           </div>
         </div>
@@ -332,9 +377,9 @@ export function DashboardView({
       {/* Results Header */}
       <div className="section-header">
         <h2 className="section-title">
-          <span>{isAnime ? '动漫推荐画廊' : '电影银幕片单'}</span>
+          <span>{domainText.sectionTitle}</span>
           <span className="status-pill" style={{ fontSize: 10, padding: '2px 9px' }}>
-            {descriptor.layoutLabel}
+            {domainText.layoutLabel}
           </span>
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -346,7 +391,7 @@ export function DashboardView({
                 data-testid="personalization-note"
                 onClick={onOpenLikedLibrary}
               >
-                {personalizationText} · 查看已喜欢
+                {personalizationText} · {t.dashboard.likedNoteSuffix}
               </button>
             ) : (
               <span className="personalization-note" data-testid="personalization-note">
@@ -356,10 +401,10 @@ export function DashboardView({
           )}
           <span className="section-meta">
             {loading
-              ? '正在更新推荐…'
+              ? t.dashboard.updating
               : session.items.length > 0
-                ? `共 ${session.items.length} 部符合当前偏好 · 点击卡片查看详情`
-                : '等待筛选或对话指令'}
+                ? t.dashboard.countMeta(session.items.length)
+                : t.dashboard.waitingMeta}
           </span>
         </div>
       </div>
@@ -386,6 +431,7 @@ export function DashboardView({
           errorSource={errorSource}
           canRetry={canRetry}
           metadataProvider={metadataProvider}
+          displayEntries={displayEntries}
           onChooseDomain={onOnboardingChooseDomain}
           onToggleGenre={onOnboardingToggleGenre}
           onDiscoverWithGenres={onOnboardingDiscoverWithGenres}
@@ -405,7 +451,7 @@ export function DashboardView({
           className={`cards-layout--${domain}`}
           data-testid="loading-skeleton"
           aria-busy="true"
-          aria-label="加载推荐列表"
+          aria-label={t.dashboard.updating}
         >
           {[0, 1].map((idx) => (
             <div
@@ -468,19 +514,17 @@ export function DashboardView({
             <PrismLogo domain={domain} size={30} />
           </div>
           <h3 className="empty-title">
-            {!hasFilters ? '光束已就绪，开启你的片单探索' : '当前条件下暂无匹配结果'}
+            {!hasFilters ? t.dashboard.emptyTitleNoFilter : t.dashboard.emptyTitleFiltered}
           </h3>
           <p className="empty-desc">
-            {!hasFilters
-              ? descriptor.emptyPrompt
-              : '你想放宽哪一条限制？调整主题或时长上限后将立即为你更新推荐。'}
+            {!hasFilters ? domainText.emptyPrompt : t.dashboard.emptyDescFiltered}
           </p>
           <div className="empty-actions">
             {!hasFilters ? (
               <>
                 <button type="button" className="accent-btn" onClick={onOpenAssistant}>
                   <MessageSquareText size={14} />
-                  <span>打开 Prism 助手</span>
+                  <span>{t.dashboard.openAssistantBtn}</span>
                 </button>
                 {onSwitchDomain && (
                   <button
@@ -488,7 +532,7 @@ export function DashboardView({
                     className="icon-btn"
                     onClick={() => onSwitchDomain(otherDomain)}
                   >
-                    去看看{DOMAIN_REGISTRY[otherDomain].label}
+                    {isAnime ? t.dashboard.switchToMovie : t.dashboard.switchToAnime}
                   </button>
                 )}
               </>
@@ -502,7 +546,7 @@ export function DashboardView({
                       onUpdateFilters({ domain: 'anime', themes: [...session.filters.themes] })
                     }
                   >
-                    放宽集数限制
+                    {t.dashboard.relaxEpisodeBtn}
                   </button>
                 )}
                 {!isAnime && session.filters.max_minutes != null && (
@@ -513,25 +557,7 @@ export function DashboardView({
                       onUpdateFilters({ domain: 'movie', themes: [...session.filters.themes] })
                     }
                   >
-                    放宽片长限制
-                  </button>
-                )}
-                {session.filters.themes.length > 0 && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => {
-                      const next: Filters = { domain, themes: [] };
-                      if (isAnime && session.filters.max_episodes != null) {
-                        next.max_episodes = session.filters.max_episodes;
-                      }
-                      if (!isAnime && session.filters.max_minutes != null) {
-                        next.max_minutes = session.filters.max_minutes;
-                      }
-                      onUpdateFilters(next);
-                    }}
-                  >
-                    清除主题筛选
+                    {t.dashboard.relaxMinuteBtn}
                   </button>
                 )}
                 <button
@@ -539,7 +565,7 @@ export function DashboardView({
                   className="icon-btn"
                   onClick={() => onUpdateFilters({ domain, themes: [] })}
                 >
-                  重置全部条件
+                  {t.dashboard.clearFiltersBtn}
                 </button>
                 {onSwitchDomain && (
                   <button
@@ -547,7 +573,7 @@ export function DashboardView({
                     className="icon-btn"
                     onClick={() => onSwitchDomain(otherDomain)}
                   >
-                    去看看{DOMAIN_REGISTRY[otherDomain].label}
+                    {isAnime ? t.dashboard.switchToMovie : t.dashboard.switchToAnime}
                   </button>
                 )}
               </>
@@ -564,6 +590,7 @@ export function DashboardView({
               rank={idx + 1}
               domain={domain}
               metadata={metadataProvider ? metadataProvider(item) : null}
+              displayEntry={displayEntries[item.item_key]}
               snapshotId={session.snapshot_id}
               busy={loading}
               isSaved={savedKeys.includes(item.item_key)}
@@ -578,16 +605,14 @@ export function DashboardView({
       )}
 
       {/* Compact Recent Actions Section (no raw IDs or JSON dumps) */}
-      <section className="inspector-grid" aria-label="近期操作">
+      <section className="inspector-grid" aria-label={t.dashboard.recentTitle}>
         <div className="inspector-card">
           <h3 className="inspector-title">
             <History size={13} />
-            <span>近期操作记录</span>
+            <span>{t.dashboard.recentTitle}</span>
           </h3>
           {feedbackHistory.length === 0 ? (
-            <p className="mock-popover-sub">
-              你对作品的「看过」「收藏」「喜欢」「跳过」操作会出现在这里，支持随时撤销。
-            </p>
+            <p className="mock-popover-sub">{t.library.emptyActivity}</p>
           ) : (
             <div className="event-list">
               {feedbackHistory.map((ev) => {
@@ -602,10 +627,7 @@ export function DashboardView({
                     className={`event-row ${ev.undone ? 'is-undone' : ''}`}
                     data-testid={`activity-row-${ev.event_id}`}
                   >
-                    <span className="event-row-text">
-                      {ACTION_LABELS[ev.action]}
-                      {ev.item_title ? `《${ev.item_title}》` : ''}
-                    </span>
+                    <span className="event-row-text">{formatActivityText(ev)}</span>
                     {ev.action !== 'undo' &&
                       (canUndo ? (
                         <button
@@ -615,11 +637,13 @@ export function DashboardView({
                           onClick={() => onUndoEvent(ev.event_id)}
                         >
                           <Undo2 size={10} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                          撤销
+                          {t.dashboard.undo}
                         </button>
                       ) : (
                         !isServerFeedback && (
-                          <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>已撤销</span>
+                          <span style={{ fontSize: 11, color: 'var(--ink-faint)' }}>
+                            {t.dashboard.undone}
+                          </span>
                         )
                       ))}
                   </div>

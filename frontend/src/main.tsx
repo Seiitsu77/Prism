@@ -9,10 +9,14 @@ import './styles/phase23d.css';
 import './styles/phase24b.css';
 import './styles/phase25b.css';
 import './styles/lab.css';
+import './styles/phase26b.css';
+import { I18nProvider } from './i18n/I18nContext';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <I18nProvider>
+      <App />
+    </I18nProvider>
   </StrictMode>,
 );

@@ -31,6 +31,9 @@ import type {
 } from './types/presentation';
 import { PrismApiError } from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
+import { lookupPresentations } from './api/presentations';
+import { displayTitle, type DisplayItem } from './presentation/bilingualTitles';
+import { useI18n } from './i18n/I18nContext';
 import { parseDomainFromItemKey } from './presentation/domainRegistry';
 import { filterThemesForDomain } from './constants/catalog';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
@@ -78,6 +81,27 @@ interface AppProps {
   /** Optional loading indicator for future asynchronous metadata integration. */
   metadataLoading?: boolean;
 }
+
+type NoticeText =
+  | string
+  | { kind: 'feedback'; action: DirectFeedbackAction; item_key: string; title: string; removed: boolean }
+  | { kind: 'chosen'; item_key: string; title: string }
+  | { kind: 'switched'; domain: Domain; droppedCount: number }
+  | {
+      kind:
+        | 'undo'
+        | 'duplicate'
+        | 'staleFeedback'
+        | 'staleChat'
+        | 'staleRecommend'
+        | 'missingSnapshot'
+        | 'onboardingClearedSkip'
+        | 'onboardingClearedComplete'
+        | 'devNeedFeedback'
+        | 'devFaultCleared'
+        | 'devFaultArmed'
+        | 'devSessionReset';
+    };
 
 type PendingRetryAction =
   | { kind: 'chat'; payload: ChatRequest }
@@ -182,6 +206,7 @@ export function App({
   metadataProvider,
   metadataLoading = false,
 }: AppProps) {
+  const { locale, t } = useI18n();
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
   const labEnabled =
     enableRecommendationLab ?? import.meta.env.VITE_ENABLE_RECOMMENDATION_LAB === 'true';
@@ -222,11 +247,14 @@ export function App({
   ]);
   const [serverFeedback, setServerFeedback] = useState<ServerFeedbackState | null>(null);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
-  const [toast, setToast] = useState<{ text: string; eventId?: string } | null>(null);
+  const [toast, setToast] = useState<{ text: NoticeText; eventId?: string } | null>(null);
   const [pendingRetry, setPendingRetry] = useState<PendingRetryAction | null>(null);
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
+  const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
+  const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
+  const lookupSeqRef = useRef<number>(0);
   const mainScrollRef = useRef<HTMLElement>(null);
   const scrollPositionsRef = useRef<Record<Domain, number>>({ anime: 0, movie: 0 });
   const prevDomainRef = useRef<Domain>(session.filters.domain);
@@ -372,7 +400,7 @@ export function App({
     return matches.length > 0 ? matches[matches.length - 1].event_id : undefined;
   }, [activeEventIds, detailItem, displayedHistory]);
 
-  const showToast = useCallback((text: string, eventId?: string) => {
+  const showToast = useCallback((text: NoticeText, eventId?: string) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -508,7 +536,7 @@ export function App({
       const apiErr =
         err instanceof PrismApiError
           ? err
-          : new PrismApiError(0, 'UNKNOWN', '读取会话失败，请稍后重试');
+          : new PrismApiError(0, 'UNKNOWN', t.errors.failedGeneric);
       setError(apiErr);
       setErrorSource('session');
       setPendingRetry(null);
@@ -517,6 +545,54 @@ export function App({
       syncDevFaultState();
     }
   }, [applySessionState, client, syncDevFaultState]);
+
+  // Independent, non-blocking bilingual movie presentation lookup.
+  // Intentionally NOT keyed on `locale` so switching languages updates titles in place with zero network calls.
+  const movieLookupKeySignature = useMemo(() => {
+    const keys = new Set<string>();
+    for (const it of session.items) {
+      if (it.item_key.startsWith('movie:wikidata:Q')) keys.add(it.item_key);
+    }
+    for (const k of Object.keys(observedItemsMap)) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    for (const k of savedKeys) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    for (const k of likedKeys) {
+      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+    }
+    return Array.from(keys).sort().join('|');
+  }, [likedKeys, observedItemsMap, savedKeys, session.items]);
+
+  useEffect(() => {
+    if (!movieLookupKeySignature) {
+      setDisplayEntries({});
+      setDisplayLookupFailed(false);
+      return;
+    }
+    const keys = movieLookupKeySignature.split('|').filter(Boolean);
+    const seq = (lookupSeqRef.current += 1);
+    const controller = new AbortController();
+
+    void lookupPresentations(keys, {
+      mode: client.mode,
+      signal: controller.signal,
+    }).then((result) => {
+      // Ignore aborted or stale responses so older batches never overwrite newer lists.
+      if (controller.signal.aborted || lookupSeqRef.current !== seq) {
+        return;
+      }
+      // Lookup covers the full requested set. Omitted entries may have been withdrawn.
+      // Failed batches fall back to the existing recommendation title.
+      setDisplayEntries(result.entries);
+      setDisplayLookupFailed(result.failed);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [client.mode, movieLookupKeySignature]);
 
   // Hydrate authoritative session on initial mount / page reload
   useEffect(() => {
@@ -549,7 +625,7 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的响应，保留当前最新列表');
+          showToast({ kind: 'staleChat' });
           return;
         }
 
@@ -597,7 +673,7 @@ export function App({
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '发送消息失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedGeneric);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('chat');
@@ -610,9 +686,9 @@ export function App({
             role: 'system',
             text:
               apiErr.code === 'IDEMPOTENCY_CONFLICT'
-                ? '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。'
+                ? t.toasts.conflictChatMsg
                 : apiErr.code === 'STALE_STATE'
-                  ? '列表状态已过期，请刷新当前列表后再继续。'
+                  ? t.toasts.staleChatMsg
                   : apiErr.message,
             timestamp: formatTime(),
             domain: payload.domain,
@@ -626,7 +702,7 @@ export function App({
         syncDevFaultState();
       }
     },
-    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState],
+    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState, t.errors.failedGeneric, t.toasts.conflictChatMsg, t.toasts.staleChatMsg],
   );
 
   const handleSendMessage = useCallback(
@@ -646,7 +722,7 @@ export function App({
   );
 
   const executeRecommend = useCallback(
-    async (payload: RecommendRequest, reasonText?: string) => {
+    async (payload: RecommendRequest, notice?: NoticeText) => {
       setLoading(true);
       setError(null);
       setErrorSource(null);
@@ -655,21 +731,21 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的推荐响应');
+          showToast({ kind: 'staleRecommend' });
           return;
         }
 
         applySessionState(result.data);
         syncDevFaultState();
 
-        if (reasonText) {
-          showToast(reasonText);
+        if (notice) {
+          showToast(notice);
         }
       } catch (err) {
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '更新推荐失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedRecommend);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('recommend');
@@ -679,7 +755,7 @@ export function App({
         syncDevFaultState();
       }
     },
-    [applySessionState, client, showToast, syncDevFaultState],
+    [applySessionState, client, showToast, syncDevFaultState, t.errors.failedRecommend],
   );
 
   const handleDomainSwitch = useCallback(
@@ -710,14 +786,8 @@ export function App({
         limit: 10,
       };
 
-      const domainLabel = nextDomain === 'anime' ? '动漫' : '电影';
-      const switchNotice =
-        droppedCount > 0
-          ? `已切换至${domainLabel}频道，已清除 ${droppedCount} 项不支持的筛选条件`
-          : `已切换至${domainLabel}频道`;
-
       // Manual domain switch calls POST /recommend only (never /chat).
-      void executeRecommend(payload, switchNotice);
+      void executeRecommend(payload, { kind: 'switched', domain: nextDomain, droppedCount });
     },
     [executeRecommend, labOpen, session.filters.domain, session.filters.themes, session.state_version],
   );
@@ -762,7 +832,7 @@ export function App({
         setPendingRetry(null);
 
         if (result.staleIgnored) {
-          showToast('已忽略较旧的反馈响应');
+          showToast({ kind: 'staleFeedback' });
           return true;
         }
 
@@ -788,13 +858,13 @@ export function App({
             {
               id: createId(),
               role: 'system',
-              text: '已撤销上一步操作，列表已更新。',
+              text: t.toasts.undoMessage,
               timestamp: formatTime(),
               domain: data.filters.domain,
               state_version: data.state_version,
             },
           ]);
-          showToast(options?.isDuplicateProbe ? '重复请求未产生副作用' : '已撤销上一步操作');
+          showToast({ kind: options?.isDuplicateProbe ? 'duplicate' : 'undo' });
         } else {
           if (!data.feedback) {
             recordFeedbackEvent({
@@ -814,19 +884,15 @@ export function App({
           const removedFromCurrentList =
             payload.action !== 'save' &&
             !data.items.some((it) => it.item_key === payload.item_key);
-          const actionLabels: Record<DirectFeedbackAction, string> = {
-            watched: '已标记看过，后续将不再重复推荐',
-            save: '已收藏，已加入待看片库',
-            like: removedFromCurrentList
-              ? '已喜欢，已从当前推荐中移出'
-              : '已喜欢，已加入明确偏好',
-            skip: '已跳过，暂不出现在当前列表',
-          };
-          const toastText = options?.isDuplicateProbe
-            ? '重复反馈已幂等处理，未影响其他作品'
-            : itemTitle
-              ? `《${itemTitle}》${actionLabels[payload.action]}`
-              : actionLabels[payload.action];
+          const toastText: NoticeText = options?.isDuplicateProbe
+            ? { kind: 'duplicate' }
+            : {
+                kind: 'feedback',
+                action: payload.action,
+                item_key: payload.item_key,
+                title: itemTitle ?? '',
+                removed: removedFromCurrentList,
+              };
           showToast(
             toastText,
             options?.isDuplicateProbe || !isUndoable ? undefined : data.event_id,
@@ -837,7 +903,7 @@ export function App({
         const apiErr =
           err instanceof PrismApiError
             ? err
-            : new PrismApiError(0, 'UNKNOWN', '提交反馈失败');
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedFeedback);
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('feedback');
@@ -867,6 +933,7 @@ export function App({
       markEventUnavailable,
       recordFeedbackEvent,
       showToast,
+      t.toasts.undoMessage,
       syncDevFaultState,
     ],
   );
@@ -875,7 +942,7 @@ export function App({
     (action: DirectFeedbackAction, item: Item) => {
       const targetSnapshotId = resolveSnapshotForItem(item.item_key);
       if (!targetSnapshotId) {
-        showToast('该作品缺少有效列表快照，暂不支持提交新反馈');
+        showToast({ kind: 'missingSnapshot' });
         return;
       }
       const payload: FeedbackRequest = {
@@ -920,7 +987,7 @@ export function App({
   const handleRunDuplicateFeedbackTest = useCallback(() => {
     const last = lastFeedbackRef.current;
     if (!last) {
-      showToast('请先执行一次卡片反馈或撤销，再测试幂等重发');
+      showToast({ kind: 'devNeedFeedback' });
       return;
     }
     void executeFeedback(last.payload, last.itemTitle, { isDuplicateProbe: true });
@@ -930,11 +997,7 @@ export function App({
     (nextMode: MockFaultMode) => {
       client.setMockFault(nextMode);
       setFaultMode(nextMode);
-      showToast(
-        nextMode === 'none'
-          ? '已恢复正常模拟响应'
-          : '已设置下一次请求的模拟状态',
-      );
+      showToast({ kind: nextMode === 'none' ? 'devFaultCleared' : 'devFaultArmed' });
     },
     [client, showToast],
   );
@@ -1051,7 +1114,7 @@ export function App({
               : (observedItemsRef.current[item.item_key]?.snapshotId ?? null);
 
           if (!targetSnapshotId) {
-            showToast('该作品缺少有效列表快照，暂不支持提交喜欢');
+            showToast({ kind: 'missingSnapshot' });
             return;
           }
 
@@ -1119,12 +1182,9 @@ export function App({
           },
           limit: 10,
         };
-        void executeRecommend(
-          payload,
-          reason === 'skip'
-            ? '已跳过引导，已清除临时类型筛选'
-            : '已完成初始化，已清除临时类型筛选',
-        );
+        void executeRecommend(payload, {
+          kind: reason === 'skip' ? 'onboardingClearedSkip' : 'onboardingClearedComplete',
+        });
       }
     },
     [executeRecommend],
@@ -1181,6 +1241,8 @@ export function App({
     setSession(fresh);
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
+    setDisplayEntries({});
+    setDisplayLookupFailed(false);
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
     setOnboardingSelectedGenres([]);
@@ -1196,7 +1258,7 @@ export function App({
     setFeedbackHistory([]);
     setFaultMode('none');
     setMessages([createWelcomeMessage()]);
-    showToast('已重置模拟会话');
+    showToast({ kind: 'devSessionReset' });
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
@@ -1293,6 +1355,8 @@ export function App({
             activeEventIds={activeEventIds}
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
+            displayEntries={displayEntries}
+            displayLookupFailed={displayLookupFailed}
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
@@ -1370,10 +1434,10 @@ export function App({
             setAssistantOpen(true);
             setMobileDrawerOpen(true);
           }}
-          aria-label="打开 Prism 助手"
+          aria-label={t.header.openAssistantAria}
         >
           <MessageSquareText size={16} style={{ color: 'var(--accent-primary)' }} />
-          <span>Prism 助手</span>
+          <span>{t.assistant.title}</span>
         </button>
       )}
 
@@ -1385,6 +1449,7 @@ export function App({
             ? effectiveMetadataProvider(detailItem)
             : null
         }
+        displayEntry={detailItem ? displayEntries[detailItem.item_key] : undefined}
         metadataLoading={metadataLoading}
         filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
         snapshotId={detailItem ? resolveSnapshotForItem(detailItem.item_key) : null}
@@ -1414,6 +1479,7 @@ export function App({
             ? effectiveMetadataProvider(chooseDraft.item)
             : null
         }
+        displayEntry={chooseDraft ? displayEntries[chooseDraft.item.item_key] : undefined}
         isAlreadyChosen={
           chooseDraft !== null &&
           chosenSelection?.item.item_key === chooseDraft.item.item_key
@@ -1421,7 +1487,7 @@ export function App({
         onConfirm={(item, domain) => {
           setChosenSelection({ item, domain });
           setChooseDraft(null);
-          showToast(`已选定《${item.title}》（仅当前页面有效）`);
+          showToast({ kind: 'chosen', item_key: item.item_key, title: item.title });
         }}
         onClearSelection={() => {
           setChosenSelection(null);
@@ -1435,6 +1501,7 @@ export function App({
         isOpen={libraryOpen}
         initialTab={libraryInitialTab}
         entries={libraryEntries}
+        displayEntries={displayEntries}
         activityEvents={displayedHistory}
         activeEventIds={activeEventIds}
         busy={loading}
@@ -1449,7 +1516,26 @@ export function App({
       {/* Floating Feedback / Undo Toast */}
       {toast && (
         <div className="prism-toast" role="status" aria-live="polite">
-          <span>{toast.text}</span>
+          <span>
+            {typeof toast.text === 'string'
+              ? toast.text
+              : toast.text.kind === 'feedback'
+                ? t.toasts.feedback(
+                    toast.text.action,
+                    displayTitle(toast.text, locale, displayEntries[toast.text.item_key]),
+                    toast.text.removed,
+                  )
+                : toast.text.kind === 'chosen'
+                  ? t.toasts.chosen(
+                      displayTitle(toast.text, locale, displayEntries[toast.text.item_key]),
+                    )
+                  : toast.text.kind === 'switched'
+                    ? t.toasts.switched(
+                        t.domain[toast.text.domain].label,
+                        toast.text.droppedCount,
+                      )
+                    : t.toasts[toast.text.kind]}
+          </span>
           {toast.eventId && activeEventIds.includes(toast.eventId) && (
             <button
               type="button"
@@ -1462,12 +1548,12 @@ export function App({
               }}
             >
               <Undo2 size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-              撤销
+              {t.dashboard.undo}
             </button>
           )}
           <button
             type="button"
-            aria-label="关闭提示"
+            aria-label={t.toasts.closeAria}
             onClick={() => setToast(null)}
             style={{
               background: 'transparent',
