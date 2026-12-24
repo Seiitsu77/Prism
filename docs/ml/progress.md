@@ -1,3 +1,38 @@
+# Phase 2.7A 收尾与 2.7B · 本机试跑入口
+
+从干净的 feature/recommendation（cb88770）开发。只读对照 prism-claude 578b518 的模型许可、候选审核与文档。详见[本机运行、人工检查与续跑手册](phase27b_titles.md)。
+
+- 修改 `ml/title_pilot/{models,pipeline,cases,__main__}.py`，严格执行 Plain 校验。单条异常与历史缓存中的不合格输出隔离，正常拒答保留，合成入口不导出空文件。盲测加强对隐藏字符、标点、年份和导演名的遮挡。
+- 新增 `ml/title_pilot/{local,telemetry}.py`。真实入口只允许本机 qwen3.5:9b。调用 Claude 原版 check-model，核验固定来源、快照、主文件、清单、v4、已有修正及双语表，锁定样本与模型摘要。强制首批 20 条暂停，需检查后提交首批文件摘要方可继续。记录结构化成功率、拒答率、错误、耗时、整卡采样显存。运行期间用 list-titles 验收候选文件。没有公共契约变更请求。
+- 新增 `tests/ml/test_title_local.py`、`tests/ml/check_title_review.py` 和 `docs/ml/phase27b_titles.md`，更新此进度。Claude 的真实 check-model 返回 allowed=true、local_inference。只读 check 两次得到同一 SHA-256，100 / 50 / 50 共 200 条。未读 141 条待审作品，已有人工修正键不入样本，未写入任何真实候选文件。独立验证了显存读取。
+- 26 项专项通过，原版 Plain 和 TitleReview 在临时合成数据中校验通过。U+200B 出现在第 4 条时，首批 19 条可审，最终 199 条可审。完整 ML pytest 194 通过、1,587 个子测试通过，缺少后端可选依赖导致 5 项跳过，unittest 134 项中同样跳过 5 项。ml/.venv 中顶层 pytest 134 项及 1,579 个子测试全部通过，unittest 134 项通过，覆盖上述 5 项。套件有重叠。范围检查通过。
+- 默认本机模型清单未见指定 9B。本轮未下载模型、未启动推理、未调用外部服务，未写入正式数据库或更改审核程序与登记。下一步由操作人手动安装并检查前 20 条，真实模型性能和译名质量待测。
+
+```powershell
+git status -sb
+git branch --show-current
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:HF_HOME = "$PWD\ml\raw\hf"
+$env:OMP_NUM_THREADS = '1'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -S -m unittest tests.ml.test_title_local tests.ml.test_title_pilot
+& $py -B -S -m ml.title_pilot.local --help
+& $py -B -S -c "from ml.title_pilot.telemetry import used_mib; print('GPU 0, current device memory used (MiB)', used_mib())"
+& $py -B -m pytest -q -rs -p no:cacheprovider tests/ml
+& $py -B -m unittest discover -s tests/ml
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -m ml.title_pilot.local check
+& $py -B -m tests.ml.check_title_review
+$suite = Get-ChildItem tests/ml -Filter 'test_*.py' -File
+& $py -m pytest -q -p no:cacheprovider @($suite.FullName)
+& $py -m unittest discover -s tests/ml
+& $py scripts/check_scope.py
+git diff --cached --check
+```
+
 # Phase 2.7A · 片名候选离线验证
 
 在干净的 feature/recommendation 从 8f8ed6b 快进至 5c9a279。按双层解压目录 `../Prism-27A/Prism-27A/` 中的 START.md、CODEX.md 和合成参考样例执行。[审计结果与复现命令](phase27a_titles.md)含两张覆盖表、模型状态、授权前提、冻结样本摘要、待审导出验证和下一步。

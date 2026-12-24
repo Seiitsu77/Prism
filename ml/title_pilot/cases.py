@@ -28,6 +28,11 @@ def norm(value):
     return "".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+def blind_form(value):
+    # Also catch punctuation, hidden formatting and variation selectors in aliases.
+    return "".join(c for c in norm(value) if unicodedata.category(c)[0] in "LNS")
+
+
 def validate(rows):
     if not 1 <= len(rows) <= 200:
         raise ValueError("expected 1..200 cases")
@@ -55,7 +60,8 @@ def validate(rows):
         if answers is not None:
             if not isinstance(answers, list) or not answers or not all(map(bt.clean, answers)):
                 raise ValueError("invalid reference")
-            if any(norm(a) in norm(t) for a in answers for t in [*clues, data["title_en"], data["director"]] if t):
+            visible = [*clues, data["title_en"], data["director"], str(year) if year else None]
+            if any(blind_form(a) in blind_form(t) for a in answers for t in visible if t):
                 raise ValueError("reference leaked into input")
 
 
@@ -87,11 +93,12 @@ def freeze(records, excluded):
             continue
         group = "both" if cn else "en_only" if en else "missing"
         answer = norm(cn) if cn else None
-        if answer and answer in norm(en):
+        hidden = blind_form(cn) if cn else None
+        if cn and hidden in blind_form(en):
             skipped["leak"] += 1
             continue
         director = record["director"]
-        if answer and director and answer in norm(director):
+        if hidden and director and hidden in blind_form(director):
             director = None
         distinct = {}
         for value in record["candidates"]:
@@ -99,11 +106,14 @@ def freeze(records, excluded):
                 distinct.setdefault(norm(name), name)
         # Record only the unblinded exact lookup baseline, never the answers in input.
         lookup = bool(answer and answer in distinct)
-        clues = [v for k, v in distinct.items() if not answer or answer not in k][:8]
+        clues = [v for v in distinct.values() if not hidden or hidden not in blind_form(v)][:8]
         if not en and not clues:
             skipped["unidentifiable"] += 1
             continue
-        data = dict(title_en=en, year=record["year"], director=director, candidates=clues)
+        year = record["year"]
+        if hidden and year and hidden in str(year):
+            year = None
+        data = dict(title_en=en, year=year, director=director, candidates=clues)
         case = dict(case_id=key, stratum=group, input=data, accepted=[cn] if cn else None)
         pools[group].append((case, lookup))
 
@@ -124,7 +134,7 @@ def freeze(records, excluded):
 
 
 def approved_sample(rows, keys, snapshot, corrections):
-    """Pure sampling step for a future authorized local pilot. No transport."""
+    """Pure sampling step for the authorized local pilot. No transport."""
     records = [features(row, snapshot) for row in rows]
     if {r["item_key"] for r in records} != keys or not corrections.keys() <= keys:
         raise ValueError("catalog keys differ")

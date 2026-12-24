@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 
 from .cases import compact, digest, validate
-from .models import PROMPT, SCHEMA, Pause, Throttled, configuration, parse_output
+from .models import PROMPT, SCHEMA, Pause, Throttled, configuration, parse_output, plain
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,7 @@ class Journal:
         records, status = [], "complete"
         for index, row in enumerate(rows):
             if index == 20:
-                if any(r["decision"].startswith("invalid") for r in records):
+                if all(r["decision"].startswith("invalid") for r in records):
                     status = "format_failed"
                     break
                 if not continue_after_check or not all(r["cached"] for r in records):
@@ -124,17 +124,29 @@ class Journal:
                 with self.db:
                     self.db.execute("INSERT INTO results VALUES (?,?,?)",
                                     (cache_id, compact(entry), digest([cache_id, entry])))
-            records.append(dict(**entry, cached=bool(saved)))
+            records.append(dict(**checked_record(entry), cached=bool(saved)))
         return dict(run=run_id, status=status, manifest=manifest, records=records)
 
 
+def checked_record(record):
+    """Old checkpoints may predate Plain validation. Keep their checksums intact."""
+    try:
+        if record["decision"] == "suggest":
+            plain(record["candidate"])
+        elif record["candidate"] is not None:
+            raise ValueError("unexpected candidate")
+    except ValueError:
+        return dict(record, decision="invalid_schema", candidate=None)
+    return record
+
+
 def review(result):
-    if result["status"] != "complete":
+    if result["status"] not in ("complete", "inspect_first_20"):
         raise ValueError("incomplete pilot")
     manifest = result["manifest"]
     config = manifest["config"]
     items = [dict(item_key=r["item_key"], decision=r["decision"], candidate=r["candidate"],
-                  review_status="pending") for r in result["records"]
+                  review_status="pending") for r in map(checked_record, result["records"])
              if r["decision"] in ("suggest", "abstain")]
     return dict(schema_version=1, source="wikidata", snapshot=manifest["snapshot"],
                 **{k: config[k] for k in ("candidate_provider", "model", "model_version", "prompt_version")},

@@ -35,7 +35,11 @@ def run_local(args, rows):
                                      continue_after_check=args.continue_after_check)
     report = summary(result, rows)
     if result["status"] == "complete" and args.review:
-        report["review_sha256"] = bt.save_new(review(result), args.review)
+        file = review(result)
+        if file["items"]:
+            report["review_sha256"] = bt.save_new(file, args.review)
+        else:
+            report["status"] = "no_reviewable_items"
     return report
 
 

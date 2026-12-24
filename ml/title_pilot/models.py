@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import unicodedata
 from email.utils import parsedate_to_datetime
 
 from .. import bilingual_titles as bt
@@ -44,6 +45,16 @@ class Throttled(Exception):
             return fallback
 
 
+def plain(value):
+    """Mirror app.catalog.model_use.Plain without importing backend dependencies."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 300:
+        raise ValueError("invalid candidate length")
+    if (value != " ".join(unicodedata.normalize("NFC", value).split())
+            or any(unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") for c in value)):
+        raise ValueError("noncanonical candidate")
+    return value
+
+
 def parse_output(body):
     if not isinstance(body, str) or len(body) > 4096:
         raise ValueError("invalid body")
@@ -52,10 +63,9 @@ def parse_output(body):
         raise ValueError("invalid fields")
     if result["decision"] == "abstain" and result["candidate"] is None:
         return None
-    candidate = bt.clean(result["candidate"])
-    if result["decision"] != "suggest" or not candidate:
-        raise ValueError("invalid candidate")
-    return candidate
+    if result["decision"] != "suggest":
+        raise ValueError("invalid decision")
+    return plain(result["candidate"])
 
 
 def public_input(data):
