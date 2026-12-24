@@ -17,6 +17,7 @@ from app import telemetry
 from app.agent import evidence, genres, instruction
 from app.agent.checks import Doubt, check_possible, check_search, check_write
 from app.agent.evidence import AGAINST, FOR
+from app.agent.filter_edits import canonical_edit
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lengths import freed as freed_in
 from app.agent.lengths import lengths as lengths_in
@@ -69,7 +70,7 @@ class HybridIntentParser:
         return decision.intent
 
     def decide(self, message: str, context: IntentContext) -> Decision:
-        message, waived = evidence.without_waived(message)
+        message, waived = evidence.without_waived(canonical_edit(message, context))
         text = evidence.prepare(message, context.titles)
         proposed = self._rules.read(message, context)
         try:

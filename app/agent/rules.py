@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from app.agent import evidence, genres, instruction, mood
 from app.agent.checks import Doubt, check_bounds, check_complete, check_supported, check_write
+from app.agent.filter_edits import canonical_edit
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lexicon import (
     ACTIONS,
@@ -153,7 +154,7 @@ class _Reference:
 class RuleIntentParser:
     def parse(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
         """What to do, or a question if any part of the message would be left undone without a word."""
-        message, _ = evidence.without_waived(message)
+        message, _ = evidence.without_waived(canonical_edit(message, context))
         intent = self.read(message, context)
         text = evidence.prepare(message, context.titles)
         try:
