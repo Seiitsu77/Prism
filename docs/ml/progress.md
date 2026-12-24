@@ -1,3 +1,37 @@
+# Phase 3A · 独立对话意图配对评测
+
+从干净的 feature/recommendation 执行 git fetch origin 和 git merge --ff-only origin/main，基线 44752c5 已是最新 main。仅修改 tests/ml 与 docs/ml。没有应用、共享契约、推荐逻辑或依赖变更。未访问真实目录和译名试验数据，无外部模型调用。
+
+- 新增 `tests/ml/dialog_eval.py`，使用标准库校验冻结题库和两份预测，按 ID 配对，按最终筛选、反馈动作及目标、澄清计分。报告包含分类、搜索语言、20 个子组、失败原因、风险 ID、调用比例与延迟分母。显式故障保留在分母，错误写入提议单独报告，实际数据库误写保持未测。
+- `tests/ml/fixtures/cases.jsonl` 为原始 100 题，`tests/ml/.gitattributes` 仅对该文件禁用换行转换。新增 `tests/ml/dialog_drill.py` 和 `tests/ml/test_dialog_eval.py`。演练文件仅在本机受忽略目录。新增[交接手册与演练表](phase3a_dialog_eval.md)，更新本进度。
+- 专项 unittest 和发现各 12 项通过，pytest 12 项与 30 个子测试通过，测试重叠。四份人工输出共 400 个逐题结论与外部参考程序完全一致。满分 100/100，全澄清 20/100。另一对人工演练双方都对 92、改善 4、回退 3、双方都错 1。无测试失败。范围检查通过。
+- 未运行真实规则或混合解析器，未验证模型故障回退、实际工具写入、撤销事务、端到端延迟或推荐效果。人工演练不代表模型表现。集成时需提供两份同题预测，记录真实请求顺序和路由语义，用独立集成测试确认反馈误写为零。无新增契约请求。
+
+```powershell
+git status -sb
+git branch --show-current
+git fetch origin
+git merge --ff-only origin/main
+$env:PYTHONIOENCODING = 'utf-8'
+$kit = '../Prism-3A/Prism-3A'
+$dir = 'tests/ml/.cache/phase3a'
+Get-FileHash -LiteralPath tests/ml/fixtures/cases.jsonl -Algorithm SHA256
+python -B -S -m tests.ml.dialog_drill $dir
+python -B -S -m tests.ml.dialog_eval --cases tests/ml/fixtures/cases.jsonl --left "$dir/left.jsonl" --right "$dir/right.jsonl" --output "$dir/paired.json"
+python -B -S -m tests.ml.dialog_eval --left "$dir/perfect.jsonl" --right "$dir/clarify.jsonl" --output "$dir/controls.json"
+python -B -S -m unittest -v tests.ml.test_dialog_eval
+python -B -S -m unittest discover -s tests/ml -p 'test_dialog*.py'
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -m pytest -q -p no:cacheprovider tests/ml/test_dialog_eval.py
+# 仅交叉核对使用外部参考程序和已有后端兼容环境。复跑演练请换新目录。
+foreach ($label in 'perfect','clarify','left','right') {
+    & $py -B "$kit/evaluate.py" --detail --predictions "$dir/$label.jsonl"
+}
+git fetch origin
+python -B scripts/check_scope.py
+git diff --cached --check
+```
+
 # Phase 2.7A 收尾与 2.7B · 本机试跑入口
 
 从干净的 feature/recommendation（cb88770）开发。只读对照 prism-claude 578b518 的模型许可、候选审核与文档。详见[本机运行、人工检查与续跑手册](phase27b_titles.md)。
