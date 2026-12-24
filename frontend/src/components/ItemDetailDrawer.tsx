@@ -91,6 +91,11 @@ export function ItemDetailDrawer({
 
   const fallbackTitles = resolveDisplayTitles(item, metadata);
   const hasMatchingDisplayEntry = displayEntry && displayEntry.item_key === item.item_key;
+  const isMissingTitle = Boolean(
+    hasMatchingDisplayEntry &&
+      !displayEntry.title_zh_cn?.trim() &&
+      !displayEntry.title_en?.trim(),
+  );
   const primaryTitle = hasMatchingDisplayEntry
     ? displayTitle(item, locale, displayEntry)
     : fallbackTitles.primaryTitle;
@@ -149,6 +154,8 @@ export function ItemDetailDrawer({
         <div className="drawer-scroll">
           <div className={`detail-artwork-frame ${!isAnime ? 'detail-artwork-frame--movie' : ''}`}>
             <ItemArtwork
+              itemKey={item.item_key}
+              isMissingTitle={isMissingTitle}
               posterUrl={effectivePosterUrl}
               posterAlt={metadata?.poster_alt}
               posterKind={effectivePosterUrl ? undefined : metadata?.poster_kind}

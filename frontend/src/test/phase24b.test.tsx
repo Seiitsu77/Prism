@@ -192,14 +192,14 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
     const card = await screen.findByTestId('rec-card-movie:wikidata:Q900099');
     const plate = within(card).getByTestId('poster-placeholder');
     expect(plate).toHaveAttribute('data-variant', 'editorial-movie');
-    expect(plate).toHaveAttribute('data-palette', 'scifi');
+    expect(plate).toHaveAttribute('data-palette', 'scifi-cobalt');
     expect(plate).not.toHaveTextContent('暂无海报');
     // Zero fabricated rating / score / percentage / year / runtime
     expect(card).not.toHaveTextContent('0.73');
     expect(card).not.toHaveTextContent('73%');
     expect(card).not.toHaveTextContent('评分');
     expect(card).not.toHaveTextContent('分钟');
-    expect(plate.querySelector('.cinema-plate-year')).toBeNull();
+    expect(plate.querySelector('.tp-decade')).toBeNull();
 
     // Open detail drawer and close with Escape (a11y preserved)
     await user.click(within(card).getByRole('button', { name: /查看《.*》详情/ }));
@@ -220,7 +220,7 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
     const { rerender } = render(
       <ItemArtwork domain="movie" title="无年份电影" tags={['悬疑']} />,
     );
-    expect(screen.getByTestId('poster-placeholder').querySelector('.cinema-plate-year')).toBeNull();
+    expect(screen.getByTestId('poster-placeholder').querySelector('.tp-decade')).toBeNull();
 
     rerender(
       <ItemArtwork
@@ -231,8 +231,11 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
         runtimeMinutes={104}
       />,
     );
-    expect(screen.getByTestId('poster-placeholder').querySelector('.cinema-plate-year')).toHaveTextContent(
+    expect(screen.getByTestId('poster-placeholder').querySelector('.tp-bottom-row')).toHaveTextContent(
       '2019',
+    );
+    expect(screen.getByTestId('poster-placeholder').querySelector('.tp-decade')).toHaveTextContent(
+      '2010s',
     );
     expect(screen.getByTestId('poster-placeholder')).toHaveTextContent('104 分钟');
   });

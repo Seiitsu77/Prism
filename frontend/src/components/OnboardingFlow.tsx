@@ -497,6 +497,13 @@ export function OnboardingFlow({
               >
                 <div className="onboarding-seed-art">
                   <ItemArtwork
+                    itemKey={item.item_key}
+                    isMissingTitle={Boolean(
+                      displayEntry &&
+                        displayEntry.item_key === item.item_key &&
+                        !displayEntry.title_zh_cn?.trim() &&
+                        !displayEntry.title_en?.trim(),
+                    )}
                     posterUrl={(displayEntry?.item_key === item.item_key ? displayEntry.poster_url : null) ?? metadata?.poster_url}
                     posterAlt={metadata?.poster_alt}
                     posterKind={metadata?.poster_kind}

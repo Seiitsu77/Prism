@@ -84,10 +84,10 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
       );
       const plate = screen.getByTestId('poster-placeholder');
       expect(plate).toHaveAttribute('data-variant', 'editorial-movie');
-      expect(plate.querySelector('.cinema-plate-monogram')).toHaveTextContent(
+      expect(plate.querySelector('.tp-monogram')).toHaveTextContent(
         c.expectedMonogram,
       );
-      expect(plate.querySelector('.cinema-plate-year')).toBeNull();
+      expect(plate.querySelector('.tp-decade')).toBeNull();
       expect(plate).not.toHaveTextContent('评分');
       expect(plate).not.toHaveTextContent('分钟');
       unmount();
