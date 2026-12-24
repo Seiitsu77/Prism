@@ -7,8 +7,7 @@ import logging
 
 import pytest
 
-from app import telemetry
-from app.agent import hybrid, local_model, rules
+from app.agent import checks, local_model, questions
 from app.agent.hybrid import HybridIntentParser
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.local_model import Proposal, Unavailable
@@ -114,7 +113,7 @@ def test_other_searches_of_which_every_word_is_certain(message, context, found):
     ("除了恐怖片还想看喜剧", ""), ("动画电影", ""), ("how do I switch to movies?", ""), ("“换成电影”", ""), ("你好", ""), ("字" * 301, ""),
     # The model would have to be asked about these if it were not for one thing in them.
     ("a TV series with robots please", "只支持动漫和电影"), ("any genre, comedy with robots", "互相矛盾"), ("movies under 90 minutes or two hours max", "最多"),
-    ("drop the episode limit", "按片长筛选"), ("anime movies please", rules.ANIMATED_FILM), ("天气不错", ""), ("今天加班好累", ""), ("别换成电影", ""), ("我想看", "")])
+    ("drop the episode limit", "按片长筛选"), ("anime movies please", questions.ANIMATED_FILM), ("天气不错", ""), ("今天加班好累", ""), ("别换成电影", ""), ("我想看", "")])
 def test_what_needs_no_model_to_be_asked_about(message, says):
     decision = decide(message, context=MOVIE)
     assert isinstance(decision.intent, ClarifyIntent)
@@ -134,9 +133,9 @@ def test_why_it_is_asked(message, route, reason):
 
 @pytest.mark.parametrize("intent", [SearchIntent(), SearchIntent(max_minutes=90), SearchIntent(max_episodes=120), SearchIntent(domain="anime", max_minutes=120)])
 def test_the_rules_are_checked_too(intent):
-    with pytest.raises(hybrid._Doubt):
-        hybrid._check_search(intent, "两小时以内", MOVIE)
-    hybrid._check_search(SearchIntent(max_minutes=120), "两小时以内", MOVIE)
+    with pytest.raises(checks.Doubt):
+        checks.check_search(intent, "两小时以内", MOVIE)
+    checks.check_search(SearchIntent(max_minutes=120), "两小时以内", MOVIE)
 
 
 def test_a_long_message_is_no_simple_search():
@@ -148,7 +147,7 @@ def test_a_long_message_is_no_simple_search():
 def test_nobody_is_left_with_half_of_what_they_said():
     """These are searches to the rules, which pass over the words they do not know."""
     for message in ("换成2015年之后上映的电影", "国产科幻电影", "换成电影，不要太长"):
-        assert isinstance(RuleIntentParser().parse(message, ANIME), SearchIntent)
+        assert isinstance(RuleIntentParser().read(message, ANIME), SearchIntent)
         assert isinstance(decide(message).intent, ClarifyIntent)
 
 
@@ -232,8 +231,8 @@ def test_a_rejected_proposal(message, context, says, reason):
 
 
 @pytest.mark.parametrize(("says", "question"), [
-    (proposal([("心理博弈", "烧脑")], domain="other"), rules.ONLY_TWO_CHANNELS), (proposal([("心理博弈", "烧脑")], length=("vague", None, None)), hybrid.WHICH_LENGTH),
-    (proposal([("惊悚", "烧脑")]), rules.WHICH_THEME), (proposal([("心理博弈", "费脑子")]), hybrid.UNCLEAR)])
+    (proposal([("心理博弈", "烧脑")], domain="other"), questions.ONLY_TWO_CHANNELS), (proposal([("心理博弈", "烧脑")], length=("vague", None, None)), questions.WHICH_LENGTH),
+    (proposal([("惊悚", "烧脑")]), questions.WHICH_THEME), (proposal([("心理博弈", "费脑子")]), questions.UNCLEAR)])
 def test_the_question_fits_what_is_missing(says, question):
     assert decide(BRAINY, says).intent == ClarifyIntent(question=question)
 
@@ -248,7 +247,7 @@ def test_no_answer_is_no_reason_to_guess(says):
     decision = decide("想看烧脑的电影，两小时以内", says)
     assert isinstance(RuleIntentParser().parse("想看烧脑的电影，两小时以内", ANIME), SearchIntent)  # Without "烧脑".
     assert (decision.route, decision.reason) == ("fallback", str(says))
-    assert decision.intent == ClarifyIntent(question=hybrid.UNCLEAR)
+    assert decision.intent == ClarifyIntent(question=questions.UNCLEAR)
 
 
 def test_every_question_is_a_fixed_one():
@@ -258,8 +257,8 @@ def test_every_question_is_a_fixed_one():
         (f"烧脑的{secret}", proposal([("心理博弈", "烧脑")], other=[secret])), (f"烧脑的{secret}", proposal([("恐怖", secret)], kind="clarify")),
         (f"{secret}年份2020年以后", None), (f"“收藏{secret}”", None)]}
     assert asked and all(secret not in question for question in asked)
-    fixed = {value for module in (rules, hybrid) for name, value in vars(module).items() if name.isupper() and isinstance(value, str)}
-    assert asked <= fixed | {hybrid.cannot_filter("year")}
+    fixed = {value for name, value in vars(questions).items() if name.isupper() and isinstance(value, str)}
+    assert asked <= fixed | {questions.cannot_filter("year")}
 
 
 def test_only_the_message_reaches_the_model_and_titles_do_not():

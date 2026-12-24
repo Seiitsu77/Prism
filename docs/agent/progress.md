@@ -12,27 +12,30 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 ## Phase 3A：混合解析和澄清
 
-用法、流程、日志和限制见 [hybrid-intents.md](hybrid-intents.md)。**默认仍是 `rules`，搜索与 `main` 相同，只修了误写反馈（见下）。没有修改 v2 接口、`contracts/`、数据库和依赖。** 没有合并和部署。
+用法、流程、日志和限制见 [hybrid-intents.md](hybrid-intents.md)。**默认仍是 `rules`，但它与 `main` 不再相同：误写反馈和漏掉条件的搜索现在会追问（见下）。没有修改 v2 接口、`contracts/`、推荐算法、数据库和依赖。** 没有合并和部署。
 
 - **`PRISM_INTENT_MODE=hybrid`**：规则读懂的反馈、撤销和搜索照旧直接执行，没有完全读懂的搜索才问本机 Ollama 的 `qwen3.5:9b`。地址和模型固定，拒绝远程模型和重定向，不下载。
 - **模型只提议搜索或追问**，主题、引用的原话、频道、单位、数字、否定和上下限都由程序核对，不符就追问，会话不变。
-- **不能筛选的要求会说明**：年份、评分、国家、人物、最低片长等。“不限年份”这类取消限制不受影响。
+- **不能筛选的要求会说明，默认的 `rules` 模式也一样**：年份、评分、国家、导演、演员、最低片长等。以前“国产科幻电影”会只按科幻搜索，现在会说明不能按国家筛选，会话不变。“不限年份”这类取消限制照常搜索。
+- **一句话里既有反馈又有新的搜索要求时，请用户分两步说**，两种模式都不会只做一半。用空格、`~` 或 `and` 代替逗号时也一样。
 - **引号、模板、转述、假设和英文否定都不会写入反馈，默认的 `rules` 模式也一样。** 后者由产品负责人在 2026-12-24 决定，两种模式共用 `app/agent/doubt.py`。以前会执行的 `he said 收藏第二部`、`“收藏第二部”` 和加引号的 `“撤销”` 现在会追问，[代价见说明](hybrid-intents.md#默认的-rules-模式)。
 - **总超时和并发可以配置**，等待期间没有锁和数据库事务。模型不可用时只执行完整确定的规则结果，否则追问。
 - **离线评测入口** `python -m tests.agent.evaluate_intents`，支持 `rules` 和 `hybrid`。
 
-**请集成负责人处理**：真实 100 条还没有跑。命令见[离线评测](hybrid-intents.md#离线评测)，两种模式各跑一次。没有打开过题目、参考答案和评分脚本。
+**请集成负责人处理**：正式 100 条要用这一版重新跑，两种模式各一次，命令见[离线评测](hybrid-intents.md#离线评测)。这里没有打开过题目、参考答案和评分脚本，也没有针对题目调整。
 
-**默认模式还有的问题**：[搜索仍可能只读懂一部分就执行](hybrid-intents.md#默认的-rules-模式)，例如“国产科幻电影”只看科幻。混合模式会说明或追问。`main` 上 `rules` 的旧评测成绩不包含这次修复，需要重跑。
+**默认模式还有的问题**：[不认识的描述仍会被忽略](hybrid-intents.md#默认的-rules-模式)，例如“节奏快的科幻电影”只看科幻。**两种模式的行为都变了，以前的评测成绩需要重跑。**
 
-**没有验证**：正式题目的成绩，真实用户的说法，与真实前端联调，其他显卡上的速度，多人同时使用模型。
+**没有验证**：正式题目的成绩，真实用户的说法，这次修复之后的真实模型回答（发给模型的内容没有改动），与真实前端联调，其他显卡上的速度，多人同时使用模型。
 
 **怎样验证的**（命令见[运行](#运行)，数字见[测试结果](#测试结果)）：
 
 - 模型部分全部用假 Ollama 测试，包括重定向、远程模型、缺少模型、未加载、超时、逐字节的慢回答、超大和格式错误的回答、多余或重复的字段。普通测试不调用真实模型。
 - 现有的整套 API 测试在混合模式下也运行，模型设为不可用：`$env:PRISM_TEST_INTENT_MODE = 'hybrid'`。
-- `rules` 模式与 `origin/main`（`44752c5`）逐条比较：测试里出现的 5,166 条文字，每条三种上下文。搜索和追问全部相同，只有 10 条引号、转述、假设或带有其他要求的说法从写入变成追问。另把 6 条反馈和撤销放进 71 种中英文说法里比较，也只有这一种变化。
-- 逐处改坏误写检查 17 处，测试都能发现。
+- `rules` 模式与 `origin/main`（`44752c5`）逐条比较：测试里出现的文字，加上 6 条反馈和撤销放进 71 种中英文说法，共 5,658 条，每条三种上下文。**仍然执行、但结果不同的只有一条**：“想看 12 集以内的心理博弈番”以前因为数字旁边的空格漏掉了 12 集，现在能读到。其余变化都是从执行变成追问（搜索 19 条、反馈 157 条、撤销 26 条，后两类大多来自上述说法），或追问的文字变得更具体（274 条）。
+- 720 种“反馈加搜索”的写法（10 种句子、36 种分隔、两种频道），没有一种只执行一半。
+- 新的 API 测试在两种模式下比较整个会话、反馈记录和引擎调用次数，追问前后完全相同，然后分两步说都能执行。
+- 逐处改坏误写检查 17 处，改坏这次共用的检查 38 处。后者有 7 处起初没有测试能发现，补充后都能发现。
 - 在 PostgreSQL 上从假 Ollama 一侧观察，等待期间没有连接和事务。等待中另一个请求先写入时，迟到的回答返回 409。
 - 逐处改坏新代码 167 处，补充测试后除一处多余的参数（已删除）外都能发现。
 - 用真实的本机模型按[文档](hybrid-intents.md#启用和关闭)启动过一次，使用内存存储和自带的示例作品，走完了从番剧换到电影、假设的说法、年份限制、收藏和撤销，结果与预期一致。
@@ -467,7 +470,8 @@ HTTP 路由 main.py
       ├ SessionStore storage/     memory.py 或 postgres.py，提交时再检查一遍
       ├ Agent agent/orchestrator.py   解析 → 校验 → 指代消解 → 选工具 → 回复
       │   └ IntentParser agent/rules.py   固定规则，默认
-      │       或 agent/hybrid.py             规则优先，其余搜索问 agent/local_model.py，再用 evidence.py、lengths.py 和 instruction.py 核对
+      │       或 agent/hybrid.py             规则优先，其余搜索问 agent/local_model.py，再核对提议
+      │       两者共用 agent/checks.py     漏掉条件、反馈加搜索时追问
       └ Toolbox agent/tools.py        recommend · record_feedback · undo_feedback
           └ EngineAdapter engine/adapter.py   调用引擎，检查返回，附上版本
               ├ fake.py 或 backend.domains.recommend   自带作品
@@ -485,7 +489,7 @@ HTTP 路由 main.py
 - **只有一条写入路径。** 对话和按钮操作共用同一组工具。工具只返回 `Proposal`，由存储层一次提交，所以模型或引擎出错时不会留下一半的写入。
 - **解析器只能提议。** 意图里没有作品键和事件编号，只有“第几个”或标题，由后端对照用户当时看到的快照解析。模型输出不合格式按服务不可用处理。
 - **不确定就反问。** 下限、一次多部、“不喜欢”和未支持的频道都无法用契约准确表达，一律澄清且不改版本。
-- **写事件要求完全听懂。** 误写一条反馈比多问一句代价高，所以反馈和撤销采用白名单。条件类改动不产生事件，只排除非要求的语气，允许句中有听不懂的描述。
+- **写事件要求完全听懂。** 误写一条反馈比多问一句代价高，所以反馈和撤销采用白名单。条件类改动不产生事件，只排除非要求的语气和不能筛选的条件，默认模式允许句中有听不懂的描述。
 - **主题跨频道，长度上限不跨。** 切走再切回时，原来的集数上限不会恢复。
 - **偏好不另存一份。** 反馈事件是唯一依据，偏好随用随算。这样撤销、重放和重启都不需要额外处理，也没有数据不一致的可能。
 - **不信任引擎输出。** 频道、数量、重复、排除项、排序和长度上限逐项检查，违反契约返回 503。
@@ -514,10 +518,10 @@ HTTP 路由 main.py
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
 | `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0007` |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
-| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法）。Phase 3A 新增 `doubt.py`（写入前的检查，两种模式共用）、`hybrid.py`（混合解析）、`local_model.py`（本机 Ollama）、`evidence.py`（原话里确定的主题、频道和不支持的要求）、`lengths.py`（长度和上下限）和 `instruction.py`（是指令还是谈论） |
+| `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法）。Phase 3A 新增 `checks.py` 和 `doubt.py`（执行前的检查，两种模式共用）、`questions.py`（共用的追问文字）、`hybrid.py`（混合解析）、`local_model.py`（本机 Ollama）、`evidence.py`（原话里确定的主题、频道和不支持的要求）、`lengths.py`（长度和上下限）和 `instruction.py`（是指令还是谈论） |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
 | `app/requirements.txt`、`app/requirements-dev.txt` | 运行与测试依赖 |
-| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py`，Phase 2.6B 新增 `tests/api/test_title_lookup.py` 和 `tests/integration/test_title_files.py`（片名查询和文件格式），Phase 3A 新增 `tests/agent/` 下的 `test_hybrid.py`、`test_evidence.py`、`test_local_model.py`、`fake_ollama.py`（假 Ollama）、离线评测 `evaluate_intents.py` 及其测试，以及 `tests/api/test_hybrid_chat.py` |
+| `tests/api/`、`tests/agent/`、`tests/integration/` | 接口、单元与跨频道测试。Phase 1.1 新增 `tests/api/test_non_actions.py` 和 `tests/api/test_feedback_state.py`，Phase 2.1.1 新增 `tests/api/test_skip_expiry.py` 和 `tests/integration/test_catalog_records.py`，Phase 2.2 新增 `tests/agent/test_telemetry.py` 和 `tests/integration/test_media_mapping.py`，Phase 2.3A 新增 `tests/integration/test_embedding_records.py`，Phase 2.3B 新增 `tests/integration/test_semantic_texts.py` 和 `tests/integration/test_export_files.py`（导出时的文件安全），Phase 2.3C 新增 `tests/agent/test_personalization.py`（画像、打分和配置），Phase 2.3D 新增 `tests/agent/test_load_test.py`，Phase 2.4D 新增 `tests/agent/test_genres.py`、`tests/api/test_avoided_genres.py`、`tests/integration/test_converted_files.py`（接收检查）和它与导入方案共用的自编数据 `tests/integration/conversion.py`，Phase 2.6B 新增 `tests/api/test_title_lookup.py` 和 `tests/integration/test_title_files.py`（片名查询和文件格式），Phase 3A 新增 `tests/agent/` 下的 `test_conditions.py`（不能筛选的条件、反馈加搜索）、`test_hybrid.py`、`test_evidence.py`、`test_local_model.py`、`fake_ollama.py`（假 Ollama）、离线评测 `evaluate_intents.py` 及其测试，以及 `tests/api/test_hybrid_chat.py` |
 | `tests/integration/wikidata/` | Phase 2.4B 新增：取数命令的测试，用自编条目和模拟接口，禁止连接外部地址 |
 | `tests/integration/postgres/` | 数据库测试：重启、并发、回滚、迁移、约束、向量、目录导入，Phase 2.2 的审核（`test_pg_approval.py`）与推荐服务（`test_pg_serving.py`），Phase 2.3A 的向量导入（`test_pg_embedding_import.py`）与语义检索（`test_pg_semantic.py`），以及 Phase 2.3B 的文本导出（`test_pg_texts.py`）、质量诊断（`test_pg_quality.py`）和从导入到撤下的全流程（`test_pg_semantic_flow.py`），以及 Phase 2.3C 的个性化推荐（`test_pg_personalization.py`）。Phase 2.3D 新增 `test_pg_load_test.py`（测量工具和查询次数）和 `test_pg_personas.py`（行为评估）。Phase 2.4 新增 `test_pg_permissions.py`（许可登记）和 `test_pg_presentations.py`（展示资料）。Phase 2.4D 新增 `test_pg_import_plan.py`（按导入方案的命令走完全程）。Phase 2.5A 新增 `test_pg_strategies.py`（更换策略、重算快照）和 `test_pg_validation.py`（比较工具），接口的单元测试在 `tests/agent/test_strategies.py`，测试用的策略在 `tests/integration/ranking.py`。Phase 2.6B 新增 `test_pg_titles.py`（片名的导入、查询和删除） |
 | `docs/agent/` | 本文档，以及数据库、持久化、目录导入、来源许可与展示资料、推荐服务、个性化推荐及其演示、语义检索、元数据就绪情况、性能说明、就绪度报告、真实目录接入方案、Wikidata 取数命令、Wikidata 转换程序的格式、产品指标提案、契约扩展提案、电影的中英文片名和混合解析 |
@@ -526,17 +530,17 @@ HTTP 路由 main.py
 
 | 测试 | Python 3.13.15 | Python 3.10.0 |
 |---|---|---|
-| 单元测试 `tests/agent` | 1266 通过 | 1266 通过 |
-| API，内存存储 `tests/api` | 246 通过 | 246 通过 |
-| API，PostgreSQL 会话（同一套测试） | 246 通过 | 246 通过 |
-| API，PostgreSQL 目录（同一套测试） | 246 通过 | 246 通过 |
-| API，会话和目录都用 PostgreSQL | 246 通过 | 246 通过 |
-| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 246 通过 | 246 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=labels_cold_start` | 246 通过 | 246 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=structured` | 246 通过 | 246 通过 |
-| API，同上，`PRISM_TEST_PERSONALIZATION=structured_mmr` | 246 通过 | 246 通过 |
-| API，内存存储，混合解析且模型不可用（`PRISM_TEST_INTENT_MODE=hybrid`） | 246 通过 | 246 通过 |
-| API，会话和目录都用 PostgreSQL，混合解析且模型不可用 | 246 通过 | 246 通过 |
+| 单元测试 `tests/agent` | 1708 通过 | 1708 通过 |
+| API，内存存储 `tests/api` | 300 通过 | 300 通过 |
+| API，PostgreSQL 会话（同一套测试） | 300 通过 | 300 通过 |
+| API，PostgreSQL 目录（同一套测试） | 300 通过 | 300 通过 |
+| API，会话和目录都用 PostgreSQL | 300 通过 | 300 通过 |
+| API，同上并开启个性化（`PRISM_TEST_PERSONALIZATION=labels`） | 300 通过 | 300 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=labels_cold_start` | 300 通过 | 300 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=structured` | 300 通过 | 300 通过 |
+| API，同上，`PRISM_TEST_PERSONALIZATION=structured_mmr` | 300 通过 | 300 通过 |
+| API，内存存储，混合解析且模型不可用（`PRISM_TEST_INTENT_MODE=hybrid`） | 300 通过 | 300 通过 |
+| API，会话和目录都用 PostgreSQL，混合解析且模型不可用 | 300 通过 | 300 通过 |
 | 数据库专项 `tests/integration/postgres` | 569 通过 | 569 通过 |
 | 目录、向量、文本与 Wikidata 交接的格式，字段映射 | 253 通过 | 252 通过，1 失败，见下 |
 | 接收转换结果的检查 `tests/integration/test_converted_files.py` | 34 通过 | 34 通过 |
@@ -578,17 +582,17 @@ HTTP 路由 main.py
 - **HTTP 层**：74 句逐句检查，发送前后的会话响应（含 `state_version`）、事件记录和引擎调用次数必须完全相同。该文件共 76 项测试，旧代码有 59 项失败。
 - **解析器层**：38 种提问、否定、假设或转述句式与 17 条命令两两组合，在两个频道下都必须反问；同样的命令单独说时必须执行。
 
-还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。二十五轮共故意破坏 913 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线、从别的组补足数量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
+还覆盖了重复请求、并发重复点击、跨用户访问、过期快照、模型不可用、引擎不可用和非法模型输出。二十六轮共故意破坏 951 处关键逻辑（如去掉行锁、忽略未知成分、重放返回最新反馈、让撤下的作品随批量审核恢复、使用旧文本的向量、忽略导出许可、把收藏当成喜欢、没有偏好也声称个性化、列表空了就把喜欢过的放回来、把失败的请求算成很快的回答、没有许可也照常导入、被拒绝访问后继续重试、直接写到正式文件名、不看类型就放过色情片、让带标记的作品随批量审核上线、从别的组补足数量），测试最终全部能发现。最初没被发现的几处都补了测试，其中依赖时机的改成了确定性的。
 
 已知警告：Starlette 提示 `TestClient` 将不再支持 `httpx`，目前不影响结果。
 
 ## 已知问题
 
 - 混合解析的局限见 [hybrid-intents.md](hybrid-intents.md#已知限制)。下面几条关于漏读的说明针对默认的 `rules` 模式。
-- 规则解析器只认识 18 个主题、另外 4 个电影类型和常见句式。搜索条件里认不出的部分会被忽略，例如“评分 8 分以上的电影”只会切到电影。
+- 规则解析器只认识 18 个主题、另外 4 个电影类型和常见句式。年份、评分、国家和人物等条件会追问，其他认不出的描述会被忽略，例如“节奏快的电影”只会切到电影。不常见的条件说法也可能认不出。
 - 条件类改动仍可能误读没见过的委婉说法。后果限于筛选条件变化，不会写入反馈。反馈和撤销要求整个分句都能识别，误写的可能性低得多，但不能保证为零；代价是说法太特别时会多问一句。
 - 问“怎么换频道”只会得到用法提示，不会真正解释功能。
-- 一句话只处理一件事。“第二个看过了，换成动漫”会请用户分两步说。
+- 一句话只处理一件事。“第二个看过了，换成动漫”和“第二个看过了，来点悬疑的”都会请用户分两步说。
 - 引擎调用没有超时，慢调用会占住工作线程，但不占用锁和数据库连接。本机模型的调用有总超时和并发上限。
 - 收藏只记录和返回，不影响排序。喜欢默认也一样，[开启个性化](personalization.md#开启)后才影响排序。
 - 个性化的局限见 [personalization.md](personalization.md#局限)，其中最主要的是权重没有评估过、列表会过窄，也没有用真实向量验证过。性能上的阻碍见 [serving-readiness.md](serving-readiness.md#阻碍)。

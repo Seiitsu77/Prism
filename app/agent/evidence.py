@@ -12,8 +12,7 @@ from dataclasses import dataclass
 from app.agent import genres
 from app.agent.doubt import one_spelling
 from app.agent.lengths import without_lengths
-from app.agent.lexicon import ANY_WORK, DOMAIN_WORDS, MARKS, THEME, THEMES, TITLE, en
-from app.agent.rules import CHAT, ITEM, KEEP_THEME, SEARCH_FILLER
+from app.agent.lexicon import ANY_WORK, CHAT, DOMAIN_WORDS, ITEM, KEEP_THEME, MARKS, SEARCH_FILLER, THEME, THEMES, TITLE, en
 
 ALL_THEMES = (*THEMES, *MARKS.values())
 
@@ -47,9 +46,7 @@ _PLACES = ("国产|国内|中国|内地|大陆|港片|香港|台湾|华语|日�
 _UNSUPPORTED = {
     "year": _YEAR_WORDS,
     "rating": _RATING_WORDS,
-    # "日本动漫" says the same as "动漫".
-    "place": rf"(?!(?:日本|日系)的?(?:动漫|动画|番))(?!japanese anim)(?:{'|'.join(p for p in _PLACES.split('|') if not p.isascii())}"
-        r"|" + en('|'.join(p for p in _PLACES.split('|') if p.isascii())) + r")",
+    "place": '|'.join(p for p in _PLACES.split('|') if not p.isascii()) + "|" + en('|'.join(p for p in _PLACES.split('|') if p.isascii())),
     "language": r"国语|粤语|普通话|日语|英语|韩语|中文|英文|原声|配音|字幕|" + en(r'dub(?:bed)?|sub(?:bed|s|titles?|titled)?|in english|language'),
     "people": r"导演|主演|出演|演的|编剧|演员|明星|声优|监督|拍的|执导|" + en(r'direct(?:ed|or|ors)|starring|actors?|actress(?:es)?|cast|voiced|written by'),
     "award": r"奥斯卡|获奖|得奖|奖项|金像奖|金马|金球|戛纳|" + en(r'oscars?|awards?|award-winning|cannes'),
@@ -64,14 +61,29 @@ _UNSUPPORTED = {
     "status": r"完结|连载|更新中|" + en(r'finished airing|completed|ongoing|airing'),
 }
 _CONDITIONS = {name: re.compile(words) for name, words in _UNSUPPORTED.items()}
-_LIMIT_WORD = r"(?:的?(?:限制|要求|条件|限定|门槛))?"
+_LIMIT_WORD = r"(?:的?(?:高低|好坏|新旧|早晚|先后|是谁|限制|要求|条件|限定|门槛))?"
 # "不限年份" and "any year" set nothing, so there is nothing to refuse. "不看评分低的" does not get here.
 _END = r"(?=\s*(?:$|[,。;.!?~\n了吧啊呀]|也|都|就|但|and |but ))"
-_NO_FILTER = r"年份|年代|上映(?:时间|日期|年份)|评分|分数|打分|国家|地区|语言"
-_NO_FILTER_EN = r"(?:the )?(?:release )?(?:years?|decades?|ratings?|scores?|country|language)"
+_NO_FILTER = (r"(?:上映)?年份|年代|上映(?:时间|日期)|评分|分数|打分|口碑|国家|国别|地区|产地|语言|导演|主演|演员|编剧|声优|明星|奖项|获奖|热度|名气"
+    r"|平台|画质|清晰度|新旧|新老")
+# "不看字幕" may refuse subtitles, and "取消配音" too, so these take the clearer words only.
+_NO_FILTER_MORE = rf"{_NO_FILTER}|配音|字幕|原声|(?:是否|有没有)(?:完结|获奖|得奖)|完结(?:与否|没完结)|(?:连载|完结)(?:还是|或者?|和|、)?(?:连载|完结)"
+# "年份和评分都不限"
+_AND = "(?:和|、|及|与|或|跟)"
+_NO_FILTERS, _NO_FILTERS_MORE = (rf"(?:{names})(?:{_AND}?(?:{names}))*" for names in (_NO_FILTER, _NO_FILTER_MORE))
+_FILTER = "(?:主题|题材|类型|片长|时长|集数|长度)"  # What there is a filter for is for the parser to waive.
+_NO_FILTER_EN = r"(?:the )?(?:release )?(?:years?|decades?|ratings?|scores?|country|language|directors?|actors?|cast|awards?|platform)"
+_WHICHEVER = (r"(?:(?:哪一?年|哪个?年代|哪一?国|哪个?(?:国家|地区|平台|导演|演员))(?:上映|出|拍|产)?|(?:什么|啥)(?:年份|年代|国家|地区|语言|平台|时候(?:上映|出|拍))"
+    r"|谁(?:导演|导|拍|主演|演))的?(?:片子?|电影|动漫)?")
+_BOTH_SORTS = r"(?:新片?(?:和|、|跟)?[老旧]片?|[老旧]片?(?:和|、|跟)?新片?|热门(?:和|、|跟)?冷门|冷门(?:和|、|跟)?热门|国产(?:和|、|跟)?(?:进口|国外|外国))的?"
+_ALL_THE_SAME = r"(?:不限|不拘|不论|不挑|随意|随便|无所谓|都行|都可以|都可|都好|都无所谓|都没关系|都一样|不重要|不管|没关系|没要求|没有要求|不作要求|不做要求)"
 _WAIVED = re.compile(
-    rf"(?i)(?:不限制?|不管|不用管|别管|不看|不在乎|不在意|无所谓|取消|去掉|不要限制|别限制|不考虑)(?:什么|啥)?(?:{_NO_FILTER}){_LIMIT_WORD}{_END}"
-        rf"|(?:{_NO_FILTER}){_LIMIT_WORD}(?:不限|随意|随便|无所谓|都行|都可以|不重要|不管|没关系)"
+    rf"(?i)(?:不限制?|不管|不用管|别管|不看|不在乎|不在意|不挑|不拘|不论|无论|无所谓|取消|去掉|不要限制|别限制|不考虑)(?:什么|啥)?{_NO_FILTERS}{_LIMIT_WORD}{_END}"
+        rf"|(?:不限制?|不管|不挑|不拘|不论|无论|不在乎|不在意|无所谓)(?:{_NO_FILTERS_MORE}|是?{_WHICHEVER}|{_BOTH_SORTS})(?:{_END}|(?=的))"
+        rf"|{_NO_FILTERS_MORE}{_LIMIT_WORD}(?:都?{_ALL_THE_SAME}|高低都行|高低都可以)"
+        rf"|(?:{_WHICHEVER}|{_BOTH_SORTS}){_ALL_THE_SAME}"
+        rf"|(?<=不限){_NO_FILTERS_MORE}{_AND}(?={_FILTER})|{_NO_FILTERS_MORE}{_AND}(?={_FILTER}都?{_ALL_THE_SAME})"
+        rf"|(?<=不限{_FILTER}){_AND}{_NO_FILTERS_MORE}|(?<={_FILTER}){_AND}{_NO_FILTERS_MORE}(?=都?{_ALL_THE_SAME})"
         r"|" + en("(?:any|no matter|regardless of|(?:do not|don.?t) care about|never mind|no) " + _NO_FILTER_EN) + r"(?: (?:limits?|requirements?))?(?: is (?:fine"
         rf"|ok|okay))?{_END}"
         r"|" + en(_NO_FILTER_EN) + r" (?:does not|doesn.?t|do not|don.?t) matter")
@@ -79,8 +91,12 @@ _WAIVED = re.compile(
 
 def without_waived(text: str) -> tuple[str, bool]:
     """The text without the conditions that the user says do not matter, and whether there were any."""
-    rest, count = _WAIVED.subn("", unicodedata.normalize("NFKC", text))
-    return (re.sub(r"^[\s,;.。、]+|[\s,;、]+$", "", rest), True) if count else (text, False)
+    # What a title says is no condition, so 《…》 stays as it is.
+    parts = [(part, 0) if part.startswith("《") else _WAIVED.subn("", part)
+             for part in re.split("(《[^》]*》)", unicodedata.normalize("NFKC", text))]
+    if not any(count for _, count in parts):
+        return text, False
+    return re.sub(r"^[\s,;.。、]+|[\s,;、]+$", "", "".join(part for part, _ in parts)), True
 
 
 def unsupported(text: str) -> str | None:

@@ -7,8 +7,9 @@ Finding a keyword is never enough to act on it:
 - Search terms count only in clauses that instruct. Questions, suppositions and refusals are set
   aside first (see mood.py), and what a refusal covers is never read as a wish.
 
-Whatever the contract cannot express (lower bounds, two items at once, dislikes, other media) is
-also a question, not a guess.
+Whatever the contract cannot express (years, ratings, countries, people, lower bounds, two items at
+once, dislikes, other media) is also a question, not a guess. `read` takes a message as far as the rules
+know its words, and `parse` adds the checks for what they left out (see checks.py).
 """
 from __future__ import annotations
 
@@ -16,25 +17,51 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.agent import genres, mood
-from app.agent.doubt import is_doubtful_write, one_spelling
+from app.agent import evidence, genres, instruction, mood
+from app.agent.checks import Doubt, check_bounds, check_complete, check_supported, check_write
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.lexicon import ACTIONS, DOMAIN, MARKS, NAMED_DOMAIN, NUM, SWITCH, THEME, THEMES, TITLE, UNDO, UNWATCHED
+from app.agent.lexicon import (
+    ACTIONS,
+    AFTER,
+    BEFORE,
+    CHAT,
+    COMMON,
+    DEICTIC,
+    DOMAIN,
+    KEEP_THEME,
+    LAST,
+    MARKS,
+    NAMED_DOMAIN,
+    NUM,
+    ORDINAL,
+    SEARCH_FILLER,
+    SWITCH,
+    THEME,
+    THEMES,
+    TITLE,
+    UNDO,
+    UNWATCHED,
+    any_of,
+    number,
+)
+from app.agent.questions import (
+    ANIMATED_FILM,
+    HELP,
+    NOT_CHANGED,
+    NOT_RECORDED,
+    NOT_UNDONE,
+    NO_AVOIDING,
+    ONLY_TWO_CHANNELS,
+    TWO_STEPS,
+    WHICH_ACTION,
+    WHICH_CHANNEL,
+    WHICH_GENRE,
+    WHICH_SWITCH,
+    WHICH_THEME,
+    WHICH_TO_AVOID,
+    only_upper_limits,
+)
 from app.schemas import LIMIT_FIELD
-
-HELP = "我可以按频道、主题和长度推荐，也能记录反馈。比如“换成电影，两小时以内”或“第二个看过了”。"
-NOT_UNDONE = "“撤销”会取消最近一次反馈，比如误标的“看过”。这次没有改动，需要时请直接说“撤销”。"
-NOT_RECORDED = "这次没有记录反馈。要记录的话请直接说，比如“第二个看过了”或“收藏第一个”。"
-NOT_CHANGED = "这次没有改动推荐条件。要调整的话请直接说，比如“换成电影”或“120分钟以内”。"
-WHICH_ACTION = "你想对这部作品做什么？可以说“第二个看过了”“收藏第一个”或“跳过第一个”。"
-WHICH_THEME = f"你想看什么主题？目前可以选：{'、'.join(THEMES)}。"
-WHICH_GENRE = f"你想看什么类型的电影？目前可以选：{'、'.join(genres.MOVIE_GENRES)}。"
-WHICH_CHANNEL = "你想看动漫还是电影？"
-ONLY_TWO_CHANNELS = "目前只支持动漫和电影。要看哪一个？"
-ANIMATED_FILM = "动画电影还没有单独的频道。你想看动漫还是电影？"
-TWO_STEPS = "请分两步告诉我：先反馈这部作品，再调整推荐条件。"
-NO_AVOIDING = "目前还不能排除某个主题。你想看什么主题？"
-WHICH_TO_AVOID = f"目前可以排除这些电影类型：{'、'.join(genres.MOVIE_GENRES)}。请直接说，比如“不要恐怖片”。"
 
 _MENTION = re.compile(NAMED_DOMAIN)
 
@@ -45,34 +72,21 @@ _MARKING = re.compile(r"标|记|设")
 _WANTING = re.compile(r"想|要|得")
 
 # References
-_ORDINAL = re.compile(rf"(倒数)?第({NUM})[个部条项款]")
-_LAST = re.compile(r"最后一?[个部条项款]")
+_PREVIOUS = re.compile(r"(?:上|前)一?[部个]")
 _MANY = re.compile(rf"(?<!最)[前后]{NUM}[个部条项款]|都|全部|所有|[很好]多|不少(?!于)")
-_DEICTIC = re.compile(r"[这那](?:部|个(?!主题|题材|类型|风格|频道))|(?<!其)它")
-ITEM = re.compile("|".join(p.pattern for p in (_ORDINAL, _LAST, _DEICTIC)))  # One of the works on screen.
-
-
-def _words(text: str) -> str:
-    return "|".join(sorted(map(re.escape, text.split()), key=len, reverse=True))
-
-
-_COMMON = """
-    我 我们 请 麻烦 帮 帮我 给 给我 把 将 想 要 需要 是 就 先 再 又 也 刚 刚刚 刚才 之前 这 那 个 部 次 条 的 了 掉 下
-    一下 吧 啊 呀 啦 哦 嘛 嗯 哈 好 好的 谢谢 它 标记 记录 状态
-"""
 _FEEDBACK_FILLER = re.compile(
     rf"(?:好?几|{NUM})[遍次回]|(?:好?几|{NUM})(?:年|个?月|天|周)多?以?前"
     r"|[和跟陪](?:女|男)?(?:朋友|家人|同学|室友|老婆|老公|爸妈|孩子)(?:一起|一块)?|"
-    + _words(_COMMON + """
+    + any_of(COMMON + """
     咱 已 已经 早 早就 以前 上周 昨天 昨晚 今天 前天 去年 小时候 其实 确实 的确 真的 实在 完全 过 对 标成 标为 标 记为 记成
     记 设为 设成 成 为 作 加入 加到 加 放进 放到 放入 进 到 添加 列表 片单 夹 还 还是 很 挺 非常 特别 超级 超 最 比较 蛮
-    十分 更 太 有点 有些 条 款 项 作品 片子 片 剧 起来 暂时 得 完"""))
+    顺便 顺带 十分 更 太 有点 有些 条 款 项 作品 片子 片 剧 起来 暂时 得 完"""))
 _PLACE = re.compile(r"在(?:电影院|影院|家里?|网上|飞机上)")
-_UNDO_FILLER = re.compile(_words(_COMMON + """
+_UNDO_FILLER = re.compile(any_of(COMMON + """
     上一 上次 上 最近 一 前面 前 步 反馈 操作 动作 快 赶紧 赶快 不小心 手滑 回来 回去 对不起"""))
 
 # Search terms
-KEEP_THEME = re.compile(r"同类型?|类似|(?:同样|一样|相同)的?(?:主题|题材|类型|风格)|(?:主题|题材|类型|风格)(?:不变|一样|照旧)|[这那]一?类型?")
+_SPACED_NUMBER = re.compile(r"(?<=[第过多于少码到在时头]) (?=\d)|(?<=\d) (?=[集话部个条项款分小钟半遍次回年月天周])")
 _ANY_THEME = re.compile(r"(?:不限|取消|去掉)(?:主题|题材|类型)|(?:主题|题材|类型)(?:不限|随意|都行|都可以|无所谓)")
 _THEME_WORD = re.compile(THEME)
 _THEME_LIKE = re.compile(r"类|题材|主题|风格")
@@ -110,35 +124,20 @@ _BESIDES = re.compile(r"除[了去开].*[还也]")
 _EXAMPLE = re.compile(r"^(?:比如|例如|譬如)说?")
 _COMMAND = re.compile(rf"{_WISH}|不限|随便|找")
 
-# The longest cue touching the number wins, so 不超过 (at most) is not read as 超过 (more than).
-BEFORE = {
-    "最多": "max", "至多": "max", "不超过": "max", "不要超过": "max", "别超过": "max", "不多于": "max",
-    "不大于": "max", "控制在": "max", "放宽到": "max", "<=": "max", "≤": "max",
-    "少于": "below", "低于": "below", "小于": "below", "短于": "below", "不到": "below", "<": "below",
-    "至少": "min", "最少": "min", "起码": "min", "不少于": "min", "不低于": "min", "不短于": "min",
-    "超过": "min", "多于": "min", "大于": "min", "长于": "min", ">": "min", ">=": "min", "≥": "min",
-}
-AFTER = {
-    "以内": "max", "之内": "max", "内": "max", "以下": "max", "及以下": "max", "封顶": "max",
-    "以上": "min", "及以上": "min", "起": "min", "左右": "about", "上下": "about",
-}
-# What may stand next to a search without asking for anything else. Not in here, on purpose: words that refuse.
-SEARCH_FILLER = re.compile(rf"{NUM}[部个款种]|" + _words(_COMMON + """
-    看 看看 来 来点 来部 来个 来些 推荐 找 找找 搜 搜索 有 有没有 吗 呢 么 呗 哈 哎 诶 唉 嗨 喂 你 您 你们 能 能不能 可以 可不可以
-    行 行不行 会 随便 随意 那 那么 那就 还 还有 还是 和 或 或者 跟 与 及 以及 并 且 并且 而且 而 而是 但 但是 不过 然后 换 换成 换到 换个 换部
-    换为 改 改成 改看 切 切换 切到 转 转到 成 到 为 从 频道 类 类型 型 题材 主题 风格 片 片子 作品 只 只看 只要 只想 都 都行 都可以 好看 不错
-    精彩 今晚 今天 今夜 晚上 现在 周末 明天 更多 别的 其他 其它 另外 继续 接着 试试 几 几部 几个 一些 一点 点 些 长度 时长 片长 集数 时间
-    控制 最好 尽量 希望 打算 准备 喜欢 爱看 里 里面 这样 这种 那种 这类 那类 一类 之类 限制 要求 比如 例如 如果 方便 的话 不如 而已 就行 就好"""))
-CHAT = re.compile("没什么好看的?|没啥好看的?|没意思|心情不好|不好意思|(?:看)?[腻烦够]了|(?:为什么|为啥|怎么)(?:都|全|又|老|总)是?")
+# Where feedback may end and a search begin, also in "看过了换成电影". The marks for genres are no punctuation.
+_CUT = re.compile(rf"[^\w{TITLE}{''.join(MARKS)}]+|然后|接着|(?<=[了过欢藏])(?=再?(?:换[成到个]|改[成看]|来[点部个几]))")
+
+_DONE_AT_LAST = re.compile(r"(?:看[过完]|收藏|跳过)了$")
+
 _THEME_WORDS = re.compile(rf"(?:{THEME})(?:类型?|型|片子?|题材|主题|风格|向|元素|系)?")
 _LENGTH_WORDS = re.compile(
-    rf"(?:{_words(' '.join(BEFORE))})?\s*看?\s*(?:{_EPISODES.pattern}|{_DURATION.pattern})\s*(?:{_words(' '.join(AFTER))})?")
+    rf"(?:{any_of(' '.join(BEFORE))})?\s*看?\s*(?:{_EPISODES.pattern}|{_DURATION.pattern})\s*(?:{any_of(' '.join(AFTER))})?")
 _REFUSING = re.compile(rf"{_NOT}{_HELPERS}")
 _BROWSE = re.compile(r"(?:请|帮我|给我)?(?:随便(?:推荐|来)?|推荐|来)(?:几部|一部|一些|点|一下)?(?:看看)?吧?")
 
 
-def only_upper_limits(unit: str) -> str:
-    return f"目前只能设置上限。最多多少{unit}？比如“{12 if unit == '集' else 120}{unit}以内”。"
+# Answers that name no reason. "只看2015年之后的" and "不看评分低的" deserve to hear theirs.
+_GENERAL = {HELP, NOT_CHANGED, NOT_RECORDED, WHICH_CHANNEL, WHICH_SWITCH, WHICH_THEME, WHICH_GENRE}
 
 
 class _Ask(Exception):
@@ -153,13 +152,26 @@ class _Reference:
 
 class RuleIntentParser:
     def parse(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
+        """What to do, or a question if any part of the message would be left undone without a word."""
+        message, _ = evidence.without_waived(message)
         intent = self.read(message, context)
-        if isinstance(intent, (FeedbackIntent, UndoIntent)) and is_doubtful_write(one_spelling(_prepare(message, context)[1])):
-            return ClarifyIntent(question=NOT_UNDONE if isinstance(intent, UndoIntent) else NOT_RECORDED)
+        text = evidence.prepare(message, context.titles)
+        try:
+            if isinstance(intent, (FeedbackIntent, UndoIntent)):
+                check_write(text, intent)
+            elif isinstance(intent, SearchIntent):
+                check_supported(text)
+                check_bounds(text)
+                check_complete(intent, text, context)
+            elif intent.question in _GENERAL and not (instruction.only_talks(text) or instruction.is_about_an_item(text)):
+                check_supported(text)
+                check_bounds(text)
+        except Doubt as doubt:
+            return ClarifyIntent(question=doubt.question)
         return intent
 
     def read(self, message: str, context: IntentContext) -> SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent:
-        """What the Chinese in it says. "he said 收藏第二部" and a command in quotation marks look like feedback here."""
+        """What the Chinese in it says, as far as the rules know the words. Everything else is left out here."""
         try:
             on_movies = context.filters.domain == "movie"
             titles, text = _prepare(message, context)
@@ -177,13 +189,15 @@ def _prepare(message: str, context: IntentContext) -> tuple[list[str], str]:
     text = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", message)).strip()
     words = genres.WORDS if context.filters.domain == "movie" else frozenset(THEMES)
     titles, text = _extract_titles(text, context.titles, words)
+    # A space parts two clauses, but not the number from the rest in "12 集以内" and "第 2 部".
+    text = _SPACED_NUMBER.sub("", text)
     return titles, _MARK.sub("\ufffd", text)  # Nobody types these, but nobody may smuggle them in either.
 
 
 def leftovers(message: str, context: IntentContext) -> str:
     """The words of a search that the rules pass over, such as "2015年之后" in "2015年之后的电影".
 
-    `parse` acts on what it knows and ignores the rest. This tells whether there was a rest.
+    `read` acts on what it knows and ignores the rest. This tells whether there was a rest.
     """
     text = _prepare(message, context)[1]
     marked = genres.mark(text)
@@ -231,11 +245,13 @@ def _feedback(text: str, titles: list[str], on_movies: bool) -> FeedbackIntent |
     references = [_Reference(title=t) for t in titles] + _ordinals(text)
     # "恐怖片都不想看" is about a genre, not about everything on screen.
     whole_genre = on_movies and _THEME_WORD.search(text) and not re.search("[这那]", text)
-    explicit = bool(references or _DEICTIC.search(text) or _MANY.search(text) and not whole_genre)
+    explicit = bool(references or DEICTIC.search(text) or _MANY.search(text) and not whole_genre)
     actions, unwatched = _actions(text), UNWATCHED.search(text)
     if not actions and not unwatched:
         return None
     if not explicit and _has_signal(text):
+        if _reports_feedback(text):
+            raise _Ask(TWO_STEPS)  # "看过了，换成电影" would lose its first half.
         return None  # "喜欢悬疑类电影" describes what to look for, not an item on screen.
     if unwatched:
         raise _Ask("我没法直接记录这种说法。可以说“第二个跳过”，或用“撤销”取消最近一次反馈。")
@@ -259,12 +275,31 @@ def _feedback(text: str, titles: list[str], on_movies: bool) -> FeedbackIntent |
                           domain=_mentioned_domain(text))
 
 
+def _reports_feedback(text: str) -> bool:
+    """Whether a search comes with feedback of its own, such as "看过了" or "上一部很喜欢"."""
+    parts = [part for part in _CUT.split(text) if part]
+    for part, following in zip(parts, [*parts[1:], ""]):
+        rest = _PREVIOUS.sub(" ", part)
+        actions = _actions(rest)
+        # "不想看了，换成电影" gives a reason and is about no work. "上一部不想看" is about one.
+        if len(actions) != 1 or actions == ["skip"] and rest == part:
+            continue
+        if SWITCH.search(part) and _DONE_AT_LAST.search(part):
+            return True  # "换成动漫看过了"
+        # "喜欢 科幻 电影" and "看过 恐怖片" go on with what they are about.
+        if rest == part and not part.endswith("了") and _has_signal(following) and not _COMMAND.search(following):
+            continue
+        if not (_has_signal(part) or mood.is_question(part) or mood.refuses_write(part)) and _states(rest, actions[0]):
+            return True
+    return False
+
+
 def _states(clause: str, action: str) -> bool:
     """Whether the clause says exactly "this item, this action" and nothing else."""
     if action == "watched" and _WANTING.search(clause) and not _MARKING.search(clause):
         return False  # "想看完第二个" has not happened yet.
     rest = clause
-    for known in (_PLACE, _ORDINAL, _LAST, *_LIMITS, ACTIONS[action], _MENTION, _THEME_WORD):
+    for known in (_PLACE, ORDINAL, LAST, *_LIMITS, ACTIONS[action], _MENTION, _THEME_WORD):
         rest = known.sub(" ", rest)
     return not _is_unclear(rest, _FEEDBACK_FILLER)
 
@@ -293,18 +328,18 @@ def _extract_titles(text: str, on_screen: tuple[str, ...], words: frozenset[str]
 
 def _ordinals(text: str) -> list[_Reference]:
     references = []
-    for backwards, digits in _ORDINAL.findall(text):
+    for backwards, digits in ORDINAL.findall(text):
         value = number(digits)
         if value is None or value != int(value) or value < 1:
             raise _Ask("没听清是第几个，请再说一次，比如“第二个看过了”。")
         references.append(_Reference(ordinal=-int(value) if backwards else int(value)))
-    if _LAST.search(text):
+    if LAST.search(text):
         references.append(_Reference(ordinal=-1))
     return list(dict.fromkeys(references))
 
 
 def _points_at_item(text: str) -> bool:
-    return bool(TITLE in text or _ORDINAL.search(text) or _LAST.search(text))
+    return bool(TITLE in text or ORDINAL.search(text) or LAST.search(text))
 
 
 def _has_signal(text: str) -> bool:
@@ -340,7 +375,7 @@ def _search(text: str, context: IntentContext, movies: bool) -> SearchIntent:
     domain = _target_domain(wanted)
     active = domain or context.filters.domain
     if domain is None and active in refused_domains:
-        raise _Ask("你想换成动漫还是电影？")
+        raise _Ask(WHICH_SWITCH)
     avoidable = refused_themes & set(genres.MOVIE_GENRES) if movies else set()
     themes = _themes(wanted, context.filters.themes, refused_themes, avoidable, movies)
     intent = SearchIntent(
@@ -419,7 +454,7 @@ def _describes_item(clause: str) -> bool:
         return True
     if mood.requests_content(clause):
         return False
-    return bool(_DEICTIC.search(clause) or {"watched", "save"} & set(_actions(clause)))
+    return bool(DEICTIC.search(clause) or {"watched", "save"} & set(_actions(clause)))
 
 
 def _split_refusals(clause: str, movies: bool) -> tuple[str, str]:
@@ -542,28 +577,3 @@ def _minutes(match: re.Match[str]) -> float | None:
     if base is None or more is None:
         return None
     return base * 60 + (30 if half_before or half_after else 0) + more
-
-
-def number(text: str) -> float | None:
-    """Arabic or simple Chinese numerals up to the hundreds. None when it is a range like 二三十."""
-    if text[0].isdigit():
-        return float(text)
-    if text == "半":
-        return 0.5
-    digits = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
-    total, pending, last_unit = 0, None, 1
-    for char in text:
-        if char in digits:
-            if pending:
-                return None
-            pending = digits[char]
-            if char == "零":
-                pending, last_unit = None, 1
-        elif char in "十百":
-            last_unit = 10 if char == "十" else 100
-            total += (1 if pending is None else pending) * last_unit
-            pending = None
-        else:
-            return None
-    # 一百二 is 120, 一百零二 is 102.
-    return float(total + (pending or 0) * (10 if last_unit == 100 else 1))

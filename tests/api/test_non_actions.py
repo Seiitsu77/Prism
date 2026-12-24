@@ -1,7 +1,10 @@
 """Messages that talk about an action must leave the session exactly as it was."""
 import pytest
 
-from app.agent.rules import NOT_UNDONE
+from app.agent.hybrid import HybridIntentParser
+from app.agent.local_model import Unavailable
+from app.agent.questions import NOT_UNDONE, TWO_STEPS, cannot_filter, only_upper_limits
+from app.agent.rules import RuleIntentParser
 from app.engine.fake import FakeEngine
 
 REPORTED = [
@@ -32,11 +35,30 @@ SHOWN = [
     "if I said 收藏第二部", "what if I 撤销", "don't 撤销", "please do not 收藏第二部", "what does 撤销 mean", "I want to 看完第二部", "my friend 看过第二部",
 ]
 
+# What no filter can hold, next to things that one can: a search for the rest would look like an answer to all of it.
+CONDITIONS = {
+    "换成2015年之后上映的电影": cannot_filter("year"), "只看2015年之后的": cannot_filter("year"), "最新的动漫": cannot_filter("year"),
+    "评分八分以上的科幻电影": cannot_filter("rating"), "不限年份，评分高的电影": cannot_filter("rating"), "国产科幻电影": cannot_filter("place"),
+    "来点日本动漫": cannot_filter("place"), "某某导演的科幻电影": cannot_filter("people"), "某某主演的电影，90分钟以内": cannot_filter("people"),
+    "至少90分钟的科幻电影": only_upper_limits("分钟"), "90分钟以上的电影": only_upper_limits("分钟"), "换成24集以上的动漫": only_upper_limits("集"),
+}
+
+# Feedback and a search at once. Either half alone would be carried out.
+TWO_AT_ONCE = [
+    "第二部看过了，来点悬疑的", "第二部看过了 来点悬疑的", "第二部看过了，推荐2015年以后的", "第二部看过了，不要恐怖的", "收藏第二部，换成动漫", "换成动漫，顺便收藏第二部", "看过了，换成动漫",
+    "上一部很喜欢，再来点科幻电影",
+]
+
+
+class NoModel:
+    def propose(self, message):
+        raise Unavailable("unreachable")
+
 
 class Watched:
     """A session with one saved item, so a stray undo has something to destroy."""
 
-    def __init__(self, make_app, store, helpers):
+    def __init__(self, make_app, store, helpers, **settings):
         self.engine_calls = 0
         fake, self.store = FakeEngine(), store
 
@@ -44,7 +66,7 @@ class Watched:
             self.engine_calls += 1
             return fake(**kwargs)
 
-        self.api = helpers.Api(make_app(engine=engine))
+        self.api = helpers.Api(make_app(engine=engine, **settings))
         self.api.chat("想看心理博弈类电影，两小时以内")
         self.saved = self.api.feedback("save", "movie:demo:1").json()["event_id"]
 
@@ -56,6 +78,12 @@ class Watched:
 @pytest.fixture
 def watched(make_app, store, helpers):
     return Watched(make_app, store, helpers)
+
+
+@pytest.fixture(params=[RuleIntentParser, lambda: HybridIntentParser(NoModel())], ids=["rules", "hybrid"])
+def either(request, make_app, store, helpers):
+    """The same session with either parser. The hybrid one has to manage without its model."""
+    return Watched(make_app, store, helpers, parser=request.param())
 
 
 @pytest.mark.parametrize("message", REPORTED + UNDO + FEEDBACK + SEARCH + SHOWN)
@@ -107,3 +135,47 @@ def test_an_undo_that_stands_is_carried_out(watched, message):
     version, _, _ = sync_state(watched)
     assert "event_id" in watched.api.chat(message).json()
     assert sync_state(watched) == (version + 1, [], [])
+
+
+@pytest.mark.parametrize(("message", "question"), [*CONDITIONS.items(), *((message, TWO_STEPS) for message in TWO_AT_ONCE)])
+def test_nothing_is_done_by_half(either, message, question):
+    before = either.everything()
+    response = either.api.chat(message)
+    assert response.status_code == 200
+    body = response.json()
+    assert "event_id" not in body and body.pop("reply") == question
+    assert {"state_version", "snapshot_id", "filters", "items"} <= set(body) and body == before[0]
+    assert either.everything() == before
+
+
+@pytest.mark.parametrize("message", ["不限年份，换成动漫", "换成动漫，评分无所谓", "换成动漫，哪个国家都行", "不限导演的动漫"])
+def test_a_waived_condition_does_not_stop_the_search(either, message):
+    [before, *_, calls] = either.everything()
+    body = either.api.chat(message).json()
+    assert body["filters"]["domain"] == "anime" and body["state_version"] == before["state_version"] + 1
+    assert body["snapshot_id"] != before["snapshot_id"] and either.engine_calls == calls + 1
+
+
+def test_one_step_after_the_other_works(either, helpers):
+    before = either.everything()[0]
+    for message in TWO_AT_ONCE:
+        either.api.chat(message)
+    recorded = either.api.chat("第二部看过了").json()
+    assert recorded["event_id"] and recorded["state_version"] == before["state_version"] + 1
+    assert helpers.keys(either.api.session()) == ["movie:demo:1"]
+    changed = either.api.chat("换成动漫").json()
+    assert changed["filters"]["domain"] == "anime" and changed["state_version"] == before["state_version"] + 2
+
+
+def test_the_question_can_be_answered(either):
+    """What a question suggests has to work."""
+    either.api.chat("换成2015年之后上映的动漫")
+    assert either.api.chat("科幻电影，120分钟以内").json()["filters"] == {"domain": "movie", "themes": ["科幻"], "max_minutes": 120}
+
+
+def test_asking_twice_gives_the_same_answer(either):
+    """A repeated request is replayed, questions too."""
+    before = either.everything()
+    first = either.api.chat("国产科幻电影", request_id="again")
+    second = either.api.chat("国产科幻电影", request_id="again")
+    assert first.json() == second.json() and either.everything() == before

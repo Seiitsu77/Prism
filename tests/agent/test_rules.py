@@ -4,7 +4,9 @@ import time
 import pytest
 
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
-from app.agent.rules import _HELPER_WORDS, NOT_RECORDED, NOT_UNDONE, RuleIntentParser, number
+from app.agent.lexicon import number
+from app.agent.questions import NOT_RECORDED, NOT_UNDONE
+from app.agent.rules import _HELPER_WORDS, RuleIntentParser
 from app.schemas import make_filters
 
 ANIME = IntentContext(make_filters("anime", ["心理博弈"], 12), ("纸上迷宫",))
@@ -23,7 +25,6 @@ def parse(message, context=MOVIE):
     ("不想看动漫了，换成电影", dict(domain="movie")),
     ("切换到动漫频道", dict(domain="anime")),
     ("换成同类型的电影", dict(domain="movie")),
-    ("漫画改编的动漫", dict(domain="anime")),
     ("喜欢悬疑类电影", dict(domain="movie", themes=("悬疑",))),
     ("再加点悬疑", dict(themes=("心理博弈", "悬疑"))),
     ("想看科幻和冒险", dict(themes=("科幻", "冒险"))),

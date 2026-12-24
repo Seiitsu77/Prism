@@ -10,7 +10,7 @@ import re
 from app.agent import evidence, mood
 from app.agent.doubt import ENGLISH_UNDO, REQUEST, acts, only_shows
 from app.agent.lengths import freed, lengths
-from app.agent.lexicon import UNDO, en
+from app.agent.lexicon import THEME, UNDO, en
 
 _ENGLISH_QUESTION = re.compile(en('(?:is|are|was|were|does|do|did|has|have|am|should|will)') + r" ")
 _ENGLISH_OFFER = re.compile(en(r"(?:can|could|would|will|may|might) (?:you|i|we)|any|some|how about|what about|got|what(?:'s| is"
@@ -70,10 +70,29 @@ def asks_to_watch(text: str) -> bool:
 
 
 _ASKS = re.compile(r"换|切|改成|来[点部个些一几]|整[点部个些]|推荐|推[点几一些]|找|想看|想要|只看|要看|给我|有没有|还有|" + en("show|give|find|recommend|switch|want|any"))
+# "不要恐怖的" is a new condition, and "别再推荐了" only says once more what skipping does.
+_NO_MORE = re.compile(r"(?:以后|下次|请|就)?(?:不要|别|不用|不必)再?(?:重复|继续)?(?:给我|向我)?(?:推荐|推|来|出现)(?:它|给我)?了?")
+_WANTS = re.compile(r"(?<!需)要(?!是)|别(?!的)")
+# "悬疑的", "2015年以后的" and "短一点的" ask for something without a verb. "挺悬疑的" and "太短了" are remarks on the work.
+_ELLIPTIC = re.compile(rf"(?:的|以[前后上下内]|之[前后内]|片子?|{THEME}|{evidence.CHANNELS['anime']}|{evidence.CHANNELS['movie']})$")
+_SOMEWHAT = re.compile(r"[点些]的$")
+_REMARK = re.compile(r"[很挺太真蛮超最是在看讲]|好(?!评)|有[点些]|非常|特别|比较|不|没|觉得|感觉|因为|这|那")
+# Where one thing ends and the next begins without a comma: "第二部看过了 来点悬疑的", "撤销 and 来点悬疑的".
+_NEXT = re.compile(r"[~|/&+]+|(?<=[\u4e00-\u9fff])[\s-]+|[\s-]+(?=[\u4e00-\u9fff])")
 
 
 def wants_more_than_feedback(text: str) -> bool:
     """A wish next to the feedback, such as "第二部看过了，来点悬疑的". "换一个", "还有别的吗" and "太恐怖了" are none."""
-    return any(_ASKS.search(clause) and (evidence.unsupported(clause) or evidence.themes(clause) or evidence.channels(clause) or lengths(clause)
-                                         or evidence.unexplained(clause) or re.search("[a-z]", clause))
-               for clause in evidence.SEGMENT.findall(text) if not (acts(clause) or evidence.names_item(clause)))
+    for clause in evidence.SEGMENT.findall(text):
+        rest = " ".join(part for part in _NEXT.split(clause) if part and not (acts(part) or evidence.names_item(part)))
+        rest = rest.strip(" 吧啊呀哦哈")
+        if _NO_MORE.fullmatch(rest):
+            continue
+        named = evidence.unsupported(rest) or evidence.themes(rest) or lengths(rest)
+        if _ASKS.search(rest) and (named or evidence.channels(rest) or evidence.unexplained(rest)):
+            return True
+        if _WANTS.search(rest) and (named or evidence.channels(rest) or _SOMEWHAT.search(rest) or re.search("更.*的$", rest)):
+            return True
+        if not _REMARK.search(rest) and (_SOMEWHAT.search(rest) or named and _ELLIPTIC.search(rest)):
+            return True
+    return False

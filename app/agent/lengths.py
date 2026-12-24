@@ -8,8 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from app.agent.lexicon import ANY_WORK, NUM, en
-from app.agent.rules import AFTER, BEFORE, number
+from app.agent.lexicon import AFTER, ANY_WORK, BEFORE, NUM, en, number
 
 _ONES = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()

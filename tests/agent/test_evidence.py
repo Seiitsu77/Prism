@@ -112,7 +112,7 @@ def test_channels(message, channels):
 @pytest.mark.parametrize(("message", "kind"), [
     ("2020年以后上映的", "year"), ("只要九十年代的", "year"), ("movies from the 90s", "year"), ("最新的动漫", "year"), ("a recent film", "year"), ("newer movies", "year"),
     ("评分八分以上", "rating"), ("rated above 8", "rating"), ("豆瓣高分", "rating"), ("four-star films", "rating"), ("8.5分以上", "rating"),
-    ("国产科幻", "place"), ("a korean film", "place"), ("日本动漫", None), ("japanese anime", None), ("中文配音", "language"), ("dubbed anime", "language"),
+    ("国产科幻", "place"), ("a korean film", "place"), ("日本动漫", "place"), ("japanese anime", "place"), ("中文配音", "language"), ("dubbed anime", "language"),
     ("某某导演的", "people"), ("starring somebody", "people"), ("得过奖项的", "award"), ("经典科幻", "popularity"), ("underrated films", "popularity"),
     ("小说改编", "source"), ("based on a novel", "source"), ("适合孩子看的", "audience"), ("family-friendly", "audience"), ("免费的", "platform"), ("已完结的", "status"),
     ("90分钟以内", None), ("第二部", None), ("一年级的故事", None), ("星期天看", None), ("I started again", None), ("time to relax", None),
@@ -124,6 +124,8 @@ def test_demands_that_no_field_can_hold(message, kind):
 @pytest.mark.parametrize(("message", "rest"), [
     ("不限年份，换成电影", "换成电影"), ("评分无所谓，换成电影", "换成电影"), ("取消评分限制", ""), ("any year", ""), ("movies, any year is fine", "movies"),
     ("I don't care about ratings, films please", None), ("年份不限的科幻片", "的科幻片"),
+    ("科幻电影，哪年的都行", "科幻电影"), ("科幻电影，不管哪年的", "科幻电影"), ("新片老片都行，换成电影", "换成电影"), ("不限主题和年份", "不限主题"), ("不限年份和主题", "不限主题"), ("主题和年份不限", "主题不限"), ("年份和主题不限", "主题不限"), ("年份和评分都不限", ""), ("不限演员", ""), ("字幕无所谓", ""), ("评分高低都行", ""),
+    ("any director is fine, films", None), ("收藏《不限年份》，评分无所谓", "收藏《不限年份》"),
 ])
 def test_demands_that_are_waived(message, rest):
     found, waived = evidence.without_waived(message)
@@ -131,7 +133,7 @@ def test_demands_that_are_waived(message, rest):
     assert evidence.unsupported(read(found)) is None
 
 
-@pytest.mark.parametrize("message", ["不看评分低的", "年份要新一点", "no old movies", "any year after 2010", "取消2020年以前的"])
+@pytest.mark.parametrize("message", ["不看评分低的", "年份要新一点", "no old movies", "any year after 2010", "取消2020年以前的", "2015年以后的都行", "8分以上都可以", "不要国产的"])
 def test_demands_that_only_look_waived(message):
     found, _ = evidence.without_waived(message)
     assert evidence.unsupported(read(found))
