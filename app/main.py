@@ -57,8 +57,12 @@ def make_parser(settings: Settings) -> IntentParser:
         return RuleIntentParser()
     from app.agent.hybrid import HybridIntentParser
     from app.agent.local_model import MODEL, LocalModel
-    logger.info("Prism intents: hybrid, %s in the local Ollama, at most %s s and %s at once",
-                MODEL, settings.intent_timeout, settings.intent_concurrency)
+    logger.info("Prism intents: %s, %s in the local Ollama, at most %s s and %s at once",
+                settings.intent_mode, MODEL, settings.intent_timeout, settings.intent_concurrency)
+    if settings.intent_mode == "llm_first":
+        from app.agent.llm_first import LlmFirstIntentParser
+        from app.agent.reading import MODEL_CONTEXT
+        return LlmFirstIntentParser(LocalModel(settings.intent_timeout, settings.intent_concurrency, context=MODEL_CONTEXT))
     return HybridIntentParser(LocalModel(settings.intent_timeout, settings.intent_concurrency))
 
 

@@ -8,7 +8,8 @@ With that catalogue, PRISM_TEST_PERSONALIZATION=labels turns on personalisation 
 there the first one gets a year, which the cold start prefers to none, and its score is its place.
 
 PRISM_TEST_INTENT_MODE=hybrid reads messages with the hybrid parser and a model that never answers. Whatever
-people say here in plain words has to work without it.
+people say here in plain words has to work without it. With `llm_first` every message goes to a stand-in for a model
+that reads plain words correctly, and what it reads has to come through the checks.
 """
 import itertools
 import json
@@ -138,6 +139,10 @@ def make_app(store, database):
         if INTENT_MODE == "hybrid":
             from app.agent.hybrid import HybridIntentParser
             overrides.setdefault("parser", HybridIntentParser(NoModel()))
+        if INTENT_MODE == "llm_first":
+            from app.agent.llm_first import LlmFirstIntentParser
+            from tests.agent.scripted import Scripted, agrees
+            overrides.setdefault("parser", LlmFirstIntentParser(Scripted(agrees)))
         apps.append(create_app(settings, store=store, **overrides))
         return apps[-1]
 

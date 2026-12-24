@@ -103,9 +103,15 @@ def count_database_failure() -> None:
     _write("database_failure", totals=_totals.add("database_failures"))
 
 
-def intent(route: str, reason: str, kind: str, total_ms: float, model_ms: float | None) -> None:
-    """How the hybrid parser came to its answer. All names are from fixed sets, and what was said is not in here."""
-    _write("intent", route=route, reason=reason, kind=kind, total_ms=total_ms, model_ms=model_ms, totals=_routes.count(route))
+def intent(route: str, reason: str, kind: str, total_ms: float, model_ms: float | None, **proposed: str | None) -> None:
+    """How a parser with a model came to its answer. All names are from fixed sets, and what was said is not in here.
+
+    In the llm_first mode `proposed` is the kind that the model named, next to `kind`, which is what the checks left
+    of it. Both go to the line of the request as well. Its `outcome` tells whether anything was written.
+    """
+    _write("intent", route=route, reason=reason, kind=kind, **proposed, total_ms=total_ms, model_ms=model_ms, totals=_routes.count(route))
+    if proposed:
+        note(intent_proposed=proposed["proposed"], intent_kind=kind)
 
 
 def milliseconds(start: float) -> float:

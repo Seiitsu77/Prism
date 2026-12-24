@@ -1,4 +1,4 @@
-"""What the user is asked or told when a message is not carried out. Shared by the rules and the hybrid mode."""
+"""What the user is asked or told when a message is not carried out. Shared by all modes."""
 from __future__ import annotations
 
 from app.agent import genres
@@ -25,6 +25,9 @@ CONFLICT = "这几个条件互相矛盾，所以没有改动推荐条件。请�
 NO_SUCH_LIMIT = "现在的推荐本来就没有这项限制，不用取消。要放宽的话，可以说“不限主题”或“不限长度”。"
 WHICH_LENGTH = "多长算合适？请说一个上限，比如“12集以内”或“90分钟以内”。这次没有改动推荐条件。"
 WRONG_LENGTH = "动漫按集数筛选，电影按片长筛选。可以说“12集以内的动漫”或“120分钟以内的电影”。这次没有改动推荐条件。"
+WHICH_WORK = "你指的是第几个？比如“第二个看过了”。这次没有记录反馈。"
+NOT_UNDERSTOOD_NOW = "现在读不了这句话，所以没有记录或撤销反馈。可以点作品上的按钮，或者稍后再说一次。"
+TOO_LONG = "这句话太长了，所以没有改动。请只说要调整的条件，比如“科幻电影，120分钟以内”。"
 NO_SIMILAR = f"目前还不能按某一部作品查找，也不能找与它相似的。这次没有改动推荐条件。{_CAN_DO}"
 _CANNOT_FILTER = {
     "year": "上映年份", "rating": "评分", "place": "国家或地区", "language": "语言、配音或字幕", "people": "导演或演员", "award": "奖项",
@@ -34,6 +37,10 @@ _CANNOT_FILTER = {
 
 def only_upper_limits(unit: str) -> str:
     return f"目前只能设置上限。最多多少{unit}？比如“{12 if unit == '集' else 120}{unit}以内”。"
+
+
+def only_so_many(count: int) -> str:
+    return f"当前列表只有 {count} 部。你指的是第几个？这次没有记录反馈。"
 
 
 def cannot_filter(kind: str) -> str:

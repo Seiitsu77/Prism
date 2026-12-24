@@ -32,6 +32,7 @@ class Settings:
     embedding_dimension: int | None = None
     # Who reads chat messages: only the fixed rules, or (`hybrid`) also the model in the Ollama on this computer
     # for searches that the rules do not fully understand. docs/agent/hybrid-intents.md
+    # With `llm_first` that model reads all of them, and the rules check it. docs/agent/llm-first.md
     intent_mode: str = "rules"
     # The most that one message may wait for the model, in seconds, and how many may do so at once.
     intent_timeout: float = 8.0
@@ -67,7 +68,7 @@ class Settings:
                                      ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
                                      ("PRISM_CATALOG", self.catalog, ("bundled", "postgres")),
                                      ("PRISM_PERSONALIZATION", self.personalization, PERSONALIZATION),
-                                     ("PRISM_INTENT_MODE", self.intent_mode, ("rules", "hybrid"))):
+                                     ("PRISM_INTENT_MODE", self.intent_mode, ("rules", "hybrid", "llm_first"))):
             if value not in allowed:
                 raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
         if self.catalog == "postgres" and self.engine != "domains":
