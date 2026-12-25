@@ -6,6 +6,7 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 Domain = Literal["anime", "movie", "tv", "game"]
 TEXT_FIELDS = (
@@ -15,8 +16,8 @@ TEXT_FIELDS = (
 _BLOCKED = re.compile(r"tmdb|the[ _-]?movie[ _-]?db|movielens|myanimelist|anime[ _-]?compass"
                       r"|(?:^|[^a-z])mal(?:[^a-z]|$)", re.I)
 _ASSET = re.compile(r"^(?:poster|image|backdrop|thumbnail)(?:[_-]?(?:url|path))?$", re.I)
-_ADDRESS = re.compile(r"https?://|^//|data:image/", re.I)
-_IMAGE_PATH = re.compile(r"\.(?:jpe?g|png|webp|gif|svg|avif)(?:[?#]|$)", re.I)
+_ADDRESS = re.compile(r"https?://|(?<!\S)//|data:image/", re.I)
+_IMAGE_PATH = re.compile(r"\.(?:jpe?g|png|webp|gif|svg|avif|bmp|tiff?|ico)(?:[/?#&]|$)", re.I)
 
 
 def check_catalog_text(value: str | None):
@@ -24,15 +25,30 @@ def check_catalog_text(value: str | None):
         raise ValueError("external address in catalog text")
 
 
+def _source_link(value: str) -> bool:
+    """A single source or license link. Syntax only, never an authorization or a fetch."""
+    if not value.startswith(("http://", "https://")):
+        return False
+    decoded = unquote(value)
+    if (any(c.isspace() or ord(c) < 32 for c in value) or "\\" in decoded
+            or _BLOCKED.search(decoded) or _IMAGE_PATH.search(decoded)
+            or _ADDRESS.search(decoded.partition("://")[2])):
+        return False
+    try:
+        link = urlsplit(value)
+        return bool(link.hostname) and link.username is None
+    except ValueError:
+        return False
+
+
 def check_catalog_metadata(value, *, provenance=False):
     """Reject disallowed source markers and asset payloads, including nested extras."""
     if isinstance(value, dict):
         for key, child in value.items():
-            if _BLOCKED.search(key) or _ASSET.fullmatch(key):
+            if not isinstance(key, str) or _BLOCKED.search(key) or _ASSET.fullmatch(key) or _ADDRESS.search(key):
                 raise ValueError("unsupported catalog metadata")
             if (provenance and key in {"url", "license"} and isinstance(child, str)
-                    and child.startswith(("http://", "https://"))
-                    and not _BLOCKED.search(child) and not _IMAGE_PATH.search(child)):
+                    and _source_link(child)):
                 continue
             check_catalog_metadata(child)
     elif isinstance(value, list):
@@ -41,6 +57,18 @@ def check_catalog_metadata(value, *, provenance=False):
     elif isinstance(value, str):
         if _BLOCKED.search(value) or _ADDRESS.search(value):
             raise ValueError("unsupported catalog source or address")
+
+
+def check_catalog_record(record: dict) -> None:
+    """Check a decoded catalog row before import and again before approving stored rows.
+
+    Run before projection to Media so unknown nested fields are still present. Only the
+    direct provenance object gets link exceptions. The caller checks schema and rights.
+    """
+    if not isinstance(record, dict) or not isinstance(record.get("provenance"), dict):
+        raise ValueError("expected catalog record with provenance")
+    check_catalog_metadata(record["provenance"], provenance=True)
+    check_catalog_metadata({key: value for key, value in record.items() if key != "provenance"})
 
 
 def clean(value: str) -> str:

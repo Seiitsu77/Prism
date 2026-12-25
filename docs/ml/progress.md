@@ -1,3 +1,60 @@
+# Phase 4 合并前评审修复 · 推荐模块
+
+`feature/recommendation` 基线 9020b5f。只读对照本地 Git 对象 72299b4 的后端接口提案、记录解析、来源回归和 _closest。本次仅提交评审修复，前一轮动漫快照、测试、交接与进度增量留在本地。未改跨团队文件或契约。
+
+推送前 `git fetch origin` 后，`git rev-list --left-right --count HEAD...origin/feature/recommendation` 为 0 / 0。按下方首轮 Phase 4 的独立验收命令复测暂存版，顶层 pytest 180 项及 1,679 个子测试通过，unittest 180 项通过。与开发工作区顶层计数相差上轮未提交的 8 项动漫测试。
+
+- [后端接入说明](phase4.md)补充 `check_catalog_record(raw_record)`。在投影为 Media 之前校验原始记录，保留来源对象直接 url 和 license 的有限例外。分别验证 description、provenance.page、嵌套数组、主创附加字段、禁用来源和普通 JPG。合法出处与许可链接原样保留，校验不访问网络。双文件导出对异常来源无作品或展示行。
+- 原始获胜键、分数、并列顺序、排序权重和版本保持不变。展示规则更新到 `structured-evidence-2`。只在类型、主创、制作方或同源系列有实质正贡献时，才分别附加不超过 3 年、10 分钟的差值。覆盖相同年份时长、临界值、硬主题、MMR、并列、参照失效以及撤销重建。失效的获胜键不能用同页其他喜欢替代。
+- **待后端接入**。首次写入和旧记录上架前均需检查未裁剪内容，另行核实权限。用 `reference_key` 直接查当前有效喜欢，校验 `has_substantive_match`。批量接口可传 `allowed_reference_keys`，传空集合表示不展示偏好。若原始输入已不可用则停止旧页解释。实际数据库零写入、历史上架拦截、真实 HTTP、前端、性能和跨分支回归由各负责人复验。未读取真实数据，未调用外部模型，未操作数据库。
+- **失败与修复**。先写回归，专项首次 pytest 报 33 个失败（含子测试），51 项和 49 个子测试通过。复现了年限与独立弱证据、原始入口缺失及链接例外过宽。首次修复后 56 项与 77 个子测试通过。追加参照键误传单字符串的用例后，1 项失败，55 项和 77 个子测试通过。拒绝字符串、按完整键集合检查后，专项全过。
+- **完整结果**。v23 单环境 248 项通过、5 项因缺少后端解析和适配依赖跳过，1,687 个子测试通过。仅在单次进程末尾追加同工作区已有 ML 集成包目录，完整 tests/ml **253 项及 1,687 个子测试通过，0 跳过**。独立 ML 环境顶层 pytest 188 项及 1,679 个子测试通过，unittest 188 项通过。结果包含已有本地动漫测试，各套件重叠。范围及空白检查通过，Git 有 LF 转 CRLF 提示，无实际删除。
+
+复现命令如下。专项在修复前后重复执行，完整回归包含自编数据及临时生成的未训练小模型，未安装新包。
+
+```powershell
+git status -sb
+git branch --show-current
+git diff --stat
+git diff --cached --stat
+git log -1 --oneline
+git rev-parse HEAD origin/feature/recommendation origin/feature/agent-backend
+git ls-files docs/ml/pilot_quality
+Get-ChildItem -LiteralPath docs/ml/pilot_quality -File | Select-Object Name,Length
+$env:PYTHONIOENCODING = 'utf-8'
+$py = '.\ml\.venv\Scripts\python.exe'
+& $py -B -m pytest -q -p no:cacheprovider tests/ml/test_media.py tests/ml/test_structured.py tests/ml/test_adapters.py tests/ml/test_wikidata.py --tb=short
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -m pytest -q -p no:cacheprovider tests/ml --tb=short -rs
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -c "import sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+$env:PYTHONIOENCODING = 'utf-8'
+$py = '.\ml\.venv\Scripts\python.exe'
+$suite = Get-ChildItem tests/ml -File -Filter 'test_*.py'
+& $py -B -m pytest -q -p no:cacheprovider @($suite.FullName)
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& $py -B -m unittest discover -s tests/ml
+python scripts/check_scope.py
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+git diff --check
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+git diff --cached --check
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+git diff --stat
+git diff --cached --stat
+git status -sb
+git branch --show-current
+git rev-parse HEAD
+```
+
 # Phase 4 · 电影证据、片名覆盖与来源隔离
 
 推送前执行 `git fetch origin`，`git rev-list --left-right --count HEAD...origin/feature/recommendation` 为 0 / 0，双方均为 9bbdec6，main 为 738da65。本次只提交 Phase 4，先前的动漫快照、交接和进度增量留在本地。详见[交付和后端接入](phase4.md)与[来源台账](data_sources.md)。

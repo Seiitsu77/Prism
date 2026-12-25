@@ -129,11 +129,58 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(set(taste.explain(far).positive), {"year", "minutes"})
         self.assertIsNone(taste.explain(blank).reference_key)
         shown = taste.explain_shown([near, far, same, blank], filters=self.filters, version="structured-movie-2")
-        self.assertEqual(shown[near.item_key].preference[-2:], (5, 10))
+        self.assertIsNone(shown[near.item_key].preference)
         self.assertIsNone(shown[far.item_key].preference)
-        self.assertEqual(shown[same.item_key].preference.minute_gap, 0)
+        self.assertIsNone(shown[same.item_key].preference)
         self.assertIsNone(shown[blank.item_key].preference)
         self.assertFalse(shown[blank.item_key].exploration)
+
+    def test_date_and_length_are_only_supplementary_even_with_filter_or_mmr(self):
+        liked = movie("a", release_year=2000, minutes=100)
+        item = movie(1, themes=["合成"], release_year=2000, minutes=100)
+        filters = dict(domain="movie", themes=["合成"], max_minutes=100)
+        taste = StructuredTaste([liked])
+        raw = taste.explain(item)
+        self.assertEqual(set(raw.positive), {"year", "minutes"})
+        self.assertEqual(raw.reference_key, liked.item_key)
+        self.assertEqual(taste.score(item).value, raw.relevance)
+        for version in ("structured-movie-2", "structured-movie-2+mmr-1"):
+            facts = taste.explain_shown([item], filters=filters, version=version)[item.item_key]
+            self.assertEqual(facts.themes, ("合成",))
+            self.assertIsNone(facts.preference)
+            self.assertIsNone(facts.exploration)
+
+    def test_each_substantive_match_allows_only_gaps_within_display_limits(self):
+        for fields in (dict(genres=["喜剧"]), dict(creators=["甲"]), dict(studios=["乙"]), dict(family_id="s")):
+            liked = movie("a", release_year=2000, minutes=100, **fields)
+            taste = StructuredTaste([liked])
+            for year, minutes, expected in ((2000, 100, (0, 0)), (1997, 110, (3, 10)),
+                                            (2004, 90, (None, 10)), (2003, 89, (3, None)),
+                                            (1995, 111, (None, None))):
+                with self.subTest(fields=fields, year=year, minutes=minutes):
+                    item = movie(1, release_year=year, minutes=minutes, **fields)
+                    facts = taste.explain_shown([item], filters=self.filters, version="structured-movie-2")
+                    pref = facts[item.item_key].preference
+                    self.assertEqual((pref.year_gap, pref.minute_gap), expected)
+                    self.assertEqual(pref.reference_key, liked.item_key)
+                    self.assertGreater(taste.explain(item).parts.year, 0)
+
+    def test_unavailable_winner_does_not_promote_a_tied_reference_until_new_ranking(self):
+        a, b = (movie(key, genres=["奇幻"]) for key in ("a", "b"))
+        item = movie(1, genres=["奇幻"])
+        original = StructuredTaste([b, a])
+        args = dict(filters=self.filters, version="structured-movie-2")
+        self.assertEqual(original.explain(item).reference_key, a.item_key)
+        for allowed in (set(), {b.item_key}):
+            facts = original.explain_shown([item], **args, allowed_reference_keys=allowed)
+            self.assertIsNone(facts[item.item_key].preference)
+        # A single longer key must never grant a shorter key by substring membership.
+        with self.assertRaises(ValueError):
+            original.explain_shown([item], **args, allowed_reference_keys=a.item_key + "2")
+        self.assertEqual(original.explain(item).reference_key, a.item_key)
+        after_undo = StructuredTaste([b]).explain_shown([item], **args, allowed_reference_keys={b.item_key})
+        self.assertEqual(after_undo[item.item_key].preference.reference_key, b.item_key)
+        self.assertIsNone(StructuredTaste([]).explain_shown([item], **args)[item.item_key].preference)
 
     def test_filter_mmr_and_exploration_are_separate(self):
         liked = movie(1, genres=["喜剧"], studios=["乙"], family_id="s")

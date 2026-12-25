@@ -96,6 +96,9 @@ class AdapterTests(unittest.TestCase):
 
     def test_no_third_party_metadata_in_either_export(self):
         for change in ({"url": "https://example.invalid/image.jpg"}, {"cache": [{"source": "TMDB"}]},
+                       {"page": "https://image.tmdb.org/invented.jpg"},
+                       {"page": "https://example.invalid/file.jpg"},
+                       {"extra": [{"license": "https://example.invalid/file.jpg"}]},
                        {"nested": {"poster_url": "https://example.invalid/cover"}}):
             row = film(7)
             row["provenance"].update(change)

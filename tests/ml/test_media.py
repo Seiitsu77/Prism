@@ -1,6 +1,9 @@
 import unittest
+from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
+from unittest.mock import patch
 
+from backend.domains import media
 from backend.domains import recommend_from
 from backend.domains.catalog import SyntheticCatalogAdapter
 from backend.domains.media import Media, Provenance, build_semantic_text
@@ -72,6 +75,53 @@ class MediaTests(unittest.TestCase):
                 {"item_key": "movie:test:1", "title": "样本", "semantic_text": "伪造"},
                 snapshot="v1",
             )
+
+
+class RawRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.record = movie(1).to_database_record()
+        self.record["provenance"].update(url="https://www.wikidata.org/wiki/Q900001",
+                                         license="https://creativecommons.org/publicdomain/zero/1.0/")
+
+    def test_approved_link_slots_are_preserved_without_fetching(self):
+        original = deepcopy(self.record)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("unexpected DNS")), \
+                patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
+            media.check_catalog_record(self.record)
+        self.assertEqual(original, self.record)
+        self.record["provenance"]["license"] = "CC0-1.0"
+        media.check_catalog_record(self.record)
+
+    def test_reject_each_raw_address_before_lossy_conversion(self):
+        for address in ("https://image.tmdb.org/invented.jpg", "https://example.invalid/photo.JPG?size=2"):
+            for change in (dict(description="见 " + address),
+                           dict(provenance={"snapshot": "v1", "page": address}),
+                           dict(provenance={"snapshot": "v1", "extra": [{"url": address}]}),
+                           dict(metadata_json={"details": [{"link": address}]}),
+                           dict(creators=[{"name": "甲", "extra": {"license": address}}]),
+                           dict(extra=[{"provenance": {"url": address}}])):
+                with self.subTest(field=next(iter(change)), address=address):
+                    with self.assertRaises(ValueError) as caught:
+                        media.check_catalog_record({**self.record, **change})
+                    self.assertNotIn(address, str(caught.exception))
+
+    def test_only_direct_provenance_links_are_exempt(self):
+        link = self.record["provenance"]["url"]
+        for extra in ({"url": link}, {"provenance": {"page": link}}, {"metadata_json": {"license": link}},
+                      {"provenance": {"extra": [{"url": link}]}}, {"provenance": {"url": [link]}},
+                      {"provenance": {"nested": [{"poster_path": "/local"}]}},
+                      {"provenance": {"nested": [{link: "hidden"}]}}):
+            with self.assertRaises(ValueError):
+                media.check_catalog_record({**self.record, **extra})
+
+    def test_provenance_link_slots_cannot_carry_images_or_multiple_addresses(self):
+        for address in ("https://example.invalid/file.jpg", "https://example.invalid/file%2Ewebp?size=1",
+                        "https://example.invalid/ok https://example.invalid/image", "https://image.tmdb.org/p",
+                        "https://example.invalid/?target=https://example.invalid/cover",
+                        "https:///missing-host", "//example.invalid/image", "data:image/png;base64,AAAA"):
+            for field in ("url", "license"):
+                with self.subTest(field=field, address=address), self.assertRaises(ValueError):
+                    media.check_catalog_metadata({field: address}, provenance=True)
 
 
 class PipelineTests(unittest.TestCase):

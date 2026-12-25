@@ -14,7 +14,8 @@ from .ranking import Hit, Score, distinct_families, features, match_themes, scan
 
 VERSION = "structured-movie-2"
 MMR_VERSION = "mmr-1"
-EVIDENCE_VERSION = "structured-evidence-1"
+EVIDENCE_VERSION = "structured-evidence-2"
+NEAR_YEARS, NEAR_MINUTES = 3, 10
 
 
 class Contributions(NamedTuple):
@@ -38,6 +39,12 @@ class Explanation(NamedTuple):
     @property
     def positive(self) -> dict[str, float]:
         return {key: value for key, value in self.parts._asdict().items() if value > 0}
+
+    @property
+    def has_substantive_match(self) -> bool:
+        """Year and duration alone cannot justify a preference explanation."""
+        p = self.parts
+        return p.genres + p.repetition > 0 or p.creators > 0 or p.studios > 0 or p.family > 0
 
 
 class Preference(NamedTuple):
@@ -160,12 +167,22 @@ class StructuredTaste:
         best, winner = self._best(item)
         return Score(best, tuple(sorted(winner[1])) if winner else ())
 
-    def explain_shown(self, shown: Iterable[Media], *, filters: dict, version: str) -> dict[str, ShownEvidence]:
-        """Use only verified snapshot members, active likes and the actual ranking suffix."""
+    def explain_shown(
+        self, shown: Iterable[Media], *, filters: dict, version: str,
+        allowed_reference_keys: Iterable[str] | None = None,
+    ) -> dict[str, ShownEvidence]:
+        """Use the original ranking's likes. Optionally restrict references after picking the winner.
+
+        Omitting the restriction assumes the caller has revalidated every reference.
+        An empty collection withholds every preference, even when the raw score is positive.
+        """
         cold = version == "cold-start-1"
         diverse = version == f"{VERSION}+{MMR_VERSION}"
         if filters.get("domain") != "movie" or not (cold or diverse or version == VERSION):
             raise ValueError("unsupported movie evidence context")
+        if isinstance(allowed_reference_keys, str):
+            raise ValueError("expected a collection of reference keys")
+        allowed = self.liked_keys if allowed_reference_keys is None else frozenset(allowed_reference_keys)
         interests = {i.key: i for i in self.interests}
         cap = filters.get("max_minutes")
         themes = filters["themes"]
@@ -177,23 +194,17 @@ class StructuredTaste:
                 raise ValueError("inconsistent movie evidence input")
             detail = _EMPTY if cold else self.explain(item)
             preference = None
-            if detail.reference_key:
+            if detail.reference_key in allowed and detail.has_substantive_match:
                 ref = interests[detail.reference_key]
                 parts = detail.parts
-                # Report exact differences only within half the respective scoring scale.
-                # The raw decomposition retains even distant, positive contributions.
                 year = abs(item.release_year - ref.year) if parts.year else None
                 minutes = abs(item.minutes - ref.minutes) if parts.minutes else None
-                if year is not None and year > 5:
-                    year = None
-                if minutes is not None and minutes > 10:
-                    minutes = None
-                if (detail.evidence or parts.creators or parts.studios or parts.family
-                        or year is not None or minutes is not None):
-                    preference = Preference(
-                        ref.key, detail.evidence, tuple(sorted(ref.creators.intersection(item.creators))),
-                        tuple(sorted(ref.studios.intersection(item.studios))), parts.family > 0, year, minutes,
-                    )
+                preference = Preference(
+                    ref.key, detail.evidence, tuple(sorted(ref.creators.intersection(item.creators))),
+                    tuple(sorted(ref.studios.intersection(item.studios))), parts.family > 0,
+                    year if year is not None and year <= NEAR_YEARS else None,
+                    minutes if minutes is not None and minutes <= NEAR_MINUTES else None,
+                )
             exploration = None
             if cold:
                 decade = item.release_year // 10 * 10 if item.release_year else None
