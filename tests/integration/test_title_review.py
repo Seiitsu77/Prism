@@ -143,7 +143,8 @@ def test_a_permission_ends_after_its_last_day(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("changes, message", [
     ({"valid_until": date(2020, 1, 1)}, "in the past"), ({"valid_until": date(2999, 1, 1), "allowed": False}, "only a permission"),
-    ({"basis": " "}, "basis"), ({"basis": ""}, "basis"), ({"decided_by": ""}, "decided_by"), ({"source": "movielens"}, "research only"),
+    ({"basis": " "}, "basis"), ({"basis": ""}, "basis"), ({"decided_by": ""}, "decided_by"),
+    ({"source": "tmdb"}, "is not used"), ({"source": "movielens"}, "research only"),
     ({"source": "Wiki data"}, "source"), ({"snapshot": ""}, "snapshot"),
 ])
 def test_decisions_that_are_not_recorded(tmp_path, changes, message):

@@ -114,12 +114,26 @@ def test_documented_languages_are_accepted(language):
     ({"minutes": 2**31 - 1}, {"minutes": 2**31}),
     ({"rating_count": 2**63 - 1}, {"rating_count": 2**63}),
     ({"title": "a b"}, {"title": "a\0b"}),
-    ({"provenance": Provenance("wikidata-1")}, {"provenance": Provenance("mal-1")}),
 ])
 def test_what_the_module_allows_and_the_import_refuses(allowed, refused):
     """Both build a Media. An adapter has to keep to the narrower limits itself, or lose the whole line."""
     assert isinstance(imported(media(**allowed).to_database_record()), MediaRecord)
-    assert imported(media(**refused).to_database_record()).reason in ("invalid", "research_only")
+    assert imported(media(**refused).to_database_record()).reason == "invalid"
+
+
+@pytest.mark.parametrize("change", [
+    {"item_key": "movie:mal:1"}, {"item_key": "movie:movielens:1"}, {"provenance": {"snapshot": "mal-1"}},
+    {"provenance": {"snapshot": "s", "dataset": "MovieLens"}},
+])
+def test_the_import_refuses_research_records_whatever_the_module_does(change):
+    """From the raw line: the module may already refuse to build such a Media, which is not relied on."""
+    assert imported({"schema_version": 1, "item_key": "movie:wikidata:Q900001", "title": "灯塔里的钟",
+                     "provenance": {"snapshot": "s"}, **change}).reason == "research_only"
+
+
+def test_the_module_builds_nothing_from_movielens():
+    with pytest.raises(ValueError):
+        media(item_key="movie:movielens:1")
 
 
 def test_the_document_asks_for_a_vocabulary_that_the_check_accepts():

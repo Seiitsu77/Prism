@@ -17,6 +17,7 @@ from sqlalchemy import ARRAY, Connection, Engine, Text, any_, delete, func, inse
 
 from app.catalog.jsonfiles import explain
 from app.catalog.permissions import NEEDS, Permissions
+from app.catalog.records import not_a_name
 from app.catalog.serving import served
 from app.db.connection import available
 from app.db.tables import catalog_entries, localized_titles, title_revisions
@@ -41,6 +42,13 @@ class LocalizedTitle(BaseModel):
     item_key: MovieKey
     title_zh_cn: Name | None
     title_en: Name | None
+
+    @field_validator("title_zh_cn", "title_en")
+    @classmethod
+    def _is_a_name(cls, name: str | None) -> str | None:
+        if name is not None and (problem := not_a_name(name)):
+            raise ValueError(f"not a name, but {problem}")
+        return name
 
 
 class TitleFile(BaseModel):

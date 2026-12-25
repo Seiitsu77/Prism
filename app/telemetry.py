@@ -19,6 +19,7 @@ from typing import Any
 logger = logging.getLogger("prism.metrics")
 
 _request: ContextVar[dict[str, Any] | None] = ContextVar("prism_request", default=None)
+_arrived: ContextVar[float | None] = ContextVar("prism_arrived", default=None)
 
 
 class _Totals:
@@ -60,6 +61,22 @@ def totals() -> dict[str, Any]:
     return _totals.add()
 
 
+class Arrival:
+    """ASGI middleware that remembers when a request got here, because it may have to wait for a free thread."""
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        _arrived.set(perf_counter())  # Every request has a context of its own, which its thread gets a copy of.
+        await self._app(scope, receive, send)
+
+
+def _queued(start: float) -> dict[str, float]:
+    arrived = _arrived.get()
+    return {} if arrived is None else {"queued_ms": round((start - arrived) * 1000, 3)}
+
+
 @contextmanager
 def request(route: str) -> Iterator[None]:
     """Writes one line if the request asked the engine for a list. Replays and questions do not."""
@@ -78,7 +95,7 @@ def request(route: str) -> Iterator[None]:
             total = milliseconds(start)
             empty = fields.get("returned") == 0 and not failed
             ranked = ["fallbacks" if fields["fallback"] else "as_configured"] if "strategy" in fields else []
-            _write("recommendation", route=route, outcome=outcome, total_ms=total, **fields, empty=empty,
+            _write("recommendation", route=route, outcome=outcome, total_ms=total, **_queued(start), **fields, empty=empty,
                    totals=_totals.add("recommendations", *["empty"] * empty, *["failed"] * failed, *ranked))
 
 
@@ -112,7 +129,7 @@ def measured(event: str) -> Iterator[dict[str, Any]]:
         outcome = getattr(exc, "code", "INTERNAL_ERROR")
         raise
     finally:
-        _write(event, outcome=outcome, total_ms=milliseconds(start), **fields)
+        _write(event, outcome=outcome, total_ms=milliseconds(start), **_queued(start), **fields)
 
 
 def count_database_failure() -> None:

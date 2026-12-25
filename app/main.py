@@ -229,6 +229,7 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         return {"status": "ok"}
 
     install_error_handlers(app)
+    app.add_middleware(telemetry.Arrival)
     app.state.database = database
     return app
 

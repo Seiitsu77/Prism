@@ -13,7 +13,8 @@ import os
 import random
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import text
@@ -50,11 +51,15 @@ def fill(url):
     engine.dispose()
 
 
-def load(url, settings, workers, seconds, mixed):
+def load(url, settings, workers, seconds, mixed, people):
     """Everybody waits two seconds after every answer. Half of them see Chinese names, and they have 0, 1 or 5 likes."""
     steps = ["recommend", "explain", "search"] if mixed else ["recommend"]
-    taken, problems, start = defaultdict(list), [], [0.0]
-    ready = threading.Barrier(PEOPLE, action=lambda: start.__setitem__(0, time.perf_counter()))
+    taken, problems, start, counts_from = defaultdict(list), [], [0.0], []
+
+    def begin():
+        start[0] = time.perf_counter()
+        counts_from.append(datetime.now(timezone.utc) + timedelta(seconds=1))
+    ready = threading.Barrier(people, action=begin)
 
     def visit(base, number):
         rng, locale, state = random.Random(number), ("zh-CN", "en")[number % 2], {"state_version": 0}
@@ -109,10 +114,10 @@ def load(url, settings, workers, seconds, mixed):
                 time.sleep(PAUSE)
 
     with Server(url, settings, workers) as server:
-        together(PEOPLE, lambda number: visit(server.url, number), ready)
-        inside = server_side(server.lines()[-200:])
+        together(people, lambda number: visit(server.url, number), ready)
+        inside = server_side(server.lines(counts_from[0]))
     total = sum(map(len, taken.values()))
-    return {"requests": total, "errors": len(problems), "kinds of errors": sorted(set(problems)),
+    return {"people": people, "requests": total, "errors": len(problems), "kinds of errors": dict(Counter(problems)),
             **{name: {"n": len(values), **percentiles(values)} for name, values in taken.items()}, "server": inside}
 
 
@@ -224,6 +229,7 @@ def main():
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--seconds", type=int, default=20)
     parser.add_argument("--mixed", action="store_true")
+    parser.add_argument("--people", type=int, default=PEOPLE, help="more of them stand for a slower computer")
     chosen = parser.parse_args()
     if not (server := os.environ.get("PRISM_TEST_DATABASE_URL")):
         parser.error("PRISM_TEST_DATABASE_URL is not set")
@@ -232,7 +238,7 @@ def main():
         fill(database)
         url = database.render_as_string(hide_password=False)  # For the environment of the server, nothing prints it.
         if chosen.what == "load":
-            found = load(url, settings, chosen.workers, chosen.seconds, chosen.mixed)
+            found = load(url, settings, chosen.workers, chosen.seconds, chosen.mixed, chosen.people)
         elif chosen.what == "cold":
             found = cold(url, settings)
         else:

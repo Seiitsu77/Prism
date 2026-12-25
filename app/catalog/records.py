@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from math import isfinite
 from typing import Annotated, Any, Generic, Literal, TypeVar
@@ -26,6 +26,23 @@ from pydantic import (
 RELATION_TYPES = frozenset({"sequel_of", "adaptation_of"})
 # Not cleared for anything but research, so they must never reach a catalogue that serves users.
 RESEARCH_SOURCES = re.compile(r"(movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass)", re.IGNORECASE)
+
+# Decided for phase 4: nothing of these is used, also if a source that is cleared passes it on. What people read
+# can contain some of the words by chance, so there only the name counts that is no word.
+_NOT_USED = re.compile(r"tmdb|the[ _-]?movie[ _-]?db|movielens|myanimelist|anime[ _-]?compass|(?<![a-z])mal(?![a-z])",
+                       re.IGNORECASE)
+_NOT_USED_IN_TEXT = re.compile("tmdb|themoviedb", re.IGNORECASE)
+_TEXTS = frozenset({"title", "original_title", "alternative_titles", "description", "genres", "themes", "tags",
+                    "creators", "studios", "platforms"})
+# Pictures need a permission of their own, which nobody has given. An address may lead to one, whatever it looks like.
+_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*:[\\/]{2}|%3a%2f%2f|^\s*//|\s//[\w-]+\.|\bdata:[a-z]+/|\bwww\.\S+/",
+                      re.IGNORECASE)
+_PICTURE = re.compile(r"\.(jpe?g|png|webp|gif|svg|avif|bmp|tiff?|heic|ico)(?![a-z0-9])", re.IGNORECASE)
+_PICTURE_IN_TEXT = re.compile(r"/\S*" + _PICTURE.pattern, re.IGNORECASE)
+_PICTURE_FIELD = re.compile(r"(poster|backdrop|image|img|thumb(nail)?|cover|photo|profile|logo|still|banner)s?"
+                            r"([ _-]?(url|uri|path|src|link|file))?", re.IGNORECASE)
+# The only places for an address: where a record comes from, and the text of its license.
+_LINKS = ("url", "license")
 
 ItemKey = Annotated[str, StringConstraints(max_length=128, pattern=r"^(anime|movie|tv|game):[a-z0-9_-]+:[^:\s]+$")]
 Text = Annotated[str, StringConstraints(pattern=r"\S")]  # Anything but blank.
@@ -108,7 +125,7 @@ class Accepted(Generic[Record]):
 class Rejected:
     number: int  # Position in the input, from 1.
     item_key: str | None
-    reason: Literal["invalid_json", "invalid", "research_only", "duplicate", "not_imported"]
+    reason: Literal["invalid_json", "invalid", "research_only", "not_cleared", "duplicate", "not_imported"]
     problems: tuple[str, ...]
 
 
@@ -154,6 +171,8 @@ def _parse(number: int, line: str | bytes, model: type[Record]) -> Accepted[Reco
         errors = exc.errors(include_url=False, include_context=False, include_input=False)
         problems = (": ".join(filter(None, (".".join(map(str, e["loc"])), e["msg"]))) for e in errors[:10])
         return Rejected(number, key, "invalid", tuple(problems))
+    if problem := not_cleared(data):
+        return Rejected(number, key, "not_cleared", (problem,))
     return Accepted(number, media, data["provenance"])
 
 
@@ -170,6 +189,53 @@ def research_only(data: dict[str, Any], key: str | None) -> str | None:
     sources = [data.get("source"), *(key or "").split(":")[1:2], *provenance.values()]
     if any(isinstance(s, str) and RESEARCH_SOURCES.match(s) for s in sources):
         return "the source is licensed for research only"
+    return None
+
+
+def not_cleared(data: Mapping[str, Any]) -> str | None:
+    """Why this record must not be kept although its source is cleared, or None. Names the field, never the value.
+
+    Looks at all that is stored, also at keys this code does not know, and not only at what becomes a Media.
+    It finds what says what it is. That a picture or a text without any mark is allowed, it cannot know.
+    """
+    for name, value in data.items():
+        if name == "provenance" and isinstance(value, dict):
+            value = {key: one for key, one in value.items() if not (key in _LINKS and _is_link(one))}
+        if problem := _look_into(value, name in _TEXTS):
+            return f"{name}: {problem}"
+    return None
+
+
+def not_a_name(text: str) -> str | None:
+    """The same for a single text that people read."""
+    return _look_into(text, True)
+
+
+def _is_link(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"https?://\S+", value)) and not (
+        _NOT_USED.search(value) or _PICTURE.search(value))
+
+
+def _look_into(value: Any, is_text: bool) -> str | None:
+    names, picture = (_NOT_USED_IN_TEXT, _PICTURE_IN_TEXT) if is_text else (_NOT_USED, _PICTURE)
+    pending = [value]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if any(_PICTURE_FIELD.fullmatch(key) for key in value):
+                return "a field for a picture"
+            if any(_NOT_USED.search(key) for key in value):
+                return "a source that is not used"
+            pending += value.values()
+        elif isinstance(value, list):
+            pending += value
+        elif isinstance(value, str):
+            if names.search(value):
+                return "a source that is not used"
+            if _ADDRESS.search(value):
+                return "an address where none belongs"
+            if picture.search(value):
+                return "a picture"
     return None
 
 

@@ -10,12 +10,13 @@ from app.catalog.serving import Candidates
 from app.engine.adapter import EngineAdapter, ServingIdentity
 from app.personalization.engine import PersonalizedEngine
 from app.personalization.profile import VERSION as TASTE
-from app.personalization.strategies import STRATEGIES, Labels
+from app.personalization.strategies import STRATEGIES, Labels, names_its_reference
 from app.schemas import parse_filters
 from app.session import Signals
 from backend.domains.media import Media, Provenance
 from backend.domains.structured import MMR_VERSION, VERSION, StructuredTaste, recommend_movies
 from tests.agent.test_strategies import MOVIES, UNRATED, lines, numbers  # noqa: F401
+from tests.integration.evidence import winner
 
 BOTH = pytest.mark.parametrize("name", ["structured", "structured_mmr"])
 RECORDED = {"structured": "prior-1+structured-movie-2", "structured_mmr": "prior-1+structured-movie-2+mmr-1"}
@@ -167,3 +168,25 @@ def test_neither_is_what_somebody_gets_without_asking_for_it():
     from app.config import Settings
     assert Settings().personalization == "off" and Settings.from_env({}).personalization == "off"
     assert isinstance(STRATEGIES["labels"](), Labels)
+
+
+@pytest.mark.skipif(not names_its_reference(), reason="this version of the recommendation module names no reference")
+def test_the_module_names_the_film_that_another_way_finds_too():
+    """Also with ties, series, repeated genres and films about which hardly anything is known."""
+    rng, checked = random.Random(4), 0
+
+    def some(values, most):
+        return tuple(rng.sample(values, rng.randint(0, most)))
+
+    films = [Media(item_key=f"movie:synthetic:{n}", title=f"合成电影 {n}", genres=some(["科幻", "悬疑", "喜剧", "爱情"], 3),
+                   creators=some(["甲", "乙", "丙"], 2), studios=some(["子", "丑"], 1), provenance=Provenance("some"),
+                   release_year=rng.choice([None, 1990, 2000, 2001]), minutes=rng.choice([None, 90, 100]),
+                   family_id=rng.choice([None, None, "s1", "s2"])) for n in range(120)]
+    for _ in range(60):
+        liked = rng.sample(films, rng.randint(1, 6))
+        taste = StructuredTaste(liked)
+        for item in rng.sample(films, 20):
+            found = taste.explain(item).reference_key
+            assert found == winner(taste, liked, item)
+            checked += found is not None
+    assert checked > 500

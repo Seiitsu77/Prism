@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+import threading
+from array import array
+from collections import OrderedDict
+from collections.abc import Callable, Collection, Iterator, Sequence
 from functools import partial
 from math import isclose
 from typing import Any
 
 from backend.domains import MODEL_VERSION, recommend_from
+from backend.domains.media import Media
 from backend.domains.ranking import Hit, RerankingStrategy
 
 from app.catalog.semantic import Approximate, Neighbours, SemanticRetrieval
@@ -21,7 +25,7 @@ from app.db.embeddings import EmbeddingSpace
 from app.engine.adapter import Ranking
 from app.explanations import reason
 from app.personalization.profile import DomainTaste, TasteProfile
-from app.personalization.strategies import Context, Labels, Strategy, check
+from app.personalization.strategies import Context, Labels, Plan, Strategy, Structured, check, names_its_reference
 from app.schemas import LIMIT_FIELD, Locale
 from app.session import Signals, Snapshot
 from app.telemetry import note, timed
@@ -39,6 +43,10 @@ class PersonalizedEngine:
                  space: EmbeddingSpace | None = None, *, strategy: Strategy | None = None) -> None:
         self._catalog, self._semantic, self._space = catalog, semantic, space
         self._strategy = check(strategy or Labels("semantic" if semantic else "labels"))
+        # Ranking only computes. Several at once would not be done any sooner, but slow each other down, and even more
+        # everybody who is just talking to the database.
+        self._turn = threading.Lock()
+        self._shared = SharedLists()
 
     @property
     def revision(self) -> str:
@@ -51,6 +59,9 @@ class PersonalizedEngine:
 
     def check(self) -> None:
         """Raises ValueError if the stored vectors have another dimension than the settings say."""
+        if isinstance(self._strategy, Structured) and not names_its_reference():
+            logger.warning("This version of the recommendation module does not say which film a score rests on, or says "
+                           "it in an unknown way. Lists are not affected, but explanations give no personal reason")
         if self._semantic and not self._semantic.knows(self._space):
             logger.warning("No vectors for %s %s yet, so only labels count. Run: python -m app.db import-embeddings "
                            "--help", self._space.model, self._space.version)
@@ -75,22 +86,22 @@ class PersonalizedEngine:
             with timed("semantic_ms"):
                 near = self._neighbours(taste, filters, excluded, avoided, found, revision)
             note(semantic_candidates=len(near.similarity))
-        with timed("profile_ms"):  # Whatever the strategy prepares for this person is part of it.
-            approved = {media.item_key: media for media in found.named}
-            plan = self._strategy.plan(Context(
-                domain, filters, profile, taste, tuple(approved[key] for key in signals.liked if key in approved),
-                tuple(found.items), near.similarity))
-        basis, items = None, []
-        with timed("rank_ms"):
-            if plan:
-                items = rank(score=plan.score, rerank=plan.rerank and partial(_reordered, plan.rerank))
-                keys = [item["item_key"] for item in items]
-                wanted = {*keys}
-                shown = {media.item_key: media for media in found.items if media.item_key in wanted}
-                basis = plan.rests_on([shown[key] for key in keys]) if items else None
-            if basis is None:
-                # Also if there is taste, but none of these items has anything to do with it.
-                items = rank()
+        with timed("turn_ms"):
+            self._turn.acquire()
+        try:
+            with timed("profile_ms"):  # Whatever the strategy prepares for this person is part of it.
+                approved = {media.item_key: media for media in found.named}
+                plan = self._strategy.plan(Context(
+                    domain, filters, profile, taste, tuple(approved[key] for key in signals.liked if key in approved),
+                    tuple(found.items), near.similarity))
+            with timed("rank_ms"):
+                if plan and plan.for_everybody:
+                    basis, items = self._shared.get(found.items, filters, limit, excluded,
+                                                    partial(_ranked, rank, plan, found.items))
+                else:
+                    basis, items = _ranked(rank, plan, found.items)
+        finally:
+            self._turn.release()
         variant = f"+{self._strategy.versions[basis]}" if basis else ""
         as_meant = basis == (plan and plan.meant or self._strategy.name)
         note(strategy=basis or "prior",
@@ -152,6 +163,48 @@ class PersonalizedEngine:
         if basis and self._semantic and not near.interests:
             return "no_vectors"
         return "no_match"
+
+
+Listed = tuple[str | None, list[dict[str, Any]]]
+
+
+def _ranked(rank: Callable[..., list[dict[str, Any]]], plan: Plan | None, candidates: Sequence[Media]) -> Listed:
+    """The list, and what it rests on, or None if that is not the plan."""
+    if plan and (items := rank(score=plan.score, rerank=plan.rerank and partial(_reordered, plan.rerank))):
+        keys = [item["item_key"] for item in items]
+        wanted = {*keys}
+        shown = {media.item_key: media for media in candidates if media.item_key in wanted}
+        if basis := plan.rests_on([shown[key] for key in keys]):
+            return basis, items
+    # Also if there is taste, but none of these items has anything to do with it.
+    return None, rank()
+
+
+class SharedLists:
+    """The latest lists that do not depend on who asks. Only to be used by one thread at a time.
+
+    A list is found again by all that went into it: the very same records to choose from, the filters and the length.
+    So nothing has to be deleted when something is approved, withdrawn or renamed, or when a permission ends.
+    """
+
+    def __init__(self, most: int = 32) -> None:
+        self._most = most
+        # With the records, because the key only has their addresses, which must not be used for anything else meanwhile.
+        self._kept: OrderedDict[tuple[str, int, bytes], tuple[Listed, Sequence[Media]]] = OrderedDict()
+
+    def get(self, candidates: Sequence[Media], filters: dict[str, Any], limit: int, excluded: Collection[str],
+            compute: Callable[[], Listed]) -> Listed:
+        hidden = {*excluded}
+        addresses = array("Q", sorted(id(media) for media in candidates if media.item_key not in hidden))
+        key = json.dumps(filters, sort_keys=True), limit, addresses.tobytes()
+        note(reused=key in self._kept)
+        if key not in self._kept:
+            self._kept[key] = compute(), candidates
+            if len(self._kept) > self._most:
+                self._kept.popitem(last=False)
+        self._kept.move_to_end(key)
+        basis, items = self._kept[key][0]
+        return basis, [dict(item) for item in items]
 
 
 def _reordered(rerank: RerankingStrategy, ordered: list[Hit]) -> Iterator[Hit]:

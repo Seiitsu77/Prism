@@ -276,6 +276,7 @@ row["provenance"] = {**source["provenance"], "adapter": ADAPTER_VERSION, **row["
 | `rating_count` | 2⁶³ − 1 |
 | 任何文本里的 NUL 字符 | 不允许 |
 | `snapshot` 等来源信息以 `mal`、`movielens` 等研究来源的名字开头 | 不允许 |
+| 任何位置夹带网址、图片或 TMDB 等不使用的来源，`provenance.url` 和 `license` 的正常网址除外 | [不允许](catalog-import.md#没有获准的内容) |
 
 反过来没有问题：导入接受 `to_database_record()` 的全部键。导入格式另有 `relations` 和 `research_only`，都可以省略。
 

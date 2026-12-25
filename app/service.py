@@ -29,6 +29,7 @@ from app.schemas import (
 )
 from app.session import Answer, Proposal, Search, SessionState, Snapshot, utcnow
 from app.storage import Loaded, RequestKey, SessionStore, Write
+from app.telemetry import timed
 
 if TYPE_CHECKING:
     from app.catalog.search import TitleSearch
@@ -163,7 +164,8 @@ class PrismService:
     def _once(self, token: str | None, key: RequestKey, request: Any, work: Callable[[Loaded], Outcome],
               snapshot_id: str | None = None, search_id: str | None = None) -> Reply:
         """Apply `work` at most once per key. A failure records nothing, so the client may retry."""
-        loaded = self._store.load(token, key, snapshot_id, search_id)
+        with timed("load_ms"):
+            loaded = self._store.load(token, key, snapshot_id, search_id)
         if loaded is None:
             token, loaded = None, Loaded(SessionState())  # Only stored if the request succeeds.
         if loaded.original is not None:
@@ -181,5 +183,6 @@ class PrismService:
                          proposal.ranked_at, proposal.avoided, proposal.display), proposal.event)
         else:
             after = replace(before, offer=outcome.offer)
-        return self._store.commit(token, Write(key, before.version, after, event, after.answer(**outcome.extra),
-                                               outcome.still))
+        write = Write(key, before.version, after, event, after.answer(**outcome.extra), outcome.still)
+        with timed("save_ms"):
+            return self._store.commit(token, write)

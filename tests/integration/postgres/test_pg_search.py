@@ -357,7 +357,7 @@ def test_neither_the_log_nor_the_database_knows_what_was_searched(films, visit, 
     ask(api, "city of", cursor="MQ")
     lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "prism.metrics"]
     searches = [line for line in lines if line["event"] == "search"]
-    assert [{k: v for k, v in line.items() if k not in ("time", "total_ms")} for line in searches] == [
+    assert [{k: v for k, v in line.items() if k not in ("time", "total_ms", "queued_ms")} for line in searches] == [
         {"event": "search", "outcome": "OK", "domain": "movie", "locale": "zh-CN", "returned": 1, "more": False},
         {"event": "search", "outcome": "INVALID_REQUEST"}]
     assert searches[0]["total_ms"] > 0

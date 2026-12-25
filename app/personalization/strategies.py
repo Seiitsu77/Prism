@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, ClassVar, Protocol
 
+from backend.domains import structured
 from backend.domains.cold_start import ColdStart
 from backend.domains.media import Media
 from backend.domains.ranking import RerankingStrategy, ScoringStrategy, distinct_families, features
@@ -69,6 +69,9 @@ class Plan:
     # Explains the score of an item, or says that there is nothing worth telling.
     because: Callable[[Media], Because | None] | None = None
     rescored: bool = False  # Whether `rerank` replaces the scores, so that a list does not show those of `score`.
+    # Whether nothing but the filters and the candidates has a part in it, so that others can get the same list
+    # without computing it again.
+    for_everybody: bool = False
 
 
 class Strategy(Protocol):
@@ -130,7 +133,7 @@ def _explore(context: Context) -> Plan:
     # The salt stands for what was asked and not for who asked, as the recommendation module does it.
     # The filters are stored with every list, so it can be computed again.
     explore = ColdStart(salt=json.dumps(context.filters, sort_keys=True))
-    return Plan(explore.score, lambda shown: "cold_start", explore.rerank)
+    return Plan(explore.score, lambda shown: "cold_start", explore.rerank, for_everybody=True)
 
 
 @dataclass(frozen=True)
@@ -180,29 +183,34 @@ class Structured:
         taste = StructuredTaste(context.liked)  # Only looks at the films among them.
         if taste.interests and any(taste.score(media).value for media in context.candidates):
             # The best ones come first, also after reranking, so there is always something personal in it.
-            return Plan(taste.score, lambda shown: self.name, self.rerank, because=partial(_closest, taste, context.liked),
-                        rescored=self.rerank is mmr)
+            return Plan(taste.score, lambda shown: self.name, self.rerank,
+                        because=partial(_closest, taste, context.liked), rescored=self.rerank is mmr)
         return _explore(context)
 
 
 # Every two films are some years and minutes apart, and that always adds a little. It is only worth mentioning
 # next to something else, and if they really are close.
 NEAR_YEARS, NEAR_MINUTES = 3, 10
+# What the recommendation module says about its own scores, in the version that this was written for. Since that one
+# it names the film that a score rests on.
+EVIDENCE = "structured-evidence-1"
+
+
+def names_its_reference() -> bool:
+    return getattr(structured, "EVIDENCE_VERSION", None) == EVIDENCE
 
 
 def _closest(taste: StructuredTaste, liked: Sequence[Media], item: Media) -> Because | None:
     """The one film that the score rests on, and what of it added to the score.
 
-    StructuredTaste scores with the closest of the liked films and does not say which it was. So each is tried alone,
-    with everything that the others contribute left as it is, until one gives the same score.
+    Which film that is only the recommendation module knows. From a version that does not say so, or says it in a way
+    that nobody has looked at yet, there is no reason rather than a guess.
     """
+    if not names_its_reference():
+        return None
     found = taste.explain(item)
-    for media in sorted(liked, key=lambda media: media.item_key):  # The order in which it breaks ties.
-        alone = copy(taste)
-        alone.interests = StructuredTaste([media]).interests
-        if found.relevance and alone.explain(item) == found:
-            break
-    else:
+    media = next((media for media in liked if media.item_key == found.reference_key), None)
+    if media is None:
         return None
     parts = found.parts
     main = [(parts.genres + parts.repetition, "genres", found.evidence), (parts.creators, "creators", ()),

@@ -29,7 +29,8 @@ from app.benchmark import percentile
 TARGET_P95_MS = 300  # The proposed engineering target for POST /recommend. Nobody has agreed to it yet.
 MOVIES = {"domain": "movie", "themes": []}
 LOG_CONFIG = Path(__file__).with_name("logging.json")
-SERVER_STEPS = ("catalog_ms", "profile_ms", "semantic_ms", "rank_ms", "rerank_ms", "total_ms")
+SERVER_STEPS = ("queued_ms", "load_ms", "catalog_ms", "profile_ms", "semantic_ms", "turn_ms", "rank_ms", "rerank_ms",
+                "save_ms", "total_ms")
 
 
 @dataclass(frozen=True)
@@ -58,13 +59,15 @@ def outcome(samples: Sequence[Sample], elapsed: float) -> dict[str, Any]:
 
 
 def server_side(lines: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The same requests as the server saw them. `total_ms` leaves out the time in the queue before it."""
+    """The same requests as the server saw them. `total_ms` leaves out `queued_ms`, the time in the queue before it."""
     steps = {step: percentiles([line[step] for line in lines if step in line], (50, 95)) for step in SERVER_STEPS
              if any(step in line for line in lines)}
     asked = [line for line in lines if "strategy" in line]  # Only with personalisation.
     reasons = Counter(line["fallback"] for line in asked if line["fallback"])
     rate = round(sum(reasons.values()) / len(asked), 4) if asked else None
-    return {"requests": len(lines), **steps, "fallback_rate": rate, "fallbacks": dict(reasons)}
+    reused = {"reused": sum(line["reused"] for line in lines if "reused" in line)} if any(
+        "reused" in line for line in lines) else {}  # Lists that were not computed again.
+    return {"requests": len(lines), **steps, **reused, "fallback_rate": rate, "fallbacks": dict(reasons)}
 
 
 class Server:

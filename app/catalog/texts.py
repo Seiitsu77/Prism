@@ -22,7 +22,7 @@ from sqlalchemy import Connection, Engine, Row, func, select
 
 from app.catalog.media import REPRESENTATION, check_representation, content_hash, to_media
 from app.catalog.permissions import NEEDS, Permissions
-from app.catalog.records import research_only
+from app.catalog.records import not_cleared, research_only
 from app.db.connection import reading
 from app.db.tables import catalog_entries, catalog_revisions
 from app.files import publish
@@ -78,10 +78,10 @@ def _check(row: Row[Any]) -> ApprovedText:
         built = content_hash(media)
     except ValueError:
         media = built = None
-    # Looked at again, because the list of research sources can have grown since the approval.
+    # Looked at again, because what is refused can have become more since the approval.
     if research_only(row.record, row.item_key):
         status = "research_only"
-    elif media is None or built != row.semantic_hash:
+    elif media is None or built != row.semantic_hash or not_cleared(row.record):
         status = "outdated_approval"
     elif not row.semantic_fields:
         status = "no_field_cleared"

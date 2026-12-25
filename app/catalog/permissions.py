@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, insert, text
 
-from app.catalog.records import research_only
+from app.catalog.records import not_cleared, research_only
 from app.db.connection import reading
 from app.db.tables import source_permissions
 
@@ -172,6 +172,8 @@ def _check(source: str, uses: Sequence[str], allowed: bool, basis: str, decided_
         return
     if research_only({"source": source}, None):
         raise ValueError(f"{source} is licensed for research only")
+    if not_cleared({"source": source}):
+        raise ValueError(f"{source} is not used, which only a change of app/catalog/records.py can alter")
     if terms.valid_until is not None and terms.valid_until < datetime.now(timezone.utc).date():
         raise ValueError("valid_until is in the past")
     if terms.max_age_days is not None and terms.max_age_days < 1:

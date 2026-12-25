@@ -90,7 +90,7 @@ def test_what_the_database_allows_is_no_permission_for_a_model(films, tmp_path, 
     decide(films.engine, "wikidata", list(USES), allowed=True, basis="试验", decided_by="项目")
     for provider in ("ollama", "gemini"):
         assert "nobody has decided" in ModelUses(tmp_path / USES_LOG).problem("wikidata", SNAPSHOT, provider, "x")
-    monkeypatch.setenv("PRISM_DATABASE_URL", films.url)
+    monkeypatch.setenv("PRISM_DATABASE_URL", films.url.render_as_string(hide_password=False))
     for use in ("local_inference", "external_llm"):
         with pytest.raises(SystemExit) as refused:
             database_command(["allow", "--source", "wikidata", "--use", use, "--basis", "x", "--decided-by", "x"])

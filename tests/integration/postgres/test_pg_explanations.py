@@ -4,12 +4,14 @@ import logging
 from dataclasses import replace
 
 import pytest
+from backend.domains import structured
 
 from app import synthetic
 from app.catalog.approval import approve, withdraw
 from app.catalog.permissions import decide
 from app.catalog.titles import import_titles, remove_titles
 from app.personalization.strategies import Structured
+from tests.integration.evidence import stand_in
 from tests.integration.postgres.test_pg_display import MOVIES, SNAPSHOT, film
 
 # What somebody likes is number 1. The others share something with it, or nothing.
@@ -25,6 +27,11 @@ FACTS = {
     7: {"genres": ["喜剧"], "release_year": 1955, "minutes": 180},
 }
 NAMES = {1: ("雾港", "Harbor of Fog"), **{n: (f"片{n}", f"Film {n}") for n in range(2, 8)}}
+
+
+@pytest.fixture(autouse=True)
+def winner_is_known(monkeypatch):
+    stand_in(monkeypatch)
 
 
 def key(number):
@@ -234,6 +241,27 @@ def test_a_list_of_other_settings_gets_no_personal_reason(films, browser):
     assert why(start("structured", api), 2)["category"] == "preference"
 
 
+@pytest.mark.parametrize("version", [None, "structured-evidence-2"])
+def test_without_the_winner_nothing_is_made_up(films, visit, monkeypatch, version):
+    """An older recommendation module does not name it, and what a newer one means nobody has looked at."""
+    api = fan(visit)
+    assert why(api, 2)["category"] == "preference"
+    listed = api.state["items"]
+    monkeypatch.setattr(structured, "EVIDENCE_VERSION", version)
+    for number in (2, 6):
+        assert why(api, number) == {"category": "none", "reasons": []}
+    api.recommend(MOVIES)
+    assert api.state["items"] == listed  # The order does not depend on it.
+
+
+def test_the_start_says_if_reasons_will_be_missing(films, browser, monkeypatch, caplog):
+    for version, expected in (("structured-evidence-1", 0), (None, 1)):
+        monkeypatch.setattr(structured, "EVIDENCE_VERSION", version)
+        caplog.clear()
+        with browser(films.boot(settings={"personalization": "structured"})).http:
+            assert caplog.text.count("explanations give no personal reason") == expected
+
+
 class Louder(Structured):
     """Says that it is the same version, and scores differently."""
 
@@ -273,7 +301,7 @@ def test_it_changes_nothing_and_the_log_says_only_how_it_went(films, visit, capl
     assert api.http.get("/api/v2/session?include=feedback").json() == before
     assert stored == [films.sql(f"SELECT count(*) FROM {t}") for t in ("sessions", "interaction_events", "idempotency_records")]
     lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "prism.metrics"]
-    assert [{k: v for k, v in line.items() if k not in ("time", "total_ms")} for line in lines] == [
+    assert [{k: v for k, v in line.items() if k not in ("time", "total_ms", "queued_ms")} for line in lines] == [
         {"event": "explanation", "outcome": "OK", "category": category} for category in ("preference", "none", "preference")]
     written = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("prism"))
     assert not any(secret in written for secret in ("wikidata", "雾港", "科幻", "导演", api.state["snapshot_id"]))

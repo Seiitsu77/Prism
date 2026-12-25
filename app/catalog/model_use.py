@@ -16,7 +16,7 @@ from pydantic import (AfterValidator, AwareDatetime, BaseModel, ConfigDict, Fiel
 
 from app.catalog.jsonfiles import add_to_log, explain, read_log
 from app.catalog.permissions import NotPermitted
-from app.catalog.records import research_only
+from app.catalog.records import not_cleared, research_only
 
 # Where a model of this provider works, and so what somebody has to allow. A provider that is not here is refused.
 PROVIDERS = {"ollama": "local_inference", "gemini": "external_llm"}
@@ -67,6 +67,8 @@ class Decision(BaseModel):
             raise ValueError("only a permission can have a last day")
         if self.allowed and research_only({"source": self.source}, None):
             raise ValueError(f"{self.source} is licensed for research only")
+        if self.allowed and not_cleared({"source": self.source}):
+            raise ValueError(f"{self.source} is not used")
         return self
 
 

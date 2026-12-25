@@ -15,7 +15,7 @@ from sqlalchemy import ARRAY, Connection, Engine, Text, any_, exists, func, inse
 
 from app.catalog.media import content_hash, to_media
 from app.catalog.permissions import NEEDS, Permissions
-from app.catalog.records import research_only
+from app.catalog.records import not_cleared, research_only
 from app.db.tables import catalog_entries, catalog_revisions
 
 _BATCH = 1000
@@ -194,6 +194,8 @@ def overview(engine: Engine) -> dict[str, Any]:
 def _entry(record: dict[str, Any], semantic_fields: list[str], allow_export: bool) -> dict[str, Any]:
     if problem := research_only(record, record["item_key"]):
         raise ValueError(problem)
+    if problem := not_cleared(record):  # It may have been imported before there was such a check.
+        raise ValueError(f"not cleared: {problem}")
     media = to_media(record, semantic_fields)
     return {"item_key": media.item_key, "domain": media.domain, "labels": sorted(features(media)),
             "episodes": media.episodes, "minutes": media.minutes, "semantic_fields": semantic_fields,

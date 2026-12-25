@@ -165,9 +165,11 @@ def test_an_approval_from_before_hashes_were_stored_is_not_enough(library, expor
     assert export()[0].skipped == {"outdated_approval": 1}
 
 
-@pytest.mark.parametrize("change", ["jsonb_set(record, '{provenance,dataset}', '\"MAL export\"')",
-                                    "jsonb_set(record, '{provenance,research_only}', 'true')"])
-def test_research_records_stay_even_if_they_were_approved_once(library, export, change):
+@pytest.mark.parametrize("change, status", [
+    ("jsonb_set(record, '{provenance,dataset}', '\"MAL export\"')", "research_only"),
+    ("jsonb_set(record, '{provenance,research_only}', 'true')", "research_only"),
+    ("jsonb_set(record, '{provenance,page}', '\"https://pictures.example.invalid/a.jpg\"')", "outdated_approval")])
+def test_what_is_refused_today_stays_even_if_it_was_approved_once(library, export, change, status):
     """The list of research sources has grown before, and older approvals do not know about it."""
     library.publish(library.record("m1"), library.record("m2"), allow_export=True)
     library.shop.sql("ALTER TABLE catalog_entries DISABLE TRIGGER close_only")
@@ -176,7 +178,7 @@ def test_research_records_stay_even_if_they_were_approved_once(library, export, 
     finally:
         library.shop.sql("ALTER TABLE catalog_entries ENABLE TRIGGER close_only")
     report, lines = export()
-    assert (keys(lines), report.skipped) == (["m2"], {"research_only": 1})
+    assert (keys(lines), report.skipped) == (["m2"], {status: 1})
 
 
 def test_a_record_that_can_no_longer_be_read_does_not_stop_the_others(library, export, monkeypatch):

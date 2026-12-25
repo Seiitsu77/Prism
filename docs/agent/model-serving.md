@@ -34,7 +34,7 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 
 **导入不等于可用。** 只有审核过的内容会进入 `catalog_entries`，推荐只读这张表，从不读 `media_items`。
 
-- **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。
+- **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。夹带网址、图片或不使用的来源时整条拒绝，见[没有获准的内容](catalog-import.md#没有获准的内容)。
 - **审核的是当时的内容。** 之后重新导入了新版本，推荐仍用审核过的旧版本，直到再次审核。
 - **来源要先登记许可。** 审核需要 `store` 和 `display`，放行语义字段还需要 `embed`，允许导出还需要 `redistribute`。缺一项就整批拒绝，见 [source-permissions.md](source-permissions.md)。
 - **每次审核都要写明依据**（`--basis`），与时间一起保存在 `catalog_revisions`。
@@ -176,7 +176,9 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 |---|---|
 | `event` | `recommendation`，数据库故障时的 `database_failure`，以及下面的 `search` 和 `explanation` |
 | `route` `outcome` `domain` | 接口、`OK` 或错误码、频道 |
-| `total_ms` | 从进入处理到生成响应，含会话读写。不含在队列里等工作线程的时间 |
+| `total_ms` | 从进入处理到生成响应，含会话读写。不含 `queued_ms` |
+| `queued_ms` | 从服务收到请求到开始处理，即等工作线程的时间。`search` 和 `explanation` 也有 |
+| `load_ms` `save_ms` | 读取会话、保存结果的耗时 |
 | `engine_ms` | 引擎调用总耗时。自带目录时就是排序耗时 |
 | `catalog_ms` `rank_ms` `candidates` | 读取目录、排序的耗时和候选数。只有数据库目录才有 |
 | `returned` `empty` | 返回条数，是否为空 |

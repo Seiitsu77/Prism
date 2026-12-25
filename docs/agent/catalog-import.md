@@ -64,13 +64,13 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数�
 | `provenance` | **必填**，JSON 对象，见下表 |
 | `research_only` | 可省略。只允许 `false`，其他任何值都按研究数据拒绝 |
 
-`provenance` 的内容原样存入 `media_items.provenance`，包括下表以外的键。
+`provenance` 的内容原样存入 `media_items.provenance`，包括下表以外的键，但[不能夹带网址、图片或不使用的来源](#没有获准的内容)。
 
 | 键 | 要求 |
 |---|---|
 | `snapshot` | **必填**，来源快照的标识，非空白文本 |
 | `retrieved_at` | 获取时间，ISO 8601，必须带时区 |
-| `url` `license` `content_hash` | 非空白文本 |
+| `url` `license` `content_hash` | 非空白文本。只有 `url` 和 `license` 可以是网址 |
 
 有 `retrieved_at` 时，还会在 `media_sources` 写一行来源记录。没有时不写，因为该表要求填获取时间，而导入时间不是获取时间。
 
@@ -97,6 +97,21 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数�
 - `item_key`、`source` 或 `provenance` 顶层的任一文本值以 `movielens`、`myanimelist`、`mal` 或 `anime compass` 开头，不分大小写。`mal` 要求是完整的词，所以 `mal-2024` 会被拒绝，`malta` 不会。
 
 这只能拦住有标记的记录。去掉标记后改名的数据无法识别，授权审核仍由数据提供方负责。其他来源能否导入，只看有没有人[登记过许可](source-permissions.md)，不看记录自己的说法。
+
+## 没有获准的内容
+
+来源获准，不等于记录里夹带的东西也获准。所以在第一次写入之前，会查**整条原始记录**，包括程序不认识、只是原样保存的键，不论嵌套多深。发现以下任何一种，就以 `not_cleared` 拒绝整条记录，不会只去掉那一处：
+
+- **网址**，也包括 `//host/…`、`data:` 和转义过的写法。只有两处例外：`provenance` 顶层的 `url` 和 `license`，必须是一个完整的 `http(s)` 网址，不指向图片文件，也不指向不使用的来源。
+- **图片**：名为 `poster`、`image`、`backdrop`、`cover` 等的字段（可带 `_url`、`_path` 等），以及以图片扩展名结尾的路径。
+- **不使用的来源**：TMDB、MovieLens、MAL、MyAnimeList 和 Anime Compass，出现在键、值、关系目标或系列编号里都算。
+
+标题、简介、类型、人名等给人看的文字只查网址、图片路径和 `tmdb`、`themoviedb`，所以《Mal》《.hack//SIGN》和“MAL：起源”照常通过。片名文件里的片名、展示资料也按同样的规则检查。
+
+- **审核时再查一次**，所以加上这项检查之前就导入的记录不能上架。已经上架的不会自动撤下：再审核一次，报告会把它们列为被拒绝，然后用 `withdraw` 撤下。
+- 报告只写是哪个字段、哪一类问题，不重复网址或键名。
+- 程序只认得出“写明了自己是什么”的内容。没有标记的图片或文字是否获准，仍由数据提供方和审核人负责。
+- 真实的转换结果用 `python -m app.catalog verify-converted` 检查，它用同一套规则，不需要数据库。
 
 ## 作品关系
 
@@ -128,7 +143,7 @@ app\.venv\Scripts\python -m app.db import .\records.jsonl --approve "自编数�
 | `total` `written` | 记录总数，是否已写入 |
 | `inserted` `updated` `unchanged` | 新增、有变化、无变化的作品数 |
 | `relations_added` `relations_removed` | 新增和删除的关系数 |
-| `rejected` | 被拒绝的记录：行号、键、原因、具体问题。原因为 `invalid_json`、`invalid`、`research_only` 或 `duplicate` |
+| `rejected` | 被拒绝的记录：行号、键、原因、具体问题。原因为 `invalid_json`、`invalid`、`research_only`、[`not_cleared`](#没有获准的内容) 或 `duplicate` |
 | `skipped_relations` | 未写入的关系：行号、键、类型、目标、原因 |
 | `approval` | 使用 `--approve` 时的审核结果：目录版本，新增、更新、不变的数量，以及被拒绝的作品和原因。否则为 `null` |
 
