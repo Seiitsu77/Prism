@@ -82,7 +82,72 @@ export interface UndoFeedbackRequest {
   target_event_id: string;
 }
 
-export type FeedbackRequest = DirectFeedbackRequest | UndoFeedbackRequest;
+/**
+ * Proposed Phase 4 search-originated feedback variant (pending backend contract review).
+ * Strictly permits `action: 'like'` with `search_id` and forbids `snapshot_id`.
+ * Never sent in HTTP mode until backend support is officially negotiated.
+ */
+export interface SearchLikeFeedbackRequest {
+  event_id: string;
+  state_version: number;
+  action: 'like';
+  item_key: string;
+  search_id: string;
+}
+
+export type FeedbackRequest =
+  | DirectFeedbackRequest
+  | UndoFeedbackRequest
+  | SearchLikeFeedbackRequest;
+
+/** Proposed Phase 4 full-catalog search contract types (pending backend review). */
+export interface SearchRequest {
+  query: string;
+  domain: Domain;
+  locale: 'zh-CN' | 'en';
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface SearchResultItem {
+  item_key: string;
+  title: string;
+  title_zh_cn?: string | null;
+  title_en?: string | null;
+  year?: number | null;
+  minutes?: number | null;
+  episodes?: number | null;
+  genres?: string[];
+  evidence?: string[];
+  poster_url?: string | null;
+}
+
+export interface SearchResponse {
+  search_id: string;
+  items: SearchResultItem[];
+  next_cursor?: string | null;
+}
+
+/** Proposed Phase 4 on-demand explanation contract types (pending backend review). */
+export interface ExplanationRequest {
+  snapshot_id: string;
+  item_key: string;
+  locale?: 'zh-CN' | 'en';
+}
+
+export interface ExplanationReason {
+  category: 'preference' | 'filter' | 'exploration' | 'diversity' | 'tag';
+  label: string;
+  text: string;
+  reference_title?: string | null;
+}
+
+export interface ExplanationResponse {
+  snapshot_id: string;
+  item_key: string;
+  reasons: ExplanationReason[];
+  personalized: boolean;
+}
 
 export interface FeedbackResponse extends SessionState {
   event_id: string;

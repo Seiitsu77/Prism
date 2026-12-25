@@ -1,0 +1,490 @@
+/* Phase 4 · Dark Dual-Domain Palette, Compact Header, Search Bar & Card Polish */
+
+/* 1. Exact Phase 4 Dual-Domain Palette (dark theme, high-contrast highlights) */
+:root {
+  --header-h: 56px;
+
+  /* Anime default: primary #31e5ff, highlight #ffc2ee */
+  --accent-primary: #31e5ff;
+  --accent-highlight: #ffc2ee;
+  --accent-secondary: #ffc2ee;
+  --accent-tertiary: #31e5ff;
+  --accent-soft: rgba(49, 229, 255, 0.14);
+  --accent-soft-2: rgba(255, 194, 238, 0.12);
+  --accent-border: rgba(49, 229, 255, 0.44);
+  --accent-glow: rgba(49, 229, 255, 0.22);
+  --accent-contrast: #041318;
+  --accent-highlight-contrast: #1c0b18;
+  --accent-btn-bg: #31e5ff;
+  --accent-btn-ink: #041318;
+}
+
+[data-domain='movie'] {
+  /* Movie: primary #0088af, highlight #6dfaff */
+  --accent-primary: #0088af;
+  --accent-highlight: #6dfaff;
+  --accent-secondary: #6dfaff;
+  --accent-tertiary: #0088af;
+  --accent-soft: rgba(0, 136, 175, 0.18);
+  --accent-soft-2: rgba(109, 250, 255, 0.12);
+  --accent-border: rgba(109, 250, 255, 0.42);
+  --accent-glow: rgba(0, 136, 175, 0.28);
+  --accent-contrast: #041419;
+  --accent-highlight-contrast: #041419;
+  --accent-btn-bg: #6dfaff;
+  --accent-btn-ink: #041419;
+}
+
+/* Highlights for focus, selected state, heart/like, and assistant entry */
+:focus-visible {
+  outline: 2px solid var(--accent-highlight);
+  outline-offset: 2px;
+}
+
+.accent-btn {
+  background: var(--accent-btn-bg);
+  border-color: var(--accent-btn-bg);
+  color: var(--accent-btn-ink);
+  font-weight: 700;
+}
+
+.accent-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: var(--accent-highlight);
+}
+
+.filter-chip.is-selected {
+  background: var(--accent-highlight);
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight-contrast);
+  font-weight: 700;
+}
+
+.card-action-btn.is-active[aria-pressed='true'],
+.card-action-btn--like.is-active,
+.onboarding-like-btn.is-active,
+.catalog-search-like-btn.is-liked {
+  border-color: var(--accent-highlight);
+  background: var(--accent-highlight);
+  color: var(--accent-highlight-contrast);
+  font-weight: 700;
+}
+
+.card-action-btn--like:hover:not(:disabled) {
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight);
+}
+
+.assistant-avatar {
+  border-color: var(--accent-highlight);
+}
+
+.mobile-assistant-fab {
+  border-color: var(--accent-highlight);
+  background: #0d161d;
+  color: var(--accent-highlight);
+}
+
+.composer-send:not(:disabled) {
+  background: var(--accent-highlight);
+  color: var(--accent-highlight-contrast);
+}
+
+/* 2. Reduced header height & tighter main canvas spacing */
+.prism-header {
+  height: var(--header-h);
+  padding: 0 16px;
+  gap: 12px;
+}
+
+.prism-logo-wrap {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.prism-tagline {
+  display: none;
+}
+
+.prism-main {
+  padding: 16px 22px 52px;
+}
+
+.prism-main-inner {
+  gap: 14px;
+}
+
+.domain-hero {
+  padding: 14px 18px;
+}
+
+.domain-title {
+  font-size: clamp(20px, 2.3vw, 26px);
+  margin-bottom: 2px;
+}
+
+.domain-subtitle {
+  font-size: 12.5px;
+}
+
+/* 3. Persistent Full-Catalog Search Bar */
+.catalog-search {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 420px;
+  min-width: 170px;
+}
+
+.catalog-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-medium);
+  background: rgba(9, 13, 21, 0.92);
+  transition: border-color var(--dur-fast) ease;
+}
+
+.catalog-search-field:focus-within {
+  border-color: var(--accent-highlight);
+}
+
+.catalog-search-icon {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.catalog-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 12.5px;
+}
+
+.catalog-search-input::placeholder {
+  color: var(--ink-muted);
+}
+
+/* Hide browser native search cancel X so we render one clean button */
+.catalog-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.catalog-search-scope {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.catalog-search-kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-medium);
+  background: rgba(255, 255, 255, 0.05);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.catalog-search-clear {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.catalog-search-clear:hover {
+  color: var(--ink-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.catalog-search-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  min-width: min(460px, calc(100vw - 24px));
+  max-height: min(68vh, 520px);
+  overflow-y: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line-medium);
+  background: #10141e;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.78);
+  padding: 10px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.catalog-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.catalog-search-head-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-highlight);
+}
+
+.catalog-search-head-hint {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.catalog-search-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.catalog-search-state--warn {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.07);
+  color: #fde68a;
+}
+
+.catalog-search-state--err {
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.07);
+  color: #fecdd3;
+}
+
+.catalog-search-gate-note {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.catalog-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.catalog-search-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-subtle);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.catalog-search-item:hover {
+  border-color: var(--line-bright);
+}
+
+.catalog-search-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.catalog-search-item-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.catalog-search-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.catalog-search-item-year {
+  font-size: 11px;
+  color: var(--accent-highlight);
+}
+
+.catalog-search-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.catalog-search-item-key {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-subtle);
+  word-break: break-all;
+}
+
+.catalog-search-item-dur {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.catalog-search-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.catalog-search-mini-btn {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.catalog-search-like-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-highlight);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.catalog-search-foot {
+  margin: 0;
+  padding: 4px 4px 0;
+  border-top: 1px solid var(--line-subtle);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+/* 4. Card item_key & "Why this" button & long title readability */
+.rec-title {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-line-clamp: unset;
+  display: block;
+}
+
+.rec-item-key {
+  margin: 0;
+  font-size: 10px;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.rec-secondary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.why-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-medium);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.why-btn:hover {
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight);
+}
+
+.rec-title--pending {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.detail-item-key {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+}
+
+.detail-explanation-note {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* 5. Mobile responsive header with persistent search */
+@media (max-width: 1120px) {
+  .catalog-search-scope,
+  .catalog-search-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .prism-header {
+    height: auto;
+    min-height: var(--header-h);
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .catalog-search {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .catalog-search-popover {
+    min-width: 0;
+    left: 0;
+    right: 0;
+  }
+}

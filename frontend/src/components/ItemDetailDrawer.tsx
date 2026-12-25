@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import {
   Bookmark,
   Calendar,
@@ -12,12 +12,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { DirectFeedbackAction, Filters, Item } from '../types/contract';
+import type { DirectFeedbackAction, ExplanationResponse, Filters, Item } from '../types/contract';
 import type { MediaPresentationMetadata } from '../types/presentation';
 import { parseDomainFromItemKey } from '../presentation/domainRegistry';
 import {
   displaySecondaryTitle,
   displayTitle,
+  isPendingLocalizedTitle,
   type DisplayItem,
 } from '../presentation/bilingualTitles';
 import {
@@ -36,7 +37,12 @@ interface ItemDetailDrawerProps {
   item: Item | null;
   metadata: MediaPresentationMetadata | null;
   displayEntry?: DisplayItem;
+  displayLookupPending?: boolean;
   metadataLoading?: boolean;
+  explanationData?: ExplanationResponse | null;
+  explanationLoading?: boolean;
+  focusSection?: 'why' | null;
+  openedFromSearch?: boolean;
   filters: Filters;
   snapshotId: string | null;
   busy: boolean;
@@ -55,7 +61,12 @@ export function ItemDetailDrawer({
   item,
   metadata,
   displayEntry,
+  displayLookupPending = false,
   metadataLoading = false,
+  explanationData = null,
+  explanationLoading = false,
+  focusSection = null,
+  openedFromSearch = false,
   filters,
   snapshotId,
   busy,
@@ -73,6 +84,7 @@ export function ItemDetailDrawer({
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const whySectionRef = useRef<HTMLElement>(null);
 
   useDialogA11y(
     item !== null,
@@ -81,6 +93,18 @@ export function ItemDetailDrawer({
     closeBtnRef,
     item ? `[data-testid="rec-card-${item.item_key}"] .rec-artwork-btn` : undefined,
   );
+
+  useEffect(() => {
+    if (!item || focusSection !== 'why') return;
+    const target = whySectionRef.current;
+    if (target && typeof target.scrollIntoView === 'function') {
+      const reduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    }
+  }, [focusSection, item]);
 
   if (!item) return null;
 
@@ -96,12 +120,24 @@ export function ItemDetailDrawer({
       !displayEntry.title_zh_cn?.trim() &&
       !displayEntry.title_en?.trim(),
   );
-  const primaryTitle = hasMatchingDisplayEntry
-    ? displayTitle(item, locale, displayEntry)
-    : fallbackTitles.primaryTitle;
-  const originalTitle = hasMatchingDisplayEntry
-    ? displaySecondaryTitle(item, locale, displayEntry)
-    : fallbackTitles.originalTitle;
+  const titlePending = isPendingLocalizedTitle(
+    item,
+    locale,
+    displayEntry,
+    displayLookupPending,
+  );
+  const primaryTitle = titlePending
+    ? t.card.loadingTitle
+    : hasMatchingDisplayEntry
+      ? displayTitle(item, locale, displayEntry)
+      : fallbackTitles.primaryTitle;
+  const originalTitle = titlePending
+    ? null
+    : hasMatchingDisplayEntry
+      ? displaySecondaryTitle(item, locale, displayEntry)
+      : locale === 'en'
+        ? null
+        : fallbackTitles.originalTitle;
   const effectivePosterUrl =
     (hasMatchingDisplayEntry ? displayEntry.poster_url : null) ?? metadata?.poster_url ?? null;
 
@@ -190,12 +226,15 @@ export function ItemDetailDrawer({
 
           <div className="detail-content">
             <div>
-              <h2 id={titleId} className="detail-title">
+              <h2 id={titleId} className={`detail-title ${titlePending ? 'rec-title--pending' : ''}`}>
                 {primaryTitle}
               </h2>
               {originalTitle && (
                 <p className="detail-original-title">{originalTitle}</p>
               )}
+              <p className="detail-item-key mono-num" data-testid="detail-item-key">
+                {t.card.itemKeyLabel}: {item.item_key}
+              </p>
             </div>
 
             <div className="detail-facts">
@@ -284,7 +323,7 @@ export function ItemDetailDrawer({
 
             {!snapshotId && (
               <p className="detail-unavailable" data-testid="detail-snapshot-unavailable">
-                {t.detail.snapshotUnavailable}
+                {openedFromSearch ? t.detail.explanationViewOnlyNotice : t.detail.snapshotUnavailable}
               </p>
             )}
 
@@ -315,19 +354,51 @@ export function ItemDetailDrawer({
               </div>
             )}
 
-            <section className="detail-section" aria-label={t.detail.whyHeading}>
+            <section
+              ref={whySectionRef}
+              className="detail-section"
+              aria-label={t.detail.whyHeading}
+              data-testid="detail-why-section"
+            >
               <h3 className="detail-section-title">
-                <Sparkles size={13} style={{ color: 'var(--accent-primary)' }} />
+                <Sparkles size={13} style={{ color: 'var(--accent-highlight)' }} />
                 <span>{t.detail.whyHeading}</span>
               </h3>
-              <ul className="explanation-list">
-                {explanations.map((line) => (
-                  <li key={line.id} className="explanation-item">
-                    <span className="explanation-label">{line.label}</span>
-                    <span>{line.text}</span>
-                  </li>
-                ))}
-              </ul>
+              {explanationLoading ? (
+                <p className="detail-explanation-note" role="status">
+                  {t.detail.explanationLoading}
+                </p>
+              ) : explanationData && explanationData.item_key === item.item_key ? (
+                <>
+                  <p className="detail-explanation-note">
+                    {explanationData.personalized
+                      ? t.detail.explanationPersonalized
+                      : t.detail.explanationNotPersonalized}
+                  </p>
+                  <ul className="explanation-list" data-testid="detail-explanation-list">
+                    {explanationData.reasons.map((reason, idx) => (
+                      <li key={`${reason.category}-${idx}`} className="explanation-item">
+                        <span className="explanation-label">{reason.label}</span>
+                        <span>{reason.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <p className="detail-explanation-note">
+                    {t.detail.explanationNotPersonalized}
+                  </p>
+                  <ul className="explanation-list" data-testid="detail-explanation-list">
+                    {explanations.map((line) => (
+                      <li key={line.id} className="explanation-item">
+                        <span className="explanation-label">{line.label}</span>
+                        <span>{line.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
 
             <section className="detail-section" aria-label={t.detail.synopsisHeading}>

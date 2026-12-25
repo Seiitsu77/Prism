@@ -15,12 +15,14 @@ import type {
   ChatTranscriptEntry,
   DirectFeedbackAction,
   Domain,
+  ExplanationResponse,
   FeedbackRecord,
   FeedbackRequest,
   Filters,
   Item,
   MockFaultMode,
   RecommendRequest,
+  SearchResultItem,
   ServerFeedbackState,
   SessionState,
 } from './types/contract';
@@ -230,6 +232,10 @@ export function App({
   const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
+  const [detailFocusSection, setDetailFocusSection] = useState<'why' | null>(null);
+  const [detailOpenedFromSearch, setDetailOpenedFromSearch] = useState<boolean>(false);
+  const [explanationData, setExplanationData] = useState<ExplanationResponse | null>(null);
+  const [explanationLoading, setExplanationLoading] = useState<boolean>(false);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<LibraryTab>('saved');
   const [labOpen, setLabOpen] = useState<boolean>(false);
@@ -257,9 +263,12 @@ export function App({
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
   const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
+  const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
   const lookupSeqRef = useRef<number>(0);
+  const explanationSeqRef = useRef<number>(0);
+  const explanationAbortRef = useRef<AbortController | null>(null);
   const chatInFlightRef = useRef<boolean>(false);
   const highlightTimerRef = useRef<number | null>(null);
   const restoreSeqRef = useRef<number>(0);
@@ -427,6 +436,7 @@ export function App({
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      explanationAbortRef.current?.abort();
     };
   }, []);
 
@@ -555,7 +565,7 @@ export function App({
       setLoading(false);
       syncDevFaultState();
     }
-  }, [applySessionState, client, syncDevFaultState]);
+  }, [applySessionState, client, syncDevFaultState, t.errors.failedGeneric]);
 
   // Independent, non-blocking bilingual movie presentation lookup.
   // Intentionally NOT keyed on `locale` so switching languages updates titles in place with zero network calls.
@@ -579,12 +589,14 @@ export function App({
   useEffect(() => {
     if (!movieLookupKeySignature) {
       setDisplayEntries({});
+      setDisplayLookupPending(false);
       setDisplayLookupFailed(false);
       return;
     }
     const keys = movieLookupKeySignature.split('|').filter(Boolean);
     const seq = (lookupSeqRef.current += 1);
     const controller = new AbortController();
+    setDisplayLookupPending(true);
 
     void lookupPresentations(keys, {
       mode: client.mode,
@@ -597,6 +609,7 @@ export function App({
       // Lookup covers the full requested set. Omitted entries may have been withdrawn.
       // Failed batches fall back to the existing recommendation title.
       setDisplayEntries(result.entries);
+      setDisplayLookupPending(false);
       setDisplayLookupFailed(result.failed);
     });
 
@@ -990,6 +1003,7 @@ export function App({
         }
         if (
           payload.action !== 'undo' &&
+          'snapshot_id' in payload &&
           (apiErr.code === 'SNAPSHOT_NOT_FOUND' || apiErr.status === 404)
         ) {
           invalidateSnapshot(payload.snapshot_id);
@@ -1012,6 +1026,100 @@ export function App({
       t.toasts.undoMessage,
       syncDevFaultState,
     ],
+  );
+
+  const openItemDetail = useCallback(
+    (item: Item, options?: { focusWhy?: boolean; fromSearch?: boolean }) => {
+      setLibraryOpen(false);
+      setDetailItem(item);
+      setDetailFocusSection(options?.focusWhy ? 'why' : null);
+      setDetailOpenedFromSearch(Boolean(options?.fromSearch));
+      setExplanationData(null);
+
+      explanationAbortRef.current?.abort();
+      explanationSeqRef.current += 1;
+
+      if (options?.fromSearch) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      const snapId = resolveSnapshotForItem(item.item_key);
+      if (!snapId) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      // Only call /api/v2/explanations automatically when requested ("为什么推荐")
+      // so normal detail browsing stays lightweight; gracefully fall back when 404/405/501.
+      if (!options?.focusWhy) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      const mySeq = explanationSeqRef.current;
+      const controller = new AbortController();
+      explanationAbortRef.current = controller;
+      setExplanationLoading(true);
+
+      void client
+        .explanations(
+          { snapshot_id: snapId, item_key: item.item_key, locale },
+          { signal: controller.signal },
+        )
+        .then((res) => {
+          if (controller.signal.aborted || explanationSeqRef.current !== mySeq) return;
+          setExplanationData(res);
+          setExplanationLoading(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted || explanationSeqRef.current !== mySeq) return;
+          // Graceful fallback to local grounded explanation builder without inventing claims.
+          setExplanationData(null);
+          setExplanationLoading(false);
+        });
+    },
+    [client, locale, resolveSnapshotForItem],
+  );
+
+  const handleOpenSearchDetail = useCallback(
+    (result: SearchResultItem) => {
+      const displayTitleText =
+        locale === 'en'
+          ? result.title_en?.trim() || result.title
+          : result.title_zh_cn?.trim() || result.title_en?.trim() || result.title;
+      const item: Item = {
+        item_key: result.item_key,
+        title: displayTitleText,
+        score: 0,
+        evidence: result.evidence ? [...result.evidence] : [],
+        episodes: result.episodes ?? null,
+        minutes: result.minutes ?? null,
+      };
+      // Strictly view-only: never caches into observedItemsRef or borrows current snapshot_id.
+      openItemDetail(item, { fromSearch: true });
+    },
+    [locale, openItemDetail],
+  );
+
+  const handleSearchLike = useCallback(
+    (result: SearchResultItem, searchId: string) => {
+      // Strictly disabled when backend does not support search_id feedback.
+      if (!client.canLikeFromSearch) return;
+      const payload: FeedbackRequest = {
+        event_id: createId(),
+        state_version: sessionRef.current.state_version,
+        action: 'like',
+        item_key: result.item_key,
+        search_id: searchId,
+      };
+      const titleForNotice =
+        locale === 'en'
+          ? result.title_en?.trim() || result.title
+          : result.title_zh_cn?.trim() || result.title_en?.trim() || result.title;
+      void executeFeedback(payload, titleForNotice);
+    },
+    [client.canLikeFromSearch, executeFeedback, locale],
   );
 
   const handleCardFeedback = useCallback(
@@ -1339,7 +1447,13 @@ export function App({
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
     setDisplayEntries({});
+    setDisplayLookupPending(false);
     setDisplayLookupFailed(false);
+    explanationAbortRef.current?.abort();
+    setExplanationData(null);
+    setExplanationLoading(false);
+    setDetailFocusSection(null);
+    setDetailOpenedFromSearch(false);
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
     setOnboardingSelectedGenres([]);
@@ -1382,8 +1496,10 @@ export function App({
       </div>
 
       <HeaderBar
+        client={client}
         domain={activeDomain}
         session={session}
+        likedKeys={likedKeys}
         showDevTools={devToolsEnabled}
         showRecommendationLab={labEnabled}
         labOpen={labOpen}
@@ -1394,6 +1510,8 @@ export function App({
         libraryOpen={libraryOpen}
         canDuplicateTest={hasLastFeedback}
         onDomainSwitch={handleDomainSwitch}
+        onSearchLike={handleSearchLike}
+        onOpenSearchDetail={handleOpenSearchDetail}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
         onToggleLab={() => {
           setDetailItem(null);
@@ -1457,8 +1575,10 @@ export function App({
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
             displayEntries={displayEntries}
+            displayLookupPending={displayLookupPending}
             displayLookupFailed={displayLookupFailed}
             preferMovieFirst={client.mode === 'http'}
+            isHttpMode={client.mode === 'http'}
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
@@ -1486,10 +1606,8 @@ export function App({
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
-            onOpenDetail={(item) => {
-              setLibraryOpen(false);
-              setDetailItem(item);
-            }}
+            onOpenDetail={(item) => openItemDetail(item)}
+            onWhyThis={(item) => openItemDetail(item, { focusWhy: true })}
             onRefreshSession={() => void refreshSession()}
             onRetry={handleRetry}
             onDismissError={() => {
@@ -1555,16 +1673,32 @@ export function App({
             : null
         }
         displayEntry={detailItem ? displayEntries[detailItem.item_key] : undefined}
+        displayLookupPending={displayLookupPending}
         metadataLoading={metadataLoading}
+        explanationData={explanationData}
+        explanationLoading={explanationLoading}
+        focusSection={detailFocusSection}
+        openedFromSearch={detailOpenedFromSearch}
         filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
-        snapshotId={detailItem ? resolveSnapshotForItem(detailItem.item_key) : null}
+        snapshotId={
+          detailItem && !detailOpenedFromSearch
+            ? resolveSnapshotForItem(detailItem.item_key)
+            : null
+        }
         busy={loading}
         isSaved={detailItem ? savedKeys.includes(detailItem.item_key) : false}
         isLiked={detailItem ? likedKeys.includes(detailItem.item_key) : false}
         isChosen={detailItem ? chosenSelection?.item.item_key === detailItem.item_key : false}
         activeSaveEventId={detailSaveEventId}
         activeLikeEventId={detailLikeEventId}
-        onClose={() => setDetailItem(null)}
+        onClose={() => {
+          explanationAbortRef.current?.abort();
+          setDetailItem(null);
+          setDetailFocusSection(null);
+          setDetailOpenedFromSearch(false);
+          setExplanationData(null);
+          setExplanationLoading(false);
+        }}
         onFeedback={handleCardFeedback}
         onUndoEvent={handleUndoEvent}
         onChooseItem={(item) => {
@@ -1611,10 +1745,7 @@ export function App({
         activeEventIds={activeEventIds}
         busy={loading}
         onClose={() => setLibraryOpen(false)}
-        onOpenDetail={(item) => {
-          setLibraryOpen(false);
-          setDetailItem(item);
-        }}
+        onOpenDetail={(item) => openItemDetail(item)}
         onUndoEvent={handleUndoEvent}
       />
 

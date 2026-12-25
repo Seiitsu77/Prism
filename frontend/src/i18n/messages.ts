@@ -135,6 +135,9 @@ export interface UiDictionary {
     emptyTitleNoFilter: string;
     emptyTitleFiltered: string;
     emptyDescFiltered: string;
+    animePreparingTitle: string;
+    animePreparingDesc: string;
+    backToMoviesBtn: string;
     clearFiltersBtn: string;
     relaxEpisodeBtn: string;
     relaxMinuteBtn: string;
@@ -169,6 +172,9 @@ export interface UiDictionary {
     skip: string;
     choose: string;
     chosen: string;
+    whyBtn: string;
+    loadingTitle: string;
+    itemKeyLabel: string;
     noPoster: string;
     posterAlt: (title: string) => string;
     editorialAlt: (title: string) => string;
@@ -182,6 +188,10 @@ export interface UiDictionary {
     undoSave: string;
     undoLike: string;
     whyHeading: string;
+    explanationLoading: string;
+    explanationNotPersonalized: string;
+    explanationPersonalized: string;
+    explanationViewOnlyNotice: string;
     synopsisHeading: string;
     synopsisUnavailable: string;
     tagsHeading: string;
@@ -324,6 +334,26 @@ export interface UiDictionary {
     onboardingClearedComplete: string;
     closeAria: string;
   };
+  search: {
+    label: string;
+    badge: string;
+    placeholder: (domainLabel: string) => string;
+    shortcutHint: string;
+    clearAria: string;
+    searching: string;
+    empty: (query: string) => string;
+    unavailableBackend: string;
+    errorGeneric: string;
+    staleNotice: string;
+    refreshBtn: string;
+    likePendingNotice: string;
+    likeBtn: string;
+    likedBtn: string;
+    viewDetail: string;
+    noMutationNote: string;
+    yearUnknown: string;
+    resultsAria: string;
+  };
 }
 
 export const MESSAGES: Record<Locale, UiDictionary> = {
@@ -416,6 +446,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       emptyTitleNoFilter: '准备就绪，开启片单探索',
       emptyTitleFiltered: '当前条件下暂无匹配结果',
       emptyDescFiltered: '可以放宽限制或清空当前筛选后重试。',
+      animePreparingTitle: '动漫片库还在准备中',
+      animePreparingDesc: '当前正式片库优先开放电影，你可以先返回电影频道浏览、搜索和标记喜欢。',
+      backToMoviesBtn: '返回电影频道',
       clearFiltersBtn: '清空筛选',
       relaxEpisodeBtn: '放宽集数限制',
       relaxMinuteBtn: '放宽片长限制',
@@ -450,6 +483,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       skip: '跳过',
       choose: '就看这个',
       chosen: '已选定 · 查看决定',
+      whyBtn: '为什么推荐',
+      loadingTitle: '加载片名…',
+      itemKeyLabel: '作品键',
       noPoster: '暂无海报',
       posterAlt: (t) => `${t} 海报`,
       editorialAlt: (t) => `${t} 影片视觉卡片`,
@@ -462,9 +498,13 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       snapshotUnavailable: '当前作品缺少有效列表快照，暂不支持提交新反馈；已有记录仍可撤销。',
       undoSave: '撤销收藏',
       undoLike: '撤销喜欢',
-      whyHeading: 'Why Prism recommended this',
-      synopsisHeading: '作品简介',
-      synopsisUnavailable: '完整简介与发行元数据暂未提供，当前仅展示服务端返回的推荐信息。',
+      whyHeading: '为什么推荐',
+      explanationLoading: '正在读取推荐理由…',
+      explanationNotPersonalized: '以下仅说明当前返回标签与筛选条件，不代表个人偏好画像。',
+      explanationPersonalized: '以下理由来自当前快照与你的有效喜欢记录。',
+      explanationViewOnlyNotice: '来自搜索结果预览：仅查看详情不会写入喜欢或改动推荐列表。',
+      synopsisHeading: '剧情简介',
+      synopsisUnavailable: '暂无获准展示的剧情简介，仅展示当前可用的基础信息。',
       tagsHeading: '类型与主题',
       sourceLabel: '信息来源',
     },
@@ -492,7 +532,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
     choose: {
       eyebrow: '就看这个 · 本次决定确认',
       backAria: '返回继续浏览',
-      evidencePrefix: (items) => `依据：${items}`,
+      evidencePrefix: (items) => `相关标签：${items}`,
       localNote: '本次选择仅保存在当前页面内存中，不会写入服务端记录或上传任何统计数据。',
       confirmKeep: '保持这个选择',
       confirmPick: '确定就看这部',
@@ -568,7 +608,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       placeholderMovie: '说说你想看的电影主题或片长上限…',
       inputAria: '发送给 Prism 助手的消息',
       sendAria: '发送消息',
-      welcome: '你好，我是 Prism 助手。告诉我你想看的主题、集数或片长偏好，也可以在动漫和电影频道间随时切换。',
+      welcome: 'Hi！想看什么题材、集数或片长？可以直接说，比如“今天有点累”或“90 分钟以内的喜剧”。',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
@@ -620,6 +660,26 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       onboardingClearedSkip: '已跳过引导，已清除临时类型筛选',
       onboardingClearedComplete: '已完成初始化，已清除临时类型筛选',
       closeAria: '关闭提示',
+    },
+    search: {
+      label: '全片库搜索',
+      badge: '全片库',
+      placeholder: (domainLabel) => `全片库搜索${domainLabel}（中/英文片名）…`,
+      shortcutHint: '/ 聚焦 · Esc 退出',
+      clearAria: '清空并退出搜索',
+      searching: '正在全片库中检索…',
+      empty: (q) => `未在当前可展示片库中找到“${q}”。`,
+      unavailableBackend: '全片库搜索接口待后端上线，当前暂不可用。',
+      errorGeneric: '搜索暂时失败，请稍后重试。',
+      staleNotice: '页面状态已过期（409），请先刷新当前列表。',
+      refreshBtn: '刷新列表',
+      likePendingNotice: '搜索结果直接喜欢待后端上线（当前仅支持浏览与核对年份/作品键）。',
+      likeBtn: '喜欢',
+      likedBtn: '已喜欢',
+      viewDetail: '查看详情',
+      noMutationNote: '仅搜索和关闭不会改动你的偏好、筛选或当前列表。',
+      yearUnknown: '年份未知',
+      resultsAria: '全片库搜索结果',
     },
   },
   en: {
@@ -711,6 +771,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       emptyTitleNoFilter: 'Ready to explore',
       emptyTitleFiltered: 'No matching titles',
       emptyDescFiltered: 'Try relaxing your limits or clearing active filters.',
+      animePreparingTitle: 'Anime catalog is still being prepared',
+      animePreparingDesc: 'Movies are currently available while the anime catalog is being prepared. Head back to Movies to browse and search.',
+      backToMoviesBtn: 'Back to Movies',
       clearFiltersBtn: 'Clear filters',
       relaxEpisodeBtn: 'Remove episode limit',
       relaxMinuteBtn: 'Remove runtime limit',
@@ -745,6 +808,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       skip: 'Skip',
       choose: 'Choose this',
       chosen: 'Picked · View',
+      whyBtn: 'Why this',
+      loadingTitle: 'Loading title…',
+      itemKeyLabel: 'Key',
       noPoster: 'No poster',
       posterAlt: (t) => `${t} poster`,
       editorialAlt: (t) => `${t} editorial card`,
@@ -757,9 +823,13 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       snapshotUnavailable: 'Snapshot unavailable for new feedback; existing events can still be undone.',
       undoSave: 'Undo save',
       undoLike: 'Undo like',
-      whyHeading: 'Why Prism recommended this',
+      whyHeading: 'Why this',
+      explanationLoading: 'Loading explanation…',
+      explanationNotPersonalized: 'Reflects returned tags and active filters only — not inferred personal taste.',
+      explanationPersonalized: 'Derived from the current snapshot and your active likes.',
+      explanationViewOnlyNotice: 'Opened from search: viewing details never records a like or alters your recommendations.',
       synopsisHeading: 'Synopsis',
-      synopsisUnavailable: 'Full synopsis and release metadata are not available yet. Showing server fields only.',
+      synopsisUnavailable: 'No approved synopsis is available yet. Showing verified fields only.',
       tagsHeading: 'Genres & Themes',
       sourceLabel: 'Source',
     },
@@ -787,7 +857,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
     choose: {
       eyebrow: 'Choose this · Confirm pick',
       backAria: 'Back to browsing',
-      evidencePrefix: (items) => `Evidence: ${items}`,
+      evidencePrefix: (items) => `Related tags: ${items}`,
       localNote: 'Saved in memory for this page only. Nothing is sent to the backend or analytics.',
       confirmKeep: 'Keep this pick',
       confirmPick: 'Confirm pick',
@@ -845,7 +915,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       aria: 'Prism Assistant panel',
       title: 'Prism Assistant',
       subtitle: 'Cross-domain chat · session context only',
-      subtitleEnCaveat: 'English UI · chat parsing currently supports Chinese prompts only',
+      subtitleEnCaveat: 'Chat parsing currently supports Chinese prompts only.',
       closeAria: 'Close assistant panel',
       resultCount: (c) => `${c} shown`,
       noResults: 'No results',
@@ -857,13 +927,13 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       progressShort: 'Updating filters…',
       progressLong: 'Still working on it…',
       followupsLabel: 'Follow-ups',
-      startersLabel: 'Quick prompts (ZH)',
+      startersLabel: 'Quick prompts',
       shortcutsAria: 'Quick preference prompts',
-      placeholderAnime: 'Enter a Chinese anime prompt (e.g. theme or episode limit)…',
-      placeholderMovie: 'Enter a Chinese movie prompt (e.g. genre or runtime limit)…',
+      placeholderAnime: 'Ask for themes or episode limits…',
+      placeholderMovie: 'Ask for genres or runtime limits…',
       inputAria: 'Message Prism Assistant',
       sendAria: 'Send message',
-      welcome: 'Hi! Tell me what themes, episode counts, or runtimes you prefer (chat parsing currently supports Chinese prompts).',
+      welcome: 'Hi! Tell me a mood, genre, episode count, or runtime limit — like “something light under 90 min”.',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
@@ -917,6 +987,26 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       onboardingClearedSkip: 'Onboarding skipped; temporary genre filter cleared',
       onboardingClearedComplete: 'Onboarding complete; temporary genre filter cleared',
       closeAria: 'Dismiss notification',
+    },
+    search: {
+      label: 'Full catalog search',
+      badge: 'Full catalog',
+      placeholder: (domainLabel) => `Search all ${domainLabel} (ZH / EN)…`,
+      shortcutHint: '/ focus · Esc close',
+      clearAria: 'Clear and close search',
+      searching: 'Searching full catalog…',
+      empty: (q) => `No displayable titles matched “${q}”.`,
+      unavailableBackend: 'Full-catalog search awaits backend rollout.',
+      errorGeneric: 'Search failed. Please try again.',
+      staleNotice: 'Session state is outdated (409). Please refresh the list.',
+      refreshBtn: 'Refresh list',
+      likePendingNotice: 'Liking directly from search awaits backend support (browse & verify year/key only).',
+      likeBtn: 'Like',
+      likedBtn: 'Liked',
+      viewDetail: 'Details',
+      noMutationNote: 'Searching or closing never alters preferences, filters, or your list.',
+      yearUnknown: 'Year unknown',
+      resultsAria: 'Full catalog search results',
     },
   },
 };

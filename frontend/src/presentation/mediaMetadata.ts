@@ -164,8 +164,8 @@ export function buildGroundedExplanations(
         id: 'genre-match',
         label: isEn ? 'Genre match' : '类型匹配',
         text: isEn
-          ? `Includes genre ${rendered}, matching current evidence or filters.`
-          : `作品类型包含「${rendered}」，与当前推荐依据或筛选主题一致。`,
+          ? `Includes genre ${rendered}, matching current related tags or active filters.`
+          : `作品类型包含「${rendered}」，与当前相关标签或筛选主题一致。`,
       });
     }
   }
@@ -215,8 +215,8 @@ export function buildGroundedExplanations(
       id: 'fallback',
       label: isEn ? 'Note' : '说明',
       text: isEn
-        ? 'No extra evidence fields were returned. Showing server order as provided.'
-        : '当前响应未包含额外的推荐依据字段，仅按服务端返回顺序展示。',
+        ? 'No extra evidence fields were returned. Showing server order as provided, not personal preference.'
+        : '当前响应未包含额外的证据字段，仅按服务端返回顺序展示，不代表个人偏好。',
     });
   }
 

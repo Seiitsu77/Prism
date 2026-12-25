@@ -63,7 +63,8 @@ describe('Phase 2.1 Media Dashboard, Detail Drawer, Library & A11y', () => {
     const drawer = await screen.findByTestId('item-detail-drawer');
     expect(drawer).toHaveAttribute('role', 'dialog');
     expect(drawer).toHaveAttribute('aria-modal', 'true');
-    expect(drawer).toHaveTextContent('Why Prism recommended this');
+    // Phase 4: localized explanation heading replaces legacy English string.
+    expect(drawer).toHaveTextContent('为什么推荐');
     expect(drawer).toHaveTextContent('心理博弈');
     expect(drawer).toHaveTextContent('全 12 集，位于当前集数上限');
     expect(drawer).toHaveTextContent('原创季番 · 已完结');
@@ -120,7 +121,8 @@ describe('Phase 2.1 Media Dashboard, Detail Drawer, Library & A11y', () => {
     const drawer = await screen.findByTestId('item-detail-drawer');
     expect(within(drawer).getByTestId('poster-placeholder')).toBeInTheDocument();
     expect(within(drawer).getByTestId('detail-metadata-unavailable')).toBeInTheDocument();
-    expect(drawer).toHaveTextContent('当前响应未包含额外的推荐依据字段');
+    // Phase 4: honest wording avoids implying causal recommendation evidence.
+    expect(drawer).toHaveTextContent('当前响应未包含额外的证据字段');
   });
 
   it('shows metadata loading skeleton inside detail drawer when metadataLoading is true', async () => {

@@ -35,8 +35,8 @@ describe('Prism App UI integration (mock mode)', () => {
     expect(screen.getByTestId('candidate-count')).toHaveTextContent('1');
     expect(within(assistant).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
 
-    // Ensure raw item_key is NOT leaked into visible card UI
-    expect(screen.getByTestId('rec-card-anime:demo:2')).not.toHaveTextContent('anime:demo:2');
+    // Phase 4 policy: cards retain item_key subtly to distinguish homonymous titles.
+    expect(within(screen.getByTestId('rec-card-anime:demo:2')).getByTestId('card-item-key')).toHaveTextContent('anime:demo:2');
 
     // Step 2: switch to movie via conversation
     await user.type(input, '换成电影，两小时以内');

@@ -2,10 +2,14 @@ import type {
   ApiErrorBody,
   ChatRequest,
   ChatResponse,
+  ExplanationRequest,
+  ExplanationResponse,
   FeedbackRequest,
   FeedbackResponse,
   MockFaultMode,
   RecommendRequest,
+  SearchRequest,
+  SearchResponse,
   SessionState,
 } from '../types/contract';
 import { PrismApiError } from '../types/contract';
@@ -90,6 +94,14 @@ export class PrismApiClient {
     }
     this.lastAcceptedVersion = response.state_version;
     return { data: response, staleIgnored: false };
+  }
+
+  /**
+   * Whether liking directly from search results (via search_id) is supported.
+   * Phase 4 rule: disabled in HTTP mode until backend contract is implemented.
+   */
+  get canLikeFromSearch(): boolean {
+    return this.mode === 'mock';
   }
 
   private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -178,6 +190,41 @@ export class PrismApiClient {
             body: JSON.stringify(payload),
           });
     return this.evaluateFreshness(data);
+  }
+
+  /**
+   * Full-catalog bilingual title search (proposed Phase 4 endpoint: POST /api/v2/search).
+   * Does not modify session state_version, snapshot_id, filters, or preferences.
+   */
+  async search(
+    payload: SearchRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<SearchResponse> {
+    if (this.mode === 'mock') {
+      return this.mockServer.postSearch(payload);
+    }
+    return this.requestJson<SearchResponse>('/search', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    });
+  }
+
+  /**
+   * On-demand grounded explanation lookup (proposed Phase 4 endpoint: POST /api/v2/explanations).
+   */
+  async explanations(
+    payload: ExplanationRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<ExplanationResponse> {
+    if (this.mode === 'mock') {
+      return this.mockServer.postExplanations(payload);
+    }
+    return this.requestJson<ExplanationResponse>('/explanations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    });
   }
 }
 

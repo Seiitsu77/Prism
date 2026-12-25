@@ -4,17 +4,129 @@ import type {
   ChatResponse,
   DirectFeedbackAction,
   Domain,
+  ExplanationReason,
+  ExplanationRequest,
+  ExplanationResponse,
   FeedbackRequest,
   FeedbackResponse,
   Filters,
   Item,
   MockFaultMode,
   RecommendRequest,
+  SearchRequest,
+  SearchResponse,
+  SearchResultItem,
   ServerFeedbackState,
   SessionState,
 } from '../types/contract';
 import { PrismApiError } from '../types/contract';
 import { FLOW_STEPS, SYNTHETIC_CATALOG } from './flowData';
+
+/**
+ * Isolated synthetic search fixtures for Phase 4 mock demonstration only.
+ * Includes two homonymous films with distinct years and item_keys so users can
+ * test disambiguation and search-originated Like without touching FLOW_STEPS.
+ * Strictly fictional synthetic data — zero TMDB content.
+ */
+interface MockSearchEntry extends SearchResultItem {
+  domain: Domain;
+}
+
+const SYNTHETIC_SEARCH_ENTRIES: readonly MockSearchEntry[] = [
+  {
+    domain: 'movie',
+    item_key: 'movie:demo:1',
+    title: '倒数第七步',
+    title_zh_cn: '倒数第七步',
+    title_en: 'The Seventh Step Back',
+    year: 2025,
+    minutes: 100,
+    genres: ['悬疑', '惊悚'],
+    evidence: ['心理博弈'],
+    poster_url: null,
+  },
+  {
+    domain: 'movie',
+    item_key: 'movie:demo:2',
+    title: '弈局尽头',
+    title_zh_cn: '弈局尽头',
+    title_en: 'End of the Gambit',
+    year: 2023,
+    minutes: 100,
+    genres: ['剧情', '悬疑'],
+    evidence: ['心理博弈'],
+    poster_url: null,
+  },
+  {
+    domain: 'movie',
+    item_key: 'movie:mock:tidal-2016',
+    title: '潮汐轨道',
+    title_zh_cn: '潮汐轨道',
+    title_en: 'Tidal Orbit',
+    year: 2016,
+    minutes: 98,
+    genres: ['科幻', '悬疑'],
+    evidence: ['科幻', '心理博弈'],
+    poster_url: null,
+  },
+  {
+    domain: 'movie',
+    item_key: 'movie:mock:tidal-2023',
+    title: '潮汐轨道',
+    title_zh_cn: '潮汐轨道',
+    title_en: 'Tidal Orbit',
+    year: 2023,
+    minutes: 112,
+    genres: ['科幻', '剧情'],
+    evidence: ['科幻'],
+    poster_url: null,
+  },
+  {
+    domain: 'movie',
+    item_key: 'movie:mock:last-signal',
+    title: '最后的讯号',
+    title_zh_cn: '最后的讯号',
+    title_en: 'The Last Signal',
+    year: 2024,
+    minutes: 94,
+    genres: ['科幻', '心理博弈'],
+    evidence: ['科幻', '心理博弈'],
+    poster_url: null,
+  },
+  {
+    domain: 'movie',
+    item_key: 'movie:mock:sunny-bake',
+    title: '周日面包房',
+    title_zh_cn: '周日面包房',
+    title_en: 'Sunday Bakery',
+    year: 2022,
+    minutes: 88,
+    genres: ['喜剧'],
+    evidence: ['喜剧'],
+    poster_url: null,
+  },
+  {
+    domain: 'anime',
+    item_key: 'anime:demo:2',
+    title: '纸上迷宫',
+    title_zh_cn: '纸上迷宫',
+    title_en: 'Paper Labyrinth',
+    year: 2024,
+    episodes: 12,
+    genres: ['悬疑'],
+    evidence: ['心理博弈'],
+    poster_url: null,
+  },
+];
+
+const SEARCH_RESULT_TTL_MS = 10 * 60 * 1000;
+
+interface StoredSearchResult {
+  search_id: string;
+  domain: Domain;
+  item_keys: string[];
+  created_at: number;
+}
 
 const STORAGE_KEY = 'prism.mock.session.v2';
 
@@ -37,9 +149,11 @@ interface PersistedMockState {
   snapshot_id: string | null;
   snapshot_seq: number;
   event_seq: number;
+  search_seq?: number;
   filters: Filters;
   items: Item[];
   snapshots: Record<string, Item[]>;
+  searches?: Record<string, StoredSearchResult>;
   events: Record<string, StoredEvent>;
   idempotency: Record<string, IdempotencyEntry>;
   /** Domain-scoped exclusion sets populated by active watched / skip events */
@@ -78,12 +192,14 @@ function createInitialState(): PersistedMockState {
     snapshot_id: null,
     snapshot_seq: 0,
     event_seq: 0,
+    search_seq: 0,
     filters: {
       domain: 'anime',
       themes: [],
     },
     items: [],
     snapshots: {},
+    searches: {},
     events: {},
     idempotency: {},
     excludedByKey: [],
@@ -271,6 +387,8 @@ export class PrismMockServer {
   private resolveItemTitle(itemKey: string): string {
     const match = SYNTHETIC_CATALOG.find((item) => item.item_key === itemKey);
     if (match) return match.title;
+    const searchMatch = SYNTHETIC_SEARCH_ENTRIES.find((item) => item.item_key === itemKey);
+    if (searchMatch) return searchMatch.title;
     for (const snap of Object.values(this.state.snapshots)) {
       const snapMatch = snap.find((item) => item.item_key === itemKey);
       if (snapMatch) return snapMatch.title;
@@ -692,14 +810,33 @@ export class PrismMockServer {
       return this.withOptionalFeedback(clone(response), options?.includeFeedback);
     }
 
-    // Direct item feedback: validate snapshot ownership & item presence in immutable snapshot
-    const snapshot = this.state.snapshots[request.snapshot_id];
-    if (!snapshot) {
-      throw new PrismApiError(404, 'SNAPSHOT_NOT_FOUND', '快照不存在或不属于当前会话');
-    }
-    const found = snapshot.find((item) => item.item_key === request.item_key);
-    if (!found) {
-      throw new PrismApiError(422, 'INVALID_PARAMS', '作品不在指定快照中');
+    // Direct item feedback: validate source (search_id OR snapshot_id, never both)
+    if ('search_id' in request) {
+      if ('snapshot_id' in request && (request as { snapshot_id?: string }).snapshot_id) {
+        throw new PrismApiError(422, 'INVALID_PARAMS', '搜索喜欢不能同时携带 snapshot_id');
+      }
+      if (request.action !== 'like') {
+        throw new PrismApiError(422, 'INVALID_PARAMS', '搜索结果首期仅支持 like 操作');
+      }
+      const searchRecord = this.state.searches?.[request.search_id];
+      if (!searchRecord) {
+        throw new PrismApiError(404, 'SEARCH_NOT_FOUND', '搜索结果凭据不存在或已失效');
+      }
+      if (Date.now() - searchRecord.created_at > SEARCH_RESULT_TTL_MS) {
+        throw new PrismApiError(404, 'SEARCH_EXPIRED', '搜索结果已过期，请重新搜索');
+      }
+      if (!searchRecord.item_keys.includes(request.item_key)) {
+        throw new PrismApiError(422, 'INVALID_PARAMS', '作品不在指定搜索结果中');
+      }
+    } else {
+      const snapshot = this.state.snapshots[request.snapshot_id];
+      if (!snapshot) {
+        throw new PrismApiError(404, 'SNAPSHOT_NOT_FOUND', '快照不存在或不属于当前会话');
+      }
+      const found = snapshot.find((item) => item.item_key === request.item_key);
+      if (!found) {
+        throw new PrismApiError(422, 'INVALID_PARAMS', '作品不在指定快照中');
+      }
     }
 
     const newVersion = this.state.state_version + 1;
@@ -732,6 +869,133 @@ export class PrismMockServer {
     this.recordIdempotency(`feedback:${request.event_id}`, request, response);
     this.saveState();
     return this.withOptionalFeedback(clone(response), options?.includeFeedback);
+  }
+
+  async postSearch(request: SearchRequest): Promise<SearchResponse> {
+    await this.applyLatencyAndFault();
+    const q = (request.query ?? '').trim().toLowerCase();
+    if (!q) {
+      return { search_id: '', items: [], next_cursor: null };
+    }
+    const limit = Math.min(Math.max(1, request.limit ?? 12), 50);
+
+    const scored: Array<{ entry: MockSearchEntry; rank: number; displayTitle: string }> = [];
+    for (const entry of SYNTHETIC_SEARCH_ENTRIES) {
+      if (entry.domain !== request.domain) continue;
+      const zh = (entry.title_zh_cn ?? '').trim();
+      const en = (entry.title_en ?? '').trim();
+      const localized =
+        request.locale === 'en' ? en || zh : zh || en;
+      const zhLower = zh.toLowerCase();
+      const enLower = en.toLowerCase();
+      let rank = 99;
+      if (zhLower === q || enLower === q) rank = 0;
+      else if (zhLower.startsWith(q) || enLower.startsWith(q)) rank = 1;
+      else if (zhLower.includes(q) || enLower.includes(q)) rank = 2;
+      if (rank < 99) {
+        scored.push({ entry, rank, displayTitle: localized });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      return a.entry.item_key.localeCompare(b.entry.item_key);
+    });
+
+    const sliced = scored.slice(0, limit);
+    this.state.search_seq = (this.state.search_seq ?? 0) + 1;
+    const searchId = `srch-${this.state.search_seq}`;
+    this.state.searches = this.state.searches ?? {};
+    this.state.searches[searchId] = {
+      search_id: searchId,
+      domain: request.domain,
+      item_keys: sliced.map((s) => s.entry.item_key),
+      created_at: Date.now(),
+    };
+    this.saveState();
+
+    // Note: search NEVER mutates state_version, snapshot_id, filters, items, or preferences.
+    return {
+      search_id: searchId,
+      items: sliced.map(({ entry, displayTitle }) => ({
+        item_key: entry.item_key,
+        title: displayTitle,
+        title_zh_cn: entry.title_zh_cn ?? null,
+        title_en: entry.title_en ?? null,
+        year: entry.year ?? null,
+        minutes: entry.minutes ?? null,
+        episodes: entry.episodes ?? null,
+        genres: entry.genres ? [...entry.genres] : [],
+        evidence: entry.evidence ? [...entry.evidence] : [],
+        poster_url: entry.poster_url ?? null,
+      })),
+      next_cursor: null,
+    };
+  }
+
+  async postExplanations(request: ExplanationRequest): Promise<ExplanationResponse> {
+    await this.applyLatencyAndFault();
+    const snapshot = this.state.snapshots[request.snapshot_id];
+    if (!snapshot) {
+      throw new PrismApiError(404, 'SNAPSHOT_NOT_FOUND', '快照不存在或不属于当前会话');
+    }
+    const item = snapshot.find((it) => it.item_key === request.item_key);
+    if (!item) {
+      throw new PrismApiError(422, 'INVALID_PARAMS', '作品不在指定快照中');
+    }
+    const isEn = request.locale === 'en';
+    const reasons: ExplanationReason[] = [];
+    const activeLikes = this.state.likedKeys
+      .map((k) => SYNTHETIC_SEARCH_ENTRIES.find((s) => s.item_key === k))
+      .filter((s): s is MockSearchEntry => Boolean(s));
+
+    let personalized = false;
+    for (const liked of activeLikes) {
+      const shared = (item.evidence ?? []).filter((tag) => liked.evidence?.includes(tag));
+      if (shared.length > 0 && liked.item_key !== item.item_key) {
+        const refName = isEn ? (liked.title_en || liked.title_zh_cn || liked.title) : (liked.title_zh_cn || liked.title);
+        reasons.push({
+          category: 'preference',
+          label: isEn ? 'From your like' : '与你喜欢的相似',
+          text: isEn
+            ? `Shares tags (${shared.join(', ')}) with “${refName}”, which you explicitly liked.`
+            : `与你明确喜欢的《${refName}》共享标签（${shared.join('、')}）。`,
+          reference_title: refName,
+        });
+        personalized = true;
+        break;
+      }
+    }
+
+    if (this.state.filters.themes.length > 0) {
+      const matched = this.state.filters.themes.filter((t) => item.evidence.includes(t));
+      if (matched.length > 0) {
+        reasons.push({
+          category: 'filter',
+          label: isEn ? 'Active filter' : '当前筛选命中',
+          text: isEn
+            ? `Matches your active theme filter: ${matched.join(', ')}.`
+            : `符合你当前筛选的主题：${matched.join('、')}。`,
+        });
+      }
+    }
+
+    if (reasons.length === 0) {
+      reasons.push({
+        category: 'exploration',
+        label: isEn ? 'Exploration' : '探索推荐',
+        text: isEn
+          ? 'No explicit preference link yet. Showing catalog order without assuming taste.'
+          : '暂无关联的明确喜欢记录，仅按当前目录顺序展示，不推断个人偏好。',
+      });
+    }
+
+    return {
+      snapshot_id: request.snapshot_id,
+      item_key: request.item_key,
+      reasons,
+      personalized,
+    };
   }
 
   private parseNumericSuffix(id: string): number {

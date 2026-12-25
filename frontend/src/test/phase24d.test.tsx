@@ -232,8 +232,9 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
     const cardB = screen.getByTestId('rec-card-movie:wikidata:Q1002');
     await user.click(within(cardB).getByRole('button', { name: /查看《.*》详情/ }));
     const drawer = await screen.findByTestId('item-detail-drawer');
-    expect(drawer).toHaveTextContent('Why Prism recommended this');
-    expect(drawer).toHaveTextContent('当前响应未包含额外的推荐依据字段');
+    // Phase 4: localized explanation heading & honest non-causal fallback wording.
+    expect(drawer).toHaveTextContent('为什么推荐');
+    expect(drawer).toHaveTextContent('当前响应未包含额外的证据字段');
     await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByTestId('item-detail-drawer')).not.toBeInTheDocument();

@@ -571,3 +571,45 @@
 - **未验证事项与限制**：
   - 本轮使用隔离 HTTP mock 客户端验证，未连接真实 FastAPI + PostgreSQL 服务与真实模型；真实两端不同喜欢历史对照排序及“取消时长，其他照旧”联调待集成验收执行。
   - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未合并或部署。
+
+## 21. Phase 4 第一轮完成：双主题深色界面、全片库搜索、同名区分、推荐解释与诚实边界
+- **基线核对**：分支 `feature/frontend`（HEAD `81f2cf5`），共同基线 `origin/main` `738da65`，验收标签 `phase-3b-acceptance`；保留未跟踪 `docs/frontend/HANDOFF.md` 未删除。严格仅改动 `frontend/` 与 `docs/frontend/`。
+- **来源合规声明**：Phase 4 **未接入 TMDB**（`frontend/src` 内零 `themoviedb` / `tmdb.org` / `api.tmdb` / `image.tmdb` 引用，无免费 Key 配置，无虚构剧情简介、评分或仿制图片）。
+- **核心改动**：
+  1. **深色双主题与紧凑头部（`styles/phase4.css`, `main.tsx`）**：
+     - 电影主色 `#0088af`、高亮 `#6dfaff`；动漫主色 `#31e5ff`、高亮 `#ffc2ee`；高亮统一用于 `:focus-visible`、选中态、爱心与助手入口，浅色按钮统一使用深色文字（`--accent-btn-ink` / `--accent-highlight-contrast`）。
+     - 头部高度收敛至 `56px`（移动端自适应换行承载搜索栏），桌面保留右侧常驻助手，移动端保留浮动入口。
+  2. **顶部常驻全片库中英文搜索（`components/CatalogSearchBar.tsx`, `components/HeaderBar.tsx`, `api/client.ts`, `mocks/mockServer.ts`）**：
+     - 明确标注 **`全片库` / `Full catalog`**；支持 `/` 聚焦（输入框/弹窗内自动忽略）、`Esc` 清空并退出、`250ms` 防抖、`AbortController` 取消与递增序号丢弃过期响应。
+     - 结果同时展示 `year`（无年份显示 `年份未知` / `Year unknown`，绝不虚构）与 `item_key` 以区分同名电影；搜索、查看详情、关闭弹窗均不改动 `state_version`、`snapshot_id`、`filters` 或喜欢记录；`409 STALE_STATE` 仅提示刷新不自动重放。
+     - **诚实能力门控**：`client.canLikeFromSearch` 在 `http` 模式下严格为 `false`（**不开放**搜索喜欢按钮，绝不借用推荐 `snapshot_id`），遇到后端 `404`/`405`/`501` 诚实提示「全片库搜索接口待后端上线」；仅 `mock` 模式内置合成同名样例（`潮汐轨道` 2016 vs 2023，零 TMDB）演示 `search_id` 喜欢（禁止同时携带 `snapshot_id`）与撤销。
+  3. **卡片精简、详情分离与「为什么推荐」（`components/RecommendationCard.tsx`, `components/ItemDetailDrawer.tsx`, `presentation/mediaMetadata.ts`）**：
+     - **片长/集数只出现一次**：移除卡片角标与海报底部的重复时长/集数渲染，统一仅在 `rec-meta-line` 展示一次。
+     - 保留长标题完整换行可读（解除 `-webkit-line-clamp` 截断）；卡片与详情保留 `item_key` 以区分同名作品；新增 **`为什么推荐` / `Why this`** 入口，自动定位解释区块并在 `mock` / 可用后端调用 `POST /api/v2/explanations`（`404`/`405`/`501` 时静默回退至有据可依的本地标签/筛选说明，不推断个人偏好）。
+     - 详情抽屉明确拆分「剧情简介」（暂无获准简介时诚实提示）与「为什么推荐」；清理 3 处残留旧措辞（`mediaMetadata.ts` 两处「推荐依据」及 `ChooseThisDialog` 的「依据：/ Evidence:」）。
+  4. **双语规则与空动漫状态（`presentation/bilingualTitles.ts`, `i18n/messages.ts`, `components/DashboardView.tsx`, `App.tsx`）**：
+     - `displaySecondaryTitle` 在 `en` 模式下固定返回 `null`（**英文卡片不额外显示中文副标题**）。
+     - 新增 `containsCjk` 与 `isPendingLocalizedTitle`，在 `en` 模式下当 Wikidata 电影标题查询仍在途中时避免闪现中文旧 `title`。
+     - 英文助手的中文输入支持提示收敛至**仅提示一次**（顶部 `assistant-en-caveat`），移除占位符、欢迎语与快捷标签上的重复说明；欢迎语改为自然简短表达（不假装有观影经历或跨会话记忆）。
+     - HTTP 模式下真实动漫列表为空且无筛选时，保留 `data-testid="empty-state"` 并附加 `data-state="anime-preparing"`，展示 **`动漫片库还在准备中`** 与 **`返回电影频道`** 按钮。
+     - 顺带修复此前核对发现的 `App.tsx:refreshSession` 依赖遗漏（补齐 `t.errors.failedGeneric`）及 `LibraryDrawer.onOpenDetail` 统一走 `openItemDetail(item)` 重置搜索预览/解释状态。
+- **因 Phase 4 产品政策变更而替换的旧测试断言（逐条记录）**：
+  1. `frontend/src/test/phase26b.test.tsx`：`displaySecondaryTitle(..., 'en', ...)` 由 `'回声之城'` 改为 `null` —— 原因：Phase 4 要求「英文卡片不额外显示中文副标题」。
+  2. `frontend/src/test/phase27a.test.tsx`、`frontend/src/test/App.test.tsx`、`frontend/src/test/httpIntegration.test.tsx`：原 `not.toHaveTextContent(item_key)` 改为校验 `card-item-key` 展示 `item_key` —— 原因：Phase 4 要求「片单与搜索保留作品键和年份区分同名」（`snap-server-42`、`/api/v2`、`/recommend`、`SessionState` 等其余技术标识仍保持隐藏）。
+  3. `frontend/src/test/phase2.test.tsx`、`frontend/src/test/phase24d.test.tsx`：原 `'Why Prism recommended this'` 改为 `'为什么推荐'`，原 `'当前响应未包含额外的推荐依据字段'` 改为 `'当前响应未包含额外的证据字段'` —— 原因：Phase 4 要求切换语言覆盖全部界面且无证据时不暗示个人偏好/因果归因。
+- **待后端评审的新契约提案（前端仅做只读门控/mock 演示，未擅自改 `contracts/` 或 `app/`）**：
+  1. `POST /api/v2/search`：`{ query, domain, locale, limit?, cursor? }` → `{ search_id, items: SearchResultItem[], next_cursor? }`（不改变 `state_version` / `snapshot_id` / `filters`）。
+  2. `POST /api/v2/feedback` 搜索来源变体：`{ event_id, state_version, action: 'like', item_key, search_id }`（禁止同时携带 `snapshot_id`；后端上线前 HTTP 模式不开放搜索喜欢按钮）。
+  3. `POST /api/v2/explanations`：`{ snapshot_id, item_key, locale? }` → `{ snapshot_id, item_key, reasons, personalized }`。
+  4. 显式展示语言过滤策略：API 未协商前，前端不会私自删行或重排服务端返回列表。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**20 个测试文件 / 123 项测试全部通过**（`33.15s`，含新增 `phase4.test.tsx` 5 项测试；首次运行发现上述 3 处旧断言冲突，按 Phase 4 政策更新并复跑全绿）
+  - `npm --prefix frontend run build`：通过（`index-DpeO-jYa.js` `431.73 kB` / `128.01 kB` gzip，`index-DDjdfFO7.css` `85.88 kB` / `15.38 kB` gzip，`RecommendationLab-zE20zJSH.js` `582.36 kB` / `162.83 kB` gzip）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **未验证 / 待联调事项**：
+  - 真实 FastAPI + PostgreSQL 端到端联调待后端交付 `POST /api/v2/search`、`search_id` 喜欢与 `POST /api/v2/explanations` 后验收。
+  - 未在当前会话做桌面/移动端实机浏览器截图目检（样式已按深色高对比与响应式规则实现，建议联调时复核 `1440×900` 与 `390×844`）。
+  - 未执行 `VITE_ENABLE_RECOMMENDATION_LAB=true` 单独构建。
+  - 未合并、未推送、未部署、未修改后端或共享契约。

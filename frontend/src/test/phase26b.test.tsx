@@ -56,7 +56,8 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     });
 
     expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'zh-CN', SAMPLE_DISPLAY_ITEMS[0])).toBe('City of Echoes');
-    expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'en', SAMPLE_DISPLAY_ITEMS[0])).toBe('回声之城');
+    // Phase 4 policy: English cards must NOT display a Chinese subtitle.
+    expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'en', SAMPLE_DISPLAY_ITEMS[0])).toBeNull();
     expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[1], 'zh-CN', SAMPLE_DISPLAY_ITEMS[1])).toBeNull();
 
     expect(selectLocale('en', 'zh-CN')).toBe('en');

@@ -13,15 +13,19 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import type { Domain, MockFaultMode, SessionState } from '../types/contract';
+import type { Domain, MockFaultMode, SearchResultItem, SessionState } from '../types/contract';
+import type { PrismApiClient } from '../api/client';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { useI18n } from '../i18n/I18nContext';
+import { CatalogSearchBar } from './CatalogSearchBar';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
+  client?: PrismApiClient;
   domain: Domain;
   session: SessionState;
+  likedKeys?: readonly string[];
   showDevTools: boolean;
   showRecommendationLab: boolean;
   labOpen: boolean;
@@ -32,6 +36,8 @@ interface HeaderBarProps {
   libraryOpen: boolean;
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
+  onSearchLike?: (item: SearchResultItem, searchId: string) => void;
+  onOpenSearchDetail?: (item: SearchResultItem) => void;
   onToggleAssistant: () => void;
   onToggleLab: () => void;
   onOpenLibrary: () => void;
@@ -54,8 +60,10 @@ const FAULT_OPTIONS: Array<{ value: MockFaultMode; zh: string; en: string }> = [
 ];
 
 export function HeaderBar({
+  client,
   domain,
   session,
+  likedKeys = [],
   showDevTools,
   showRecommendationLab,
   labOpen,
@@ -66,6 +74,8 @@ export function HeaderBar({
   libraryOpen,
   canDuplicateTest,
   onDomainSwitch,
+  onSearchLike,
+  onOpenSearchDetail,
   onToggleAssistant,
   onToggleLab,
   onOpenLibrary,
@@ -121,6 +131,18 @@ export function HeaderBar({
           </button>
         ))}
       </nav>
+
+      {client && onSearchLike && onOpenSearchDetail && (
+        <CatalogSearchBar
+          client={client}
+          domain={domain}
+          likedKeys={likedKeys}
+          busy={busy}
+          onSearchLike={onSearchLike}
+          onOpenSearchDetail={onOpenSearchDetail}
+          onRefreshSession={onRefreshSession}
+        />
+      )}
 
       <div className="prism-header-actions">
         <button
