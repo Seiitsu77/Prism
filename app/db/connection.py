@@ -6,13 +6,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
+from time import perf_counter
+from typing import Any
 
+import psycopg
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Engine, create_engine, make_url, text
+from sqlalchemy import URL, Connection, Engine, create_engine, event, make_url, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.pool import PoolProxiedConnection, QueuePool
 
 from app import telemetry
 from app.errors import StorageUnavailable
@@ -37,13 +41,43 @@ def database_url(url: str | URL) -> URL:
     return parsed.set(drivername="postgresql+psycopg")
 
 
+class _Pool(QueuePool):
+    """`pool_ms` is how long a request waits for a connection, including to open or to check it."""
+
+    def connect(self) -> PoolProxiedConnection:
+        with telemetry.timed("pool_ms"):
+            return super().connect()
+
+
+class _Connection(psycopg.Connection):
+    def commit(self) -> None:
+        with telemetry.timed("commit_ms"):
+            super().commit()
+
+
 def make_engine(url: str | URL) -> Engine:
     """Connects lazily, so creating an engine never fails because the database is down."""
-    return create_engine(
-        database_url(url), pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
+    engine = create_engine(
+        database_url(url), poolclass=_Pool, pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
         hide_parameters=True,  # Errors end up in logs, and parameters say what somebody watched.
         connect_args={"connect_timeout": 5, "options": " ".join(f"-c {k}={v}" for k, v in _LIMITS.items())},
     )
+
+    # `db_ms` and `commit_ms` last until the request goes on after it has asked the database: the time that the database
+    # needs, the way there and back, and then the time until this thread has its turn to compute again.
+    @event.listens_for(engine, "do_connect")
+    def connect(_dialect: Any, _record: Any, args: list[Any], options: dict[str, Any]) -> _Connection:
+        return _Connection.connect(*args, **options)
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def asked(db: Connection, *_: Any) -> None:
+        db.info["asked"] = perf_counter()
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def answered(db: Connection, *_: Any) -> None:
+        telemetry.took("db_ms", db.info["asked"])
+
+    return engine
 
 
 @contextmanager

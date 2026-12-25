@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from time import perf_counter
+from time import perf_counter, thread_time
 from typing import Any
 
 logger = logging.getLogger("prism.metrics")
@@ -82,7 +83,7 @@ def request(route: str) -> Iterator[None]:
     """Writes one line if the request asked the engine for a list. Replays and questions do not."""
     fields: dict[str, Any] = {}
     outer = _request.set(fields)
-    start, outcome, failed = perf_counter(), "OK", False
+    start, outcome, failed, computed = perf_counter(), "OK", False, thread_time()
     try:
         yield
     except Exception as exc:
@@ -92,11 +93,12 @@ def request(route: str) -> Iterator[None]:
     finally:
         _request.reset(outer)
         if "domain" in fields:  # Set as soon as the engine is asked.
-            total = milliseconds(start)
+            total, computed = milliseconds(start), round((thread_time() - computed) * 1000, 3)
             empty = fields.get("returned") == 0 and not failed
             ranked = ["fallbacks" if fields["fallback"] else "as_configured"] if "strategy" in fields else []
-            _write("recommendation", route=route, outcome=outcome, total_ms=total, **_queued(start), **fields, empty=empty,
-                   totals=_totals.add("recommendations", *["empty"] * empty, *["failed"] * failed, *ranked))
+            totals = _totals.add("recommendations", *["empty"] * empty, *["failed"] * failed, *ranked)
+            _write("recommendation", route=route, outcome=outcome, total_ms=total, **_queued(start), cpu_ms=computed,
+                   **fields, empty=empty, pid=os.getpid(), totals=totals)
 
 
 def note(**fields: Any) -> None:
@@ -105,15 +107,19 @@ def note(**fields: Any) -> None:
         current.update(fields)
 
 
+def took(name: str, start: float) -> None:
+    """Adds to what was already measured under this name, if a request takes the same step again."""
+    if (current := _request.get()) is not None:
+        current[name] = round(current.get(name, 0) + milliseconds(start), 3)
+
+
 @contextmanager
 def timed(name: str) -> Iterator[None]:
-    """Adds to what was already measured under this name, if a request takes the same step again."""
     start = perf_counter()
     try:
         yield
     finally:
-        if (current := _request.get()) is not None:
-            current[name] = round(current.get(name, 0) + milliseconds(start), 3)
+        took(name, start)
 
 
 @contextmanager

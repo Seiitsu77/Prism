@@ -27,7 +27,8 @@ from app.catalog.importer import import_records
 from app.catalog.titles import import_titles
 from app.db.connection import make_engine
 from app.db.testing import temporary_database
-from app.load_test import Server, Visitor, cold_start, percentiles, server_side
+from app.load_test import Server, Visitor, cold_start, percentiles, server_side, slowest
+from app.surroundings import Usage, describe, fixed_work
 
 FILMS, PEOPLE, PAUSE = 5000, 30, 2
 MOVIES = {"domain": "movie", "themes": []}
@@ -72,13 +73,32 @@ def fill(url):
     engine.dispose()
 
 
+# What the sessions of the database were doing whenever somebody looked. "Client" is that it waits for the application.
+DOING = text("""
+    SELECT CASE WHEN wait_event_type IS NULL THEN 'computing' ELSE wait_event_type || ':' || wait_event END, count(*)
+    FROM pg_stat_activity
+    WHERE datname = current_database() AND backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid()
+    GROUP BY 1""")
+
+
+def watch(engine, stop, seen):
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+        while not stop.wait(0.05):
+            seen.update({doing: count for doing, count in db.execute(DOING)})
+            seen["looked"] += 1
+
+
 def load(url, settings, workers, seconds, mixed, people):
     """Everybody waits two seconds after every answer. Half of them see Chinese names, and they have 0, 1 or 5 likes."""
+    engine, stop, doing, usage = make_engine(url), threading.Event(), Counter(), []
+    surroundings = describe(engine)
     steps = ["recommend", "explain", "search"] if mixed else ["recommend"]
     taken, problems, start, counts_from = defaultdict(list), [], [0.0], []
 
     def begin():
         start[0] = time.perf_counter()
+        usage.append(Usage())
+        watcher.start()
         counts_from.append(datetime.now(timezone.utc) + timedelta(seconds=1))
     ready = threading.Barrier(people, action=begin)
 
@@ -113,10 +133,12 @@ def load(url, settings, workers, seconds, mixed, people):
             for n in range((1, 0, 5)[number % 3]):
                 like(http, "like", f"l{n}", rng.choice(state["items"]), snapshot_id=state["snapshot_id"])
             cookies = http.cookies
-        ready.wait(120)
-        time.sleep(rng.uniform(0, PAUSE))
-        # A new connection: the server closes the old one after five seconds without a request.
+        # A new connection: the server closes the old one after five seconds without a request. This opens it with the
+        # first request. Everything else happens before the clock starts: every client reads all root certificates, and
+        # 30 times that would keep a processor busy for seconds, which the server is then measured without.
         with httpx.Client(base_url=base, timeout=60, cookies=cookies) as http:
+            ready.wait(120)
+            time.sleep(rng.uniform(0, PAUSE))
             turn = 0
             while time.perf_counter() < start[0] + seconds + 1:
                 step, turn = steps[turn % len(steps)], turn + 1
@@ -134,12 +156,22 @@ def load(url, settings, workers, seconds, mixed, people):
                              search_id=found["search_id"])
                 time.sleep(PAUSE)
 
+    watcher = threading.Thread(target=watch, args=(engine, stop, doing), daemon=True)
     with Server(url, settings, workers) as server:
-        together(people, lambda number: visit(server.url, number), ready)
-        inside = server_side(server.lines(counts_from[0]))
+        try:
+            together(people, lambda number: visit(server.url, number), ready)
+            surroundings["processors_in_use"] = usage[0].so_far()
+        finally:
+            stop.set()
+        lines = server.lines(counts_from[0])
+    watcher.join()
+    surroundings |= {"fixed_work_after_ms": fixed_work(), "database_sessions": dict(doing.most_common())}
+    engine.dispose()
+    inside = server_side(lines) | {"compared": slowest([line for line in lines if line["route"].endswith("/recommend")])}
     total = sum(map(len, taken.values()))
     return {"people": people, "requests": total, "errors": len(problems), "kinds of errors": dict(Counter(problems)),
-            **{name: {"n": len(values), **percentiles(values)} for name, values in taken.items()}, "server": inside}
+            **{name: {"n": len(values), **percentiles(values)} for name, values in taken.items()}, "server": inside,
+            "surroundings": surroundings}
 
 
 def together(count, work, barrier=None):

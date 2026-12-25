@@ -31,6 +31,8 @@ MOVIES = {"domain": "movie", "themes": []}
 LOG_CONFIG = Path(__file__).with_name("logging.json")
 SERVER_STEPS = ("queued_ms", "load_ms", "catalog_ms", "profile_ms", "semantic_ms", "turn_ms", "rank_ms", "rerank_ms",
                 "save_ms", "total_ms")
+# The same time in another way: for a connection, for the database and for this process, and computing.
+SERVER_WAITS = ("pool_ms", "db_ms", "commit_ms", "cpu_ms")
 
 
 @dataclass(frozen=True)
@@ -60,14 +62,61 @@ def outcome(samples: Sequence[Sample], elapsed: float) -> dict[str, Any]:
 
 def server_side(lines: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """The same requests as the server saw them. `total_ms` leaves out `queued_ms`, the time in the queue before it."""
-    steps = {step: percentiles([line[step] for line in lines if step in line], (50, 95)) for step in SERVER_STEPS
-             if any(step in line for line in lines)}
+    steps = {step: percentiles([line[step] for line in lines if step in line], (50, 95))
+             for step in SERVER_STEPS + SERVER_WAITS if any(step in line for line in lines)}
     asked = [line for line in lines if "strategy" in line]  # Only with personalisation.
     reasons = Counter(line["fallback"] for line in asked if line["fallback"])
     rate = round(sum(reasons.values()) / len(asked), 4) if asked else None
     reused = {"reused": sum(line["reused"] for line in lines if "reused" in line)} if any(
         "reused" in line for line in lines) else {}  # Lists that were not computed again.
     return {"requests": len(lines), **steps, **reused, "fallback_rate": rate, "fallbacks": dict(reasons)}
+
+
+def slowest(lines: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The slowest twentieth next to the fifth in the middle: the mean of every step, and how many requests the same
+    process had to work on in that time. Unlike the percentiles of single steps, these belong to the same requests.
+    """
+    if len(lines) < 100:
+        return None
+    ends = [datetime.fromisoformat(line["time"]).timestamp() * 1000 for line in lines]
+    took = [line["total_ms"] + line.get("queued_ms", 0) for line in lines]
+    spans = [(line.get("pid"), end - ms, end) for line, end, ms in zip(lines, ends, took)]
+
+    def describe(chosen: Sequence[int]) -> dict[str, float]:
+        def mean(values: Iterable[float]) -> float:
+            return round(sum(values) / len(chosen), 1)
+        found = {step: mean(lines[n].get(step, 0) for n in chosen) for step in SERVER_STEPS + SERVER_WAITS
+                 if any(step in lines[n] for n in chosen)}
+        together = mean(sum(pid == other and start < until and end > begin for other, begin, until in spans)
+                        for pid, start, end in (spans[n] for n in chosen))
+        return {"requests": len(chosen), "all_ms": mean(took[n] for n in chosen), **found, "at_the_same_time": together}
+
+    order = sorted(range(len(lines)), key=took.__getitem__)
+    return {"middle": describe(order[len(order) * 2 // 5:len(order) * 3 // 5]),
+            "slowest": describe(order[-(len(order) // 20):])}
+
+
+class _Family:
+    """A process and all that it starts, on Windows. Ending a process there leaves its children running: the server is a
+    child of the launcher of the virtual environment, and its workers are children of the server.
+
+    `taskkill /T` looks for children by the number of their parent. Numbers are used again, so now and then it ends a
+    program that has nothing to do with this one.
+    """
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        import ctypes
+        from ctypes import wintypes
+        self._windows = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._windows.CreateJobObjectW.restype = wintypes.HANDLE
+        self._job = wintypes.HANDLE(self._windows.CreateJobObjectW(None, None))
+        if not self._windows.AssignProcessToJobObject(self._job, wintypes.HANDLE(int(process._handle))):
+            process.kill()
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def end(self) -> None:
+        self._windows.TerminateJobObject(self._job, 1)
+        self._windows.CloseHandle(self._job)
 
 
 class Server:
@@ -92,9 +141,11 @@ class Server:
                    "--workers", str(self._workers), "--log-config", str(LOG_CONFIG)]
         with self._log.open("wb") as log:
             self._process = subprocess.Popen(command, env=self._environment, stdout=subprocess.DEVNULL, stderr=log)
+        self._family = _Family(self._process) if sys.platform == "win32" else None
         try:
             with httpx.Client(base_url=self.url, timeout=5) as http:
-                while not self._answers(http):
+                # All of them: as long as one is still reading the catalogue, it keeps a processor from the others.
+                while not (self._answers(http) and self._started() == self._workers):
                     if self._process.poll() is not None or time.perf_counter() - start > 60:
                         raise RuntimeError("the server did not start")
                     time.sleep(0.02)
@@ -104,6 +155,9 @@ class Server:
         self.ready_ms = round((time.perf_counter() - start) * 1000)
         return self
 
+    def _started(self) -> int:
+        return self._log.read_bytes().count(b"Application startup complete")
+
     @staticmethod
     def _answers(http: httpx.Client) -> bool:
         try:
@@ -112,10 +166,8 @@ class Server:
             return False
 
     def __exit__(self, *_: object) -> None:
-        if sys.platform == "win32" and self._process.poll() is None:
-            # Ending a process there leaves its children running. The server is a child of the launcher of
-            # the virtual environment, and its workers are children of the server.
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(self._process.pid)], capture_output=True)
+        if self._family:
+            self._family.end()
         else:
             self._process.terminate()
         self._process.wait(10)
