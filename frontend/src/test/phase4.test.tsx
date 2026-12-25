@@ -114,7 +114,18 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
         });
       }
       if (url === '/api/v2/explanations') {
-        return jsonResponse({ error: { code: 'NOT_FOUND', message: 'not ready' } }, 404);
+        return jsonResponse({
+          snapshot_id: 'snap-p4',
+          item_key: 'movie:wikidata:Q4242',
+          category: 'exploration',
+          reasons: [
+            {
+              kind: 'exploration',
+              reference: null,
+              evidence: [{ field: 'genres', values: ['科幻'] }],
+            },
+          ],
+        });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
@@ -135,6 +146,7 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
     await user.click(within(card).getByTestId('why-btn-movie:wikidata:Q4242'));
     const drawer = await screen.findByTestId('item-detail-drawer');
     expect(within(drawer).getByTestId('detail-why-section')).toHaveTextContent('为什么推荐');
+    expect(await within(drawer).findByTestId('detail-explanation-list')).toHaveTextContent('科幻');
     expect(within(drawer).getByTestId('detail-why-section')).toHaveTextContent('不代表个人偏好');
     expect(within(drawer).getByTestId('detail-metadata-unavailable')).toHaveTextContent('暂无获准展示的剧情简介');
     await user.keyboard('{Escape}');
@@ -203,12 +215,13 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
     await waitFor(() => expect(screen.getByTestId('liked-count')).toHaveTextContent('0'));
   });
 
-  it('keeps search Like disabled in HTTP mode and shows honest backend-pending state on 404/501', async () => {
+  it('enables search Like in HTTP mode with release_year, omits snapshot_id, and handles 404/501 gracefully', async () => {
     const user = userEvent.setup();
     window.localStorage.setItem('prism.onboarding.completed.v1', 'true');
 
     let returnSearchResults = false;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const feedbackPayloads: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === '/api/v2/session?include=feedback') {
         return jsonResponse({
@@ -216,6 +229,7 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
           snapshot_id: 'snap-http-search',
           filters: { domain: 'movie', themes: [] },
           items: [],
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
         });
       }
@@ -225,23 +239,48 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
         }
         return jsonResponse({
           search_id: 'srv-srch-1',
+          expires_in: 900,
           items: [
             {
               item_key: 'movie:wikidata:Q777',
               title: '远航者',
-              title_zh_cn: '远航者',
-              title_en: 'Voyager',
-              year: 2021,
+              release_year: 2021,
               minutes: 102,
             },
           ],
+          next_cursor: null,
+        });
+      }
+      if (url === '/api/v2/feedback?include=feedback') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        feedbackPayloads.push(body);
+        return jsonResponse({
+          event_id: body.event_id,
+          state_version: 2,
+          snapshot_id: 'snap-after-search-like',
+          filters: { domain: 'movie', themes: [] },
+          items: [],
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
+          feedback: {
+            saved_item_keys: [],
+            liked_item_keys: ['movie:wikidata:Q777'],
+            active_events: [
+              {
+                event_id: String(body.event_id),
+                action: 'like',
+                item_key: 'movie:wikidata:Q777',
+                title: '远航者',
+                state_version: 2,
+              },
+            ],
+          },
         });
       }
       throw new Error(`Unexpected request: ${url}`);
     });
 
     const client = new PrismApiClient({ mode: 'http', baseUrl: '/api/v2' });
-    expect(client.canLikeFromSearch).toBe(false);
+    expect(client.canLikeFromSearch).toBe(true);
 
     render(
       <I18nProvider initialLocale="zh-CN">
@@ -255,15 +294,23 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
       '全片库搜索接口待后端上线',
     );
 
-    // Even if /api/v2/search returns items, HTTP mode must NOT open the Like button until search_id feedback is negotiated.
+    // Once /api/v2/search returns items with release_year and search_id, HTTP Like works and omits snapshot_id.
     returnSearchResults = true;
     await user.clear(input);
     await user.type(input, '远航');
     const row = await screen.findByTestId('search-result-movie:wikidata:Q777');
-    expect(row).toHaveTextContent('2021');
+    expect(within(row).getByTestId('search-item-year')).toHaveTextContent('2021');
     expect(row).toHaveTextContent('movie:wikidata:Q777');
-    expect(screen.getByTestId('catalog-search-like-pending')).toBeInTheDocument();
-    expect(within(row).queryByTestId('search-like-movie:wikidata:Q777')).not.toBeInTheDocument();
+    await user.click(within(row).getByTestId('search-like-movie:wikidata:Q777'));
+    await waitFor(() => expect(feedbackPayloads).toHaveLength(1));
+    expect(feedbackPayloads[0]).toMatchObject({
+      action: 'like',
+      item_key: 'movie:wikidata:Q777',
+      search_id: 'srv-srch-1',
+      state_version: 1,
+    });
+    expect(feedbackPayloads[0].snapshot_id).toBeUndefined();
+    expect(await screen.findByTestId('liked-count')).toHaveTextContent('1');
   });
 
   it('shows "动漫片库还在准备中" with a Back to Movies button when real HTTP anime catalog is empty', async () => {

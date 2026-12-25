@@ -39,11 +39,21 @@ export interface ServerFeedbackState {
   active_events: ActiveFeedbackEvent[];
 }
 
+export const SUPPORTED_DISPLAY_POLICY = 'movie-title-1';
+
+export type DisplayLocale = 'zh-CN' | 'en';
+
+export interface DisplayState {
+  locale: DisplayLocale;
+  policy: string;
+}
+
 export interface SessionState {
   state_version: number;
   snapshot_id: string | null;
   filters: Filters;
   items: Item[];
+  display?: DisplayState;
   feedback?: ServerFeedbackState;
 }
 
@@ -53,6 +63,7 @@ export interface ChatRequest {
   domain: Domain;
   message: string;
   snapshot_id: string | null;
+  locale?: DisplayLocale;
 }
 
 export interface ChatResponse extends SessionState {
@@ -65,6 +76,7 @@ export interface RecommendRequest {
   state_version: number;
   filters: Filters;
   limit: number;
+  locale?: DisplayLocale;
 }
 
 export interface DirectFeedbackRequest {
@@ -100,11 +112,11 @@ export type FeedbackRequest =
   | UndoFeedbackRequest
   | SearchLikeFeedbackRequest;
 
-/** Proposed Phase 4 full-catalog search contract types (pending backend review). */
+/** Phase 4 full-catalog search contract types (aligned with 72299b4 phase4-api-proposal.md). */
 export interface SearchRequest {
   query: string;
   domain: Domain;
-  locale: 'zh-CN' | 'en';
+  locale: DisplayLocale;
   limit?: number;
   cursor?: string | null;
 }
@@ -112,9 +124,7 @@ export interface SearchRequest {
 export interface SearchResultItem {
   item_key: string;
   title: string;
-  title_zh_cn?: string | null;
-  title_en?: string | null;
-  year?: number | null;
+  release_year?: number | null;
   minutes?: number | null;
   episodes?: number | null;
   genres?: string[];
@@ -123,30 +133,42 @@ export interface SearchResultItem {
 }
 
 export interface SearchResponse {
-  search_id: string;
+  search_id: string | null;
+  expires_in: number | null;
   items: SearchResultItem[];
-  next_cursor?: string | null;
+  next_cursor: string | null;
 }
 
-/** Proposed Phase 4 on-demand explanation contract types (pending backend review). */
+/** Phase 4 on-demand explanation contract types (strictly NO locale in request). */
 export interface ExplanationRequest {
   snapshot_id: string;
   item_key: string;
-  locale?: 'zh-CN' | 'en';
+}
+
+export type ExplanationCategory = 'preference' | 'filters' | 'exploration' | 'none';
+export type ExplanationKind = 'preference' | 'filters' | 'exploration' | 'diversity';
+
+export interface ExplanationReference {
+  item_key: string;
+  title: string;
+}
+
+export interface ExplanationEvidenceField {
+  field: string;
+  values: Array<string | number>;
 }
 
 export interface ExplanationReason {
-  category: 'preference' | 'filter' | 'exploration' | 'diversity' | 'tag';
-  label: string;
-  text: string;
-  reference_title?: string | null;
+  kind: ExplanationKind;
+  reference: ExplanationReference | null;
+  evidence: ExplanationEvidenceField[];
 }
 
 export interface ExplanationResponse {
   snapshot_id: string;
   item_key: string;
+  category: ExplanationCategory;
   reasons: ExplanationReason[];
-  personalized: boolean;
 }
 
 export interface FeedbackResponse extends SessionState {
@@ -164,7 +186,10 @@ export type ApiErrorCode =
   | 'STALE_STATE'
   | 'IDEMPOTENCY_CONFLICT'
   | 'SNAPSHOT_NOT_FOUND'
+  | 'SEARCH_NOT_FOUND'
+  | 'ITEM_UNAVAILABLE'
   | 'INVALID_PARAMS'
+  | 'INVALID_REQUEST'
   | 'SERVICE_UNAVAILABLE'
   | 'EVENT_NOT_FOUND'
   | 'NETWORK_ERROR'

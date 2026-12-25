@@ -18,7 +18,7 @@ import type { PrismApiClient } from '../api/client';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { useI18n } from '../i18n/I18nContext';
-import { CatalogSearchBar } from './CatalogSearchBar';
+import { CatalogSearchBar, type SearchLikeOutcome } from './CatalogSearchBar';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
@@ -36,7 +36,12 @@ interface HeaderBarProps {
   libraryOpen: boolean;
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
-  onSearchLike?: (item: SearchResultItem, searchId: string) => void;
+  onSearchLike?: (params: {
+    item: SearchResultItem;
+    searchId: string;
+    eventId: string;
+    stateVersion: number;
+  }) => Promise<SearchLikeOutcome>;
   onOpenSearchDetail?: (item: SearchResultItem) => void;
   onToggleAssistant: () => void;
   onToggleLab: () => void;
@@ -136,6 +141,7 @@ export function HeaderBar({
         <CatalogSearchBar
           client={client}
           domain={domain}
+          stateVersion={session.state_version}
           likedKeys={likedKeys}
           busy={busy}
           onSearchLike={onSearchLike}

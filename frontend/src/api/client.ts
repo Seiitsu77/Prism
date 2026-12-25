@@ -98,10 +98,11 @@ export class PrismApiClient {
 
   /**
    * Whether liking directly from search results (via search_id) is supported.
-   * Phase 4 rule: disabled in HTTP mode until backend contract is implemented.
+   * Aligned with Phase 4 backend (72299b4): enabled in both mock and http modes.
+   * Real HTTP requests require a non-null server-issued `search_id` and never send `snapshot_id`.
    */
   get canLikeFromSearch(): boolean {
-    return this.mode === 'mock';
+    return true;
   }
 
   private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -193,36 +194,48 @@ export class PrismApiClient {
   }
 
   /**
-   * Full-catalog bilingual title search (proposed Phase 4 endpoint: POST /api/v2/search).
-   * Does not modify session state_version, snapshot_id, filters, or preferences.
+   * Full-catalog bilingual title search (POST /api/v2/search).
+   * Enforces backend limit range (1-20). Does not modify session state.
    */
   async search(
     payload: SearchRequest,
     options?: { signal?: AbortSignal },
   ): Promise<SearchResponse> {
+    const normalized: SearchRequest = {
+      query: payload.query,
+      domain: payload.domain,
+      locale: payload.locale,
+      limit: Math.min(Math.max(1, payload.limit ?? 10), 20),
+      cursor: payload.cursor ?? null,
+    };
     if (this.mode === 'mock') {
-      return this.mockServer.postSearch(payload);
+      return this.mockServer.postSearch(normalized);
     }
     return this.requestJson<SearchResponse>('/search', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(normalized),
       signal: options?.signal,
     });
   }
 
   /**
-   * On-demand grounded explanation lookup (proposed Phase 4 endpoint: POST /api/v2/explanations).
+   * On-demand grounded explanation lookup (POST /api/v2/explanations).
+   * Strictly sends ONLY snapshot_id and item_key (extra fields like locale return 422).
    */
   async explanations(
     payload: ExplanationRequest,
     options?: { signal?: AbortSignal },
   ): Promise<ExplanationResponse> {
+    const wire: ExplanationRequest = {
+      snapshot_id: payload.snapshot_id,
+      item_key: payload.item_key,
+    };
     if (this.mode === 'mock') {
-      return this.mockServer.postExplanations(payload);
+      return this.mockServer.postExplanations(wire);
     }
     return this.requestJson<ExplanationResponse>('/explanations', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(wire),
       signal: options?.signal,
     });
   }

@@ -613,3 +613,39 @@
   - 未在当前会话做桌面/移动端实机浏览器截图目检（样式已按深色高对比与响应式规则实现，建议联调时复核 `1440×900` 与 `390×844`）。
   - 未执行 `VITE_ENABLE_RECOMMENDATION_LAB=true` 单独构建。
   - 未合并、未推送、未部署、未修改后端或共享契约。
+
+## 22. Phase 4 集成评审修复完成：对齐 `72299b4` 真实 HTTP 契约与图片白名单
+- **基线核对**：分支 `feature/frontend`（HEAD `807565b`），对照 `72299b4:docs/agent/phase4-api-proposal.md` 与合成交互样例 `Prism-Phase4-HTTP.json`；保留未跟踪 `docs/frontend/HANDOFF.md` 未混入。严格仅改动 `frontend/` 与 `docs/frontend/`。
+- **逐项修复内容**：
+  1. **展示语言 `locale` 与 `display` 策略对齐（`types/contract.ts`, `App.tsx`, `DashboardView.tsx`, `mocks/mockServer.ts`）**：
+     - `POST /api/v2/recommend`（含首访引导、跳过直入电影、筛选、跨频道、切换语言）与 `POST /api/v2/chat` 统一携带 `locale`。
+     - 切换语言时按当前 `filters`、当前会话条数（`lastRecommendLimitRef`）、最新 `state_version` 重新请求 `POST /recommend`，以 `localeSwitchSeqRef` 丢弃晚到的旧语言响应；电影 `session.display.policy === 'movie-title-1'` 时跳过对当前 `session.items` 的 `presentations/lookup`，避免旧查询覆盖服务端已本地化片名。
+     - 升级前缺少 `display` 的非空电影会话在挂载后显式刷新**一次**（`legacyDisplayRefreshRef` 防无限循环）；仅当响应携带 `display` 时覆盖当前会话，避免误伤未支持 `display` 的旧服务端。
+     - 收到不支持的 `display.policy` 时显示明确提示（`unsupported-display-policy-note`），禁止无限刷新，也不做客户端删卡或重排。
+  2. **真实 HTTP 搜索与 `search_id` 喜欢（`api/client.ts`, `components/CatalogSearchBar.tsx`, `App.tsx`）**：
+     - 移除 `PrismApiClient.canLikeFromSearch` 的 `mock`-only 限制；`search()` 默认 `limit` 控制在 `1–20`，`explanations()` 仅发送 `{ snapshot_id, item_key }`。
+     - 按服务端字段 **`release_year`** 展示同名电影年份（修复 Chromium 出现 `Year unknown` 的缺陷）；支持空结果 `search_id: null, expires_in: null`（无喜欢按钮）、有效期检查与 `next_cursor` 分页（**每页保留独立 `search_id` 与过期时间**）。
+     - 仅明确点击「喜欢」写入 `{ event_id, state_version, action: 'like', item_key, search_id }`（省略 `snapshot_id`）；同步防抖与重试复用同一 `event_id`；`404 SEARCH_NOT_FOUND` 提示重搜、`404 ITEM_UNAVAILABLE` 提示作品不可用、`409 STALE_STATE` 刷新且不自动重放。
+  3. **推荐解释契约与防过期守卫（`presentation/explanationFormatter.ts`, `components/ItemDetailDrawer.tsx`, `App.tsx`）**：
+     - 严格只传 `{ snapshot_id, item_key }`（不传 `locale`，避免 `422 INVALID_REQUEST`）。
+     - 新增 `formatExplanationResponse` 按 `category`（`preference | filters | exploration | none`）和 `reasons[].{ kind, reference, evidence }` 渲染；`creators` 严格写为「有共同的主创 / shares credited creators」（绝不推断「同一导演」）；`release_year`（差 ≤ 3 年）与 `minutes`（差 ≤ 10 分钟）仅在与实质依据并存时展示；无有效证据返回「依据不足，暂不提供个人化理由」。
+     - 响应抵达时核对 `aborted`、`explanationSeqRef`、`detailItemRef.item_key`、`sessionRef.snapshot_id` 及响应自身的 `snapshot_id`/`item_key`；快照变更、撤销、切语言、关闭或切换作品立即清除并中止旧解释请求；`409` / `404` 分别展示过期/不可用提示。
+  4. **未获批远端图片拦截（`presentation/mediaMetadata.ts`）**：
+     - `sanitizePosterUrl` 新增空默认白名单 `APPROVED_POSTER_HOSTS`，**拒绝一切未获批远端图片 URL（包括任意 `https://`）**，同时拦截 `/\`、`//`、`http://`、`javascript:` 与 `data:`；仅放行安全同源相对路径 `/...`，其余保持确定性 `TypographicPoster`。
+     - 完整保留深色电影 `#0088af` / `#6dfaff`、动漫 `#31e5ff` / `#ffc2ee` 及 HTTP 空动漫「动漫片库还在准备中 / 返回电影频道」。
+- **因本次评审规则更新的测试断言（逐条记录）**：
+  1. `frontend/src/test/phase23d.test.tsx`：`sanitizePosterUrl('https://cdn.example.com/posters/movie1.jpg')` 改为 `toBeNull()`（评审第 4 条：未获批远端图片一律不加载，不能只凭 HTTPS 放行）。
+  2. `frontend/src/test/phase4.test.tsx`：原 HTTP `canLikeFromSearch === false` 改为 `true` 并验证真实 `release_year` 与省略 `snapshot_id` 写入；原 `explanations` 404 测试改为 200 `exploration` 校验（对齐 `72299b4`）。
+  3. `frontend/src/test/phase26b.test.tsx`：切换语言改为校验重新请求 `POST /recommend`（带新 `locale` 且 `lookup` 零增加）；`drops omitted` 用例将 `withdrawn = true` 移入 `themes.includes('犯罪')` 分支避免被一次性升级刷新误触发。
+  4. `crossDomainLibrary.test.tsx`、`httpIntegration.test.tsx`、`phase23c.test.tsx`、`phase23d.test.tsx`、`phase24b.test.tsx`、`phase24d.test.tsx`：在已有模拟 Phase 4 电影会话中补齐 `display: { locale: 'zh-CN', policy: 'movie-title-1' }`，避免触发旧会话升级刷新干扰既有用例请求计数。
+- **新增测试**：[phase4HttpFixture.test.tsx](../../frontend/src/test/phase4HttpFixture.test.tsx)（4 项），完整回放 `Prism-Phase4-HTTP.json` 的 14 步链路（`en` 初始推荐、`exploration` 仅传两字段、同名 `Echo Bay` 2001/2002 区分、`search_id` 喜欢后首位变为 `Orbit 9`、引用 `Echo Bay` 的个性化解释、切中文重推荐并丢弃旧理由、恢复英文并撤销还原顺序、空搜索返回 `null` 凭据）、分页独立 `search_id` + `503` 原 `event_id` 重试 + `404 SEARCH_NOT_FOUND`、以及旧会话缺少 `display` 单次刷新 + 不支持 `policy` 不循环提示。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**21 个测试文件 / 127 项测试全部通过**（`28.36s`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-B1Onhu7U.js` `445.18 kB` / `131.99 kB` gzip，`index-DDjdfFO7.css` `85.88 kB` / `15.38 kB` gzip，`RecommendationLab-D5ErwTAS.js` `582.36 kB` / `162.83 kB` gzip）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **待复验 / 限制**：
+  - 本轮为前端分支独立验证（基于 `Prism-Phase4-HTTP.json` 合成 HTTP 桩）；真实 FastAPI + PostgreSQL 跨分支联合 Chromium 验收（含 `1440×900` / `390×844` / 键盘）与性能压测待集成负责人复跑。
+  - `phase4.test.tsx` 运行中存在 1 条 React `act(...)` stderr 警告（来自搜索防抖异步更新，测试本身全绿，可在后续整理时收紧 `act`）。
+  - 未提交、未推送、未合并、未部署。

@@ -47,6 +47,7 @@ interface DashboardViewProps {
   displayEntries?: Record<string, DisplayItem>;
   displayLookupPending?: boolean;
   displayLookupFailed?: boolean;
+  unsupportedDisplayPolicy?: string | null;
   preferMovieFirst?: boolean;
   isHttpMode?: boolean;
   showOnboarding?: boolean;
@@ -161,6 +162,7 @@ export function DashboardView({
   displayEntries = {},
   displayLookupPending = false,
   displayLookupFailed = false,
+  unsupportedDisplayPolicy = null,
   preferMovieFirst = false,
   isHttpMode = false,
   showOnboarding = false,
@@ -337,8 +339,19 @@ export function DashboardView({
         </section>
       )}
 
+      {/* Unsupported server display policy notice (no infinite refresh, no client reorder) */}
+      {unsupportedDisplayPolicy && !isOnboardingStepActive && (
+        <p
+          className="lookup-fallback-note"
+          role="note"
+          data-testid="unsupported-display-policy-note"
+        >
+          {t.dashboard.displayPolicyUnsupported(unsupportedDisplayPolicy)}
+        </p>
+      )}
+
       {/* Non-blocking bilingual lookup degraded notice (Movie only) */}
-      {displayLookupFailed && !isAnime && !isOnboardingStepActive && (
+      {displayLookupFailed && !unsupportedDisplayPolicy && !isAnime && !isOnboardingStepActive && (
         <p className="lookup-fallback-note" role="note" data-testid="lookup-fallback-note">
           {t.dashboard.lookupErrorNote}
         </p>

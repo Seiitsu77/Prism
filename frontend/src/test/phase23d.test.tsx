@@ -28,14 +28,15 @@ describe('Phase 2.3D — Metadata Presentation & Local-Only Decision Flow', () =
     window.localStorage.clear();
   });
 
-  it('sanitizes poster URLs safely and falls back to placeholder on image load error', () => {
-    expect(sanitizePosterUrl('https://cdn.example.com/posters/movie1.jpg')).toBe(
-      'https://cdn.example.com/posters/movie1.jpg',
-    );
+  it('sanitizes poster URLs strictly (blocks unapproved remote HTTPS) and falls back to placeholder on image load error', () => {
+    // Phase 4 review policy: unapproved remote images MUST NOT load, even over HTTPS.
+    expect(sanitizePosterUrl('https://cdn.example.com/posters/movie1.jpg')).toBeNull();
     expect(sanitizePosterUrl('/assets/movie1.jpg')).toBe('/assets/movie1.jpg');
+    expect(sanitizePosterUrl('/\\evil.example/x.jpg')).toBeNull();
     expect(sanitizePosterUrl('//evil.example/x.jpg')).toBeNull();
     expect(sanitizePosterUrl('http://insecure.example/x.jpg')).toBeNull();
     expect(sanitizePosterUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizePosterUrl('data:image/png;base64,AAAA')).toBeNull();
     expect(sanitizePosterUrl('')).toBeNull();
 
     render(
@@ -153,6 +154,7 @@ describe('Phase 2.3D — Metadata Presentation & Local-Only Decision Flow', () =
         state_version: 2,
         snapshot_id: 'snap-choose',
         filters: { domain: 'movie', themes: [] },
+        display: { locale: 'zh-CN', policy: 'movie-title-1' },
         items: [
           {
             item_key: 'movie:ext:501',

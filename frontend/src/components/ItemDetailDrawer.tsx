@@ -27,6 +27,7 @@ import {
   resolveRuntimeMinutes,
   uniqueTags,
 } from '../presentation/mediaMetadata';
+import { formatExplanationResponse } from '../presentation/explanationFormatter';
 import { useI18n } from '../i18n/I18nContext';
 import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { useDialogA11y } from '../hooks/useDialogA11y';
@@ -41,6 +42,7 @@ interface ItemDetailDrawerProps {
   metadataLoading?: boolean;
   explanationData?: ExplanationResponse | null;
   explanationLoading?: boolean;
+  explanationError?: 'stale' | 'unavailable' | null;
   focusSection?: 'why' | null;
   openedFromSearch?: boolean;
   filters: Filters;
@@ -65,6 +67,7 @@ export function ItemDetailDrawer({
   metadataLoading = false,
   explanationData = null,
   explanationLoading = false,
+  explanationError = null,
   focusSection = null,
   openedFromSearch = false,
   filters,
@@ -145,6 +148,12 @@ export function ItemDetailDrawer({
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
   const explanations = buildGroundedExplanations(item, { ...filters, domain }, metadata, locale);
+  const formattedServerExplanation =
+    explanationData &&
+    explanationData.item_key === item.item_key &&
+    explanationData.snapshot_id === snapshotId
+      ? formatExplanationResponse(explanationData, locale)
+      : null;
 
   return (
     <div
@@ -368,18 +377,26 @@ export function ItemDetailDrawer({
                 <p className="detail-explanation-note" role="status">
                   {t.detail.explanationLoading}
                 </p>
-              ) : explanationData && explanationData.item_key === item.item_key ? (
+              ) : explanationError === 'stale' ? (
+                <p className="detail-unavailable" role="alert" data-testid="detail-explanation-stale">
+                  {t.detail.explanationStale}
+                </p>
+              ) : explanationError === 'unavailable' ? (
+                <p className="detail-unavailable" role="alert" data-testid="detail-explanation-unavailable">
+                  {t.detail.explanationUnavailable}
+                </p>
+              ) : formattedServerExplanation ? (
                 <>
                   <p className="detail-explanation-note">
-                    {explanationData.personalized
+                    {formattedServerExplanation.personalized
                       ? t.detail.explanationPersonalized
                       : t.detail.explanationNotPersonalized}
                   </p>
                   <ul className="explanation-list" data-testid="detail-explanation-list">
-                    {explanationData.reasons.map((reason, idx) => (
-                      <li key={`${reason.category}-${idx}`} className="explanation-item">
-                        <span className="explanation-label">{reason.label}</span>
-                        <span>{reason.text}</span>
+                    {formattedServerExplanation.lines.map((line) => (
+                      <li key={line.id} className="explanation-item" data-reason-kind={line.kind}>
+                        <span className="explanation-label">{line.label}</span>
+                        <span>{line.text}</span>
                       </li>
                     ))}
                   </ul>

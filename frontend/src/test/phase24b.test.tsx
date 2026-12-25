@@ -74,6 +74,7 @@ describe('Phase 2.4B — Movie Discovery Experience', () => {
           state_version: 1,
           snapshot_id: 'snap-m1',
           filters: { domain: 'movie', themes: [], max_minutes: 120 },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: [
             {
               item_key: 'movie:wikidata:Q900001',

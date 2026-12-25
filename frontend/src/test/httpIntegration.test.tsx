@@ -58,6 +58,7 @@ describe('Prism HTTP-mode integration regressions', () => {
         state_version: 7,
         snapshot_id: 'snap-reload',
         filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 110 },
+        display: { locale: 'zh-CN', policy: 'movie-title-1' },
         items: [
           {
             item_key: 'movie:ext:77',
@@ -358,6 +359,7 @@ describe('Prism HTTP-mode integration regressions', () => {
           state_version: 1,
           snapshot_id: 's-http-1',
           filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: [baseItem],
         });
       }

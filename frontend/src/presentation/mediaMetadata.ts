@@ -56,19 +56,30 @@ const SYNTHETIC_PRESENTATION_METADATA: Readonly<Record<string, MediaPresentation
 };
 
 /**
- * Only permit safe image URLs for future approved metadata adapters.
- * Allows same-origin relative paths ("/...") and https:// URLs only.
+ * Explicit allowlist of approved remote poster hosts.
+ * Empty by default: unapproved remote images MUST NOT load, even over HTTPS.
+ */
+export const APPROVED_POSTER_HOSTS: readonly string[] = [];
+
+/**
+ * Only permit safe same-origin relative image paths ("/...") or explicitly
+ * allowlisted approved HTTPS hosts. Rejects all unapproved remote URLs,
+ * protocol-relative URLs, insecure HTTP, javascript:, and data: URLs.
  */
 export function sanitizePosterUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
     return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? parsed.toString() : null;
+    if (parsed.protocol !== 'https:') return null;
+    if (APPROVED_POSTER_HOSTS.length === 0) return null;
+    return APPROVED_POSTER_HOSTS.includes(parsed.hostname.toLowerCase())
+      ? parsed.toString()
+      : null;
   } catch {
     return null;
   }

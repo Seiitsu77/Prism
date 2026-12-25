@@ -148,6 +148,7 @@ export interface UiDictionary {
     undo: string;
     undone: string;
     lookupErrorNote: string;
+    displayPolicyUnsupported: (policy: string) => string;
     actionPhrases: {
       saved: (title: string) => string;
       liked: (title: string) => string;
@@ -192,6 +193,8 @@ export interface UiDictionary {
     explanationNotPersonalized: string;
     explanationPersonalized: string;
     explanationViewOnlyNotice: string;
+    explanationStale: string;
+    explanationUnavailable: string;
     synopsisHeading: string;
     synopsisUnavailable: string;
     tagsHeading: string;
@@ -345,6 +348,11 @@ export interface UiDictionary {
     unavailableBackend: string;
     errorGeneric: string;
     staleNotice: string;
+    expiredNotice: string;
+    itemUnavailableNotice: string;
+    retryLikeBtn: string;
+    loadMoreBtn: string;
+    loadingMore: string;
     refreshBtn: string;
     likePendingNotice: string;
     likeBtn: string;
@@ -459,6 +467,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       undo: '撤销',
       undone: '已撤销',
       lookupErrorNote: '双语片名查询暂不可用，当前显示原始片名。',
+      displayPolicyUnsupported: (policy) =>
+        `当前服务端返回了前端暂不支持的展示策略（${policy}），已按原顺序保留展示，请刷新或升级前端。`,
       actionPhrases: {
         saved: (t) => `已收藏《${t}》`,
         liked: (t) => `已喜欢《${t}》`,
@@ -503,6 +513,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       explanationNotPersonalized: '以下仅说明当前返回标签与筛选条件，不代表个人偏好画像。',
       explanationPersonalized: '以下理由来自当前快照与你的有效喜欢记录。',
       explanationViewOnlyNotice: '来自搜索结果预览：仅查看详情不会写入喜欢或改动推荐列表。',
+      explanationStale: '当前列表已更新，刚才的推荐理由已过期，请刷新后重新查看。',
+      explanationUnavailable: '该作品当前不可展示或已下架，暂无法读取推荐理由。',
       synopsisHeading: '剧情简介',
       synopsisUnavailable: '暂无获准展示的剧情简介，仅展示当前可用的基础信息。',
       tagsHeading: '类型与主题',
@@ -672,6 +684,11 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       unavailableBackend: '全片库搜索接口待后端上线，当前暂不可用。',
       errorGeneric: '搜索暂时失败，请稍后重试。',
       staleNotice: '页面状态已过期（409），请先刷新当前列表。',
+      expiredNotice: '搜索结果已过期，请重新搜索后再点击喜欢。',
+      itemUnavailableNotice: '该作品当前不可用或已撤下，无法写入喜欢。',
+      retryLikeBtn: '重试喜欢',
+      loadMoreBtn: '加载更多',
+      loadingMore: '正在加载更多…',
       refreshBtn: '刷新列表',
       likePendingNotice: '搜索结果直接喜欢待后端上线（当前仅支持浏览与核对年份/作品键）。',
       likeBtn: '喜欢',
@@ -784,6 +801,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       undo: 'Undo',
       undone: 'Undone',
       lookupErrorNote: 'Bilingual titles are temporarily unavailable. Showing original titles.',
+      displayPolicyUnsupported: (policy) =>
+        `Unsupported server display policy (${policy}). Showing server order as provided without re-fetching.`,
       actionPhrases: {
         saved: (t) => `Saved “${t}”`,
         liked: (t) => `Liked “${t}”`,
@@ -828,6 +847,8 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       explanationNotPersonalized: 'Reflects returned tags and active filters only — not inferred personal taste.',
       explanationPersonalized: 'Derived from the current snapshot and your active likes.',
       explanationViewOnlyNotice: 'Opened from search: viewing details never records a like or alters your recommendations.',
+      explanationStale: 'This list changed — the previous explanation is outdated. Please refresh to view the latest reason.',
+      explanationUnavailable: 'This title is currently unavailable, so its explanation cannot be loaded.',
       synopsisHeading: 'Synopsis',
       synopsisUnavailable: 'No approved synopsis is available yet. Showing verified fields only.',
       tagsHeading: 'Genres & Themes',
@@ -999,6 +1020,11 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       unavailableBackend: 'Full-catalog search awaits backend rollout.',
       errorGeneric: 'Search failed. Please try again.',
       staleNotice: 'Session state is outdated (409). Please refresh the list.',
+      expiredNotice: 'Search results expired. Please search again before liking.',
+      itemUnavailableNotice: 'This title is currently unavailable or withdrawn.',
+      retryLikeBtn: 'Retry like',
+      loadMoreBtn: 'Load more',
+      loadingMore: 'Loading more…',
       refreshBtn: 'Refresh list',
       likePendingNotice: 'Liking directly from search awaits backend support (browse & verify year/key only).',
       likeBtn: 'Like',
