@@ -119,22 +119,17 @@ items = recommend_from(
 
 ## 本地转换
 
-从仓库根目录执行。仅处理自建合成文件或已经逐用途批准的本地输入，复核[数据来源](data_sources.md)。以下是命令模板，示例路径不会自动创建或下载。下列旧来源输出到标准输出，使用 UTF-8。不要把外部结果写入仓库、演示目录或外部日志。
+Phase 4 的通用导入只开放自编输入和已有 Wikidata 转换格式。进入工具前仍需核对[来源和用途许可](data_sources.md)。命令以仓库根目录为准，不下载文件。
 
 ```powershell
 python -m ml.ingest synthetic .\samples.jsonl --snapshot fixture-1
-python -m ml.ingest bangumi .\subject.jsonlines --snapshot approved-archive-1
-python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1
-python -m ml.ingest movielens .\movies.csv --snapshot research-32m
-python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --after 100
-python -m ml.ingest tmdb .\movie-details.jsonl --snapshot approved-details-1 --database
+python -m ml.ingest synthetic .\samples.jsonl --snapshot fixture-1 --after 100
+python -m ml.ingest synthetic .\samples.jsonl --snapshot fixture-1 --database
 ```
 
-- 合成 JSONL 每行一个构造参数对象，例如 `{"item_key":"movie:synthetic:8","title":"光之匣","tags":["谜题"],"minutes":98}`。合成来源限 demo、synthetic、test。仅对原创合成字段启用语义文本。
-- Bangumi 每行一个 Subject。只取整数 type 2。优先 name_cn，缺失时回退 name。tags 与 meta_tags 归入标签，可接受字符串或带 name 的对象。没有读取章节表，不由平台、标签或系列标识猜测集数。日期接受完整日历日期，空值和全零日期视作未知。
-- TMDB 每行一个解包的电影详情对象，优先 title，回退 original_title。适配 runtime、genres、production_companies、belongs_to_collection 等可选字段，不接收搜索分页信封。外部记录不生成语义文本。
-- MovieLens 只读取表头严格为 `movieId,title,genres` 的 UTF-8 CSV。末尾括号年份与片名拆开。输出研究专用 ResearchMovie，带 research_only 标记，不能作为 Media 使用。保持独立目录、访问权限和保留策略，不接入公开 CatalogProvider。
-- 诊断只输出逻辑记录号与问题类别到标准错误。记录号从 1 开始，CSV 不计表头。首次有效键胜出，重复或坏行不覆盖，已知非动画条目跳过。正常退出 0，重复或坏行退出 1，文件、表头、致命 CSV 格式或参数问题退出 2。失败时可能已经流出部分结果，核对后才能发布完整批次。
+- 合成 JSONL 每行一个构造参数对象，例如 `{"item_key":"movie:synthetic:8","title":"光之匣","tags":["谜题"],"minutes":98}`。合成来源限 demo、synthetic、test。仅对原创合成字段启用语义文本。重复 JSON 字段拒绝。
+- 已移除 TMDB 适配器。MovieLens 仅保留封存研究代码。Bangumi 格式限[自编离线诊断](anime_sources.md)，禁止导出到数据库。三者均不能使用通用导入入口。
+- 诊断只输出逻辑记录号与问题类别到标准错误。记录号从 1 开始。首次有效键胜出，重复或坏行不覆盖。正常退出 0，重复或坏行退出 1，文件或参数问题退出 2。失败时可能已经流出部分结果，核对后才能发布完整批次。
 - 增量设计以不可变文件、来源、snapshot、模式版本和最后已确认逻辑记录号为检查点。`--after N` 重扫前 N 条重建去重集合，仅发出后续记录，内存随不同键数增长。调用方应核验文件摘要并原子保存进度。换快照从头读取，以来源和键对比变化，在暂存区处理新增、更新与删除。当前没有持久写入或自动删除。
 
 ## 数据库导出

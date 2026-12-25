@@ -13,7 +13,7 @@ from unittest.mock import patch
 from backend.domains import MODEL_VERSION, recommend, recommend_from
 from backend.domains.media import Media, Provenance
 from backend.domains.ranking import TagSimilarity, match_themes
-from ml.adapters import BangumiArchiveAdapter, MovieLensAdapter, TMDBMovieAdapter
+from ml.adapters import BangumiArchiveAdapter, MovieLensAdapter
 from ml.ingest import ingest
 
 
@@ -23,21 +23,18 @@ class AdapterPipelineTests(unittest.TestCase):
             "id": 8, "type": 2, "name": "棋盘岛", "tags": [{"name": " 心理博弈 "}],
             "meta_tags": ["群像", "心理博弈"],
         }, snapshot="archive-test")
-        self.movie = TMDBMovieAdapter().normalize({
-            "id": 8, "title": "纸风车", "runtime": 90, "genres": [
-                {"id": 5, "name": "悬疑"}, {"id": 2, "name": "Café  noir"},
-            ],
-        }, snapshot="details-test")
+        self.movie = Media(item_key="movie:synthetic:8", title="纸风车", minutes=90,
+                           genres=("悬疑", "Café  noir"), provenance=Provenance("details-test"))
 
     def test_public_pipeline_matches_source_labels_and_keeps_v2_shape(self):
         with patch("backend.domains.CATALOG", (self.anime, self.movie)):
             anime = recommend(filters={"domain": "anime", "themes": ["心理博弈", "悬疑"]},
-                              limit=10, excluded=["movie:tmdb:8"])
+                              limit=10, excluded=["movie:synthetic:8"])
             movies = recommend(filters={"domain": "movie", "themes": ["悬疑"],
                                         "max_minutes": 90}, limit=10, excluded=[])
         self.assertEqual(anime, [{"item_key": "anime:bangumi:8", "title": "棋盘岛",
                                   "score": 0.0, "evidence": ["心理博弈"], "episodes": None}])
-        self.assertEqual(movies, [{"item_key": "movie:tmdb:8", "title": "纸风车",
+        self.assertEqual(movies, [{"item_key": "movie:synthetic:8", "title": "纸风车",
                                    "score": 0.0, "evidence": ["悬疑"], "minutes": 90}])
         self.assertEqual((self.anime.themes, self.anime.genres, self.movie.themes,
                           self.movie.tags), ((), (), (), ()))
@@ -101,9 +98,8 @@ class DatabaseExportTests(unittest.TestCase):
         self.assertEqual(item.creators, ("纸船工作室",))
 
     def test_zero_unknown_and_raw_snapshot(self):
-        item = TMDBMovieAdapter().normalize({
-            "id": 3, "title": "空白环", "runtime": 0, "vote_count": 0,
-        }, snapshot="details-8")
+        item = Media(item_key="movie:synthetic:3", title="空白环", minutes=0, rating_count=0,
+                     provenance=Provenance("details-8"))
         original = item.record()
         row = item.to_database_record()
         self.assertIsNone(row["episodes"])
@@ -122,9 +118,9 @@ class DatabaseExportTests(unittest.TestCase):
     def test_cli_database_mode_is_opt_in(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fixture.jsonl"
-            path.write_text('{"id":7,"title":"纸岛","runtime":0,"vote_count":0}\n',
+            path.write_text('{"item_key":"movie:synthetic:7","title":"纸岛","minutes":0,"rating_count":0}\n',
                             encoding="utf-8")
-            command = [sys.executable, "-S", "-m", "ml.ingest", "tmdb", str(path),
+            command = [sys.executable, "-S", "-m", "ml.ingest", "synthetic", str(path),
                        "--snapshot", "source-1"]
             for flags, expected in (([], 0), (["--database"], None)):
                 proc = subprocess.run(command + flags, capture_output=True, encoding="utf-8",
@@ -148,7 +144,7 @@ class DatabaseExportTests(unittest.TestCase):
             {"movieId": "1", "title": "风", "genres": ""}, snapshot="offline"
         )
         self.assertFalse(hasattr(research, "to_database_record"))
-        with self.assertRaisesRegex(ValueError, "research-only"):
+        with self.assertRaisesRegex(ValueError, "not enabled"):
             ingest(io.StringIO("movieId,title,genres\n1,风,Drama\n"),
                    source="movielens", snapshot="offline", database=True,
                    output=output, errors=io.StringIO())

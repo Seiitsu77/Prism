@@ -1,3 +1,104 @@
+# Phase 4 · 电影证据、片名覆盖与来源隔离
+
+推送前执行 `git fetch origin`，`git rev-list --left-right --count HEAD...origin/feature/recommendation` 为 0 / 0，双方均为 9bbdec6，main 为 738da65。本次只提交 Phase 4，先前的动漫快照、交接和进度增量留在本地。详见[交付和后端接入](phase4.md)与[来源台账](data_sources.md)。
+
+**独立验收**。下方开发工作区的 181 项含上轮本地动漫回归 8 项。仅导出暂存版代码和测试依赖后，pytest 173 项及 1,631 个子测试通过，unittest 173 项通过，两套计数重叠。未重读真实数据。复现命令如下。
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git", "ls-files", "-z", "--", "backend/*.py", "ml/*.py", "ml/*.json",
+                      "app/*.py", "tests/ml/*.py", "tests/ml/fixtures/cases.jsonl",
+                      "contracts/flow.json", "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase4-check-") as folder:
+    root = Path(folder).resolve()
+    run(["git", "checkout-index", "--prefix=" + root.as_posix() + "/", "-z", "--stdin"], input=paths, check=True)
+    suite = sorted(str(p) for p in (root/"tests/ml").glob("test_*.py"))
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    for args in (["pytest", "-q", "-p", "no:cacheprovider", *suite], ["unittest", "discover", "-s", "tests/ml"]):
+        run([sys.executable, "-B", "-m", *args], cwd=root, check=True)
+'@ | .\ml\.venv\Scripts\python.exe -B -
+```
+
+- 冻结原始电影分数和两种排序顺序后，抽出共同的最佳兴趣计算。仅对展示项生成详细证据，保留真正参与排序的参照、正贡献和筛选来源。打分版本及权重不变。展示用年份和时长差上限暂定 5 年、10 分钟，待产品审阅。
+- 本轮单次只读汇总获准。v4 和展示文件摘要、5,000 个唯一键均通过。双语 814、仅中文 186、仅英文 3,726、双缺 274、英文栏含汉字 0。缺英文 460，未授权写入或采集补全。无逐条输出。
+- 移除 TMDB 适配器，限制通用导入源，检查嵌套元数据、关系和外部图片地址。旧 TMDB 成功路径测试改为拒绝测试，原 UTF-8、同 ID 跨域、坏行隔离、断点、零时长及数据库形状改用自编样例。MovieLens 只测封存适配器隔离，Bangumi 仅用于自编诊断。未获取任何真实素材或调用模型。
+- Python 3.13.15。上一轮 171 项。中间回归 172 项通过。最终顶层 pytest 181 项及 1,631 个子测试通过，unittest 181 项通过。标准库专项结构化 16 项中 2 项依赖后端包跳过，其余通过，完整 ML 环境已覆盖两项。片名覆盖 3 项、适配器 9 项全部通过。范围和空白检查通过。无测试失败。
+- 本机 5,000 部自编电影、5 条喜欢，1,000 次单线程重建偏好并解释。1 部 P50/P95 为 0.0122/0.0209 ms，10 部为 0.0696/0.1279 ms。仅计内存解释，不含排序、数据库、权限和网络。未验证线上延迟及质量。
+- 环境异常与上一轮相同。受限 Git 将 pilot_quality 六项误报删除，获准只读复核后均在且无差异。Git 提示 LF 转 CRLF。下载目录未找到同批 Prism-Preview.html，未进行样稿交互或前端验收。
+- **待评审接口**。后端按当前会话和快照核准成员、目录及反馈、语言和许可，批量提供展示作品、有效喜欢和实际模型后缀。建议独立记录 structured-evidence-1，按许可裁剪输出。语言过滤应先于截断和快照。请后端同步封锁独立导入、审批、旧缓存及展示查询中的禁用来源。HTTP 和持久化接口未变。未合并、部署或正式导入。
+
+核对与测试命令如下。真实汇总仅凭本轮单次批准执行，再次运行前需确认授权仍有效。
+
+```powershell
+git status -sb
+git branch --show-current
+git diff --stat
+git diff --cached --stat
+git log -1 --oneline
+git ls-files docs/ml/pilot_quality
+Get-ChildItem -LiteralPath docs/ml/pilot_quality -File | Select-Object Name,Length
+git rev-parse HEAD origin/main origin/feature/recommendation
+git ls-remote --heads origin refs/heads/main refs/heads/feature/recommendation
+$env:PYTHONIOENCODING = 'utf-8'
+python -B -S -c "import sys; sys.path.insert(0,'tests/ml'); import test_structured as t; likes,pool=t.TasteTests.phase4_fixture(); taste=t.StructuredTaste(likes); print([taste.score(m).value for m in pool]); print([[r['item_key'] for r in t.recommend(pool,likes,diversify=d)] for d in (False, True)])"
+python -B -S -m ml.title_coverage --approved-local
+$env:PYTHONIOENCODING = 'utf-8'
+python -B -S -m unittest discover -s tests/ml -p 'test_structured.py'
+python -B -S -m unittest discover -s tests/ml -p 'test_title_coverage.py'
+python -B -S -m unittest discover -s tests/ml -p 'test_adapters.py'
+$env:PYTHONIOENCODING = 'utf-8'
+$py = '.\ml\.venv\Scripts\python.exe'
+$suite = Get-ChildItem tests/ml -File -Filter 'test_*.py'
+& $py -B -m pytest -q -p no:cacheprovider @($suite.FullName)
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& $py -B -m unittest discover -s tests/ml
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git status -sb
+```
+
+合成耗时与最后检查如下。
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+@'
+from timeit import repeat
+from backend.domains.media import Media, Provenance
+from backend.domains.structured import StructuredTaste, recommend_movies
+p = Provenance("synthetic")
+pool = [Media(item_key=f"movie:test:{i}", title=str(i), genres=(str(i%13),),
+              creators=(str(i%109),), minutes=80+i%45, release_year=1960+i%60,
+              provenance=p) for i in range(5000)]
+likes = pool[:5]
+filters = dict(domain="movie", themes=[])
+rows = recommend_movies(catalog=lambda: pool, filters=filters, limit=10, excluded=[], liked=likes)
+by_key = {m.item_key:m for m in pool}
+shown = [by_key[r["item_key"]] for r in rows]
+assert len(shown) == 10
+for n in (1, 10):
+    def explain():
+        return StructuredTaste(likes).explain_shown(shown[:n], filters=filters, version="structured-movie-2")
+    times = sorted(repeat(explain, repeat=1000, number=1))
+    print(n, "P50/P95 ms", round(times[499]*1000, 4), round(times[949]*1000, 4))
+'@ | python -B -S -
+python scripts/check_scope.py
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+git diff --check
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+git diff --cached --check
+git diff --stat
+git diff --cached --stat
+git status -sb
+git branch --show-current
+```
+
 # Phase 3B · Anime V1 首轮离线验证
 
 在 feature/recommendation 从干净工作区快进到共同基线 738da657a932da2b952c1b7aa28caf124d1f25c6。只用自编数据。保留公开推荐、Movie Structured V2、默认目录及 Phase 3A 冻结资产。无依赖或 Python 兼容要求变更。

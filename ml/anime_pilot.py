@@ -10,7 +10,7 @@ from backend.domains.anime import AnimeRanking, GENERIC_FRACTION, STRATEGIES, VE
 from backend.domains.media import Media, clean
 from backend.domains.ranking import features, match_themes
 
-from .adapters import ADAPTERS
+from .adapters import ADAPTERS, BangumiArchiveAdapter
 from .ingest import _rows
 
 SNAPSHOT = "phase3b-synthetic"
@@ -25,7 +25,7 @@ def normalize(rows, source):
     """Subject-level title coverage includes records that cannot become Media."""
     if source not in SOURCES:
         raise ValueError("expected synthetic or bangumi input")
-    adapter = ADAPTERS[source]
+    adapter = BangumiArchiveAdapter() if source == "bangumi" else ADAPTERS[source]
     fields = ("name_cn", "name") if source == "bangumi" else ("title",)
     counts = Counter(rows=0, other_domain=0, malformed=0, missing_title=0)
     items = []

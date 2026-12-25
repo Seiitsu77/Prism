@@ -12,6 +12,35 @@ TEXT_FIELDS = (
     "title", "original_title", "alternative_titles", "themes", "genres", "tags",
     "description",
 )
+_BLOCKED = re.compile(r"tmdb|the[ _-]?movie[ _-]?db|movielens|myanimelist|anime[ _-]?compass"
+                      r"|(?:^|[^a-z])mal(?:[^a-z]|$)", re.I)
+_ASSET = re.compile(r"^(?:poster|image|backdrop|thumbnail)(?:[_-]?(?:url|path))?$", re.I)
+_ADDRESS = re.compile(r"https?://|^//|data:image/", re.I)
+_IMAGE_PATH = re.compile(r"\.(?:jpe?g|png|webp|gif|svg|avif)(?:[?#]|$)", re.I)
+
+
+def check_catalog_text(value: str | None):
+    if value and _ADDRESS.search(value):
+        raise ValueError("external address in catalog text")
+
+
+def check_catalog_metadata(value, *, provenance=False):
+    """Reject disallowed source markers and asset payloads, including nested extras."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if _BLOCKED.search(key) or _ASSET.fullmatch(key):
+                raise ValueError("unsupported catalog metadata")
+            if (provenance and key in {"url", "license"} and isinstance(child, str)
+                    and child.startswith(("http://", "https://"))
+                    and not _BLOCKED.search(child) and not _IMAGE_PATH.search(child)):
+                continue
+            check_catalog_metadata(child)
+    elif isinstance(value, list):
+        for child in value:
+            check_catalog_metadata(child)
+    elif isinstance(value, str):
+        if _BLOCKED.search(value) or _ADDRESS.search(value):
+            raise ValueError("unsupported catalog source or address")
 
 
 def clean(value: str) -> str:
@@ -51,6 +80,7 @@ class Provenance:
 
     def __post_init__(self):
         object.__setattr__(self, "snapshot", required(self.snapshot))
+        check_catalog_metadata(self.snapshot)
         fields = labels(self.semantic_fields)
         if set(fields) - set(TEXT_FIELDS):
             raise ValueError("unsupported semantic field")
@@ -88,8 +118,7 @@ class Media:
 
     def __post_init__(self):
         domain, source, external_id = split_key(self.item_key)
-        if source == "movielens":
-            raise ValueError("research-only source")
+        check_catalog_metadata(source)
         object.__setattr__(self, "domain", domain)
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "external_id", external_id)
@@ -103,8 +132,12 @@ class Media:
         for name in ("alternative_titles", "genres", "themes", "tags", "creators",
                      "studios", "relations", "platforms"):
             object.__setattr__(self, name, labels(getattr(self, name)))
+        for text in (self.title, self.original_title, self.description, self.family_id,
+                     *self.alternative_titles, *self.genres, *self.themes, *self.tags,
+                     *self.creators, *self.studios, *self.platforms):
+            check_catalog_text(text)
         for key in self.relations:
-            split_key(key)
+            check_catalog_metadata(split_key(key)[1])
         for name in ("release_year", "episodes", "minutes", "rating_count"):
             value = getattr(self, name)
             if value is not None and (type(value) is not int or value < 0):
@@ -129,6 +162,7 @@ class Media:
             data = json.loads(self.metadata_json)
             if not isinstance(data, dict):
                 raise ValueError("expected metadata object")
+            check_catalog_metadata(data)
             canonical = json.dumps(data, sort_keys=True, allow_nan=False)
             object.__setattr__(self, "metadata_json", canonical)
         object.__setattr__(self, "semantic_text", build_semantic_text(self))
@@ -138,6 +172,8 @@ class Media:
 
     def to_database_record(self) -> dict:
         """JSON-compatible media_items values, without mutating the source record."""
+        if self.source == "bangumi":
+            raise ValueError("offline anime diagnostics only")
         row = self.record()
         # Neither generated text nor untyped links are media_items columns.
         del row["semantic_text"]

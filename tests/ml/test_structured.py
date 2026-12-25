@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 from importlib.util import find_spec
 from itertools import islice
+from unittest.mock import patch
 
 from backend.domains.media import Media, Provenance
 from backend.domains.ranking import Hit, Score
@@ -23,6 +24,32 @@ def recommend(items, liked=(), *, themes=(), cap=None, excluded=(), **kwargs):
 
 
 class TasteTests(unittest.TestCase):
+    @staticmethod
+    def phase4_fixture():
+        likes = [movie(7, genres=["科幻", "冒险"], creators=["甲"], studios=["乙"],
+                       family_id="s", release_year=2000, minutes=90),
+                 movie(8, genres=["喜剧", "冒险"], release_year=1990)]
+        pool = [movie(1, genres=["科幻"], creators=["甲"], studios=["乙"],
+                      family_id="s", release_year=2002, minutes=95),
+                movie(2, genres=["喜剧"], release_year=1988),
+                movie(3, genres=["冒险"]), movie(4, creators=["甲"]),
+                movie(5, genres=["冒险"]), movie(6)]
+        return likes, pool
+
+    def test_phase4_preserves_v2_scores_and_order(self):
+        likes, pool = self.phase4_fixture()
+        taste = StructuredTaste(likes)
+        # Captured on 9bbdec6 before adding reference attribution.
+        scores = [0.39016666666666666, 0.2442348008385744, 0.21917808219178078,
+                  0.15254237288135594, 0.21917808219178078, 0.0]
+        self.assertEqual([taste.score(m).value for m in pool], scores)
+        for diversify in (False, True):
+            slate = recommend(pool, likes, diversify=diversify)
+            order = [1, 2, 3, 5, 4, 6]
+            self.assertEqual([r["item_key"] for r in slate], [f"movie:test:{i}" for i in order])
+            self.assertEqual([r["score"] for r in slate],
+                             [1 / rank if diversify else scores[i-1] for rank, i in enumerate(order, 1)])
+
     def test_multiple_interests_duplicates_and_support(self):
         a = movie(1, genres=["喜剧"], release_year=1970)
         b = movie(2, genres=["恐怖"], release_year=2020)
@@ -69,6 +96,85 @@ class TasteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recommend_movies(catalog=lambda: (), filters={"domain": "anime", "themes": []},
                              limit=1, excluded=[], liked=[])
+
+
+class EvidenceTests(unittest.TestCase):
+    filters = {"domain": "movie", "themes": []}
+
+    def test_best_reference_and_positive_parts_only(self):
+        a = movie("a", genres=["奇幻"], creators=["甲"], studios=["丙"])
+        b = movie("b", genres=["科幻"], creators=["乙"], studios=["丁"])
+        item = movie("c", genres=["奇幻"], creators=["甲", "乙"], studios=["丁"])
+        taste = StructuredTaste([b, a, a])
+        detail = taste.explain(item)
+        self.assertEqual(detail.reference_key, a.item_key)
+        self.assertEqual(set(detail.positive), {"genres", "repetition", "creators"})
+        self.assertAlmostEqual(sum(detail.positive.values()), detail.relevance)
+        shown = taste.explain_shown([item], filters=self.filters, version="structured-movie-2")
+        pref = shown[item.item_key].preference
+        self.assertEqual((pref.reference_key, pref.genres, pref.creators, pref.studios),
+                         (a.item_key, ("奇幻",), ("甲",), ()))
+        self.assertNotIn("director", pref._fields)
+        # A tie keeps the lexicographically first active key, regardless of recency.
+        twin = replace(a, item_key="movie:test:z")
+        for likes in ([twin, a], [a, twin]):
+            self.assertEqual(StructuredTaste(likes).explain(item).reference_key, a.item_key)
+
+    def test_weak_positive_is_not_a_display_reason(self):
+        taste = StructuredTaste([movie("a", release_year=2000, minutes=100)])
+        near = movie(1, release_year=2005, minutes=110)
+        far = movie(2, release_year=1900, minutes=240)
+        same = movie(3, minutes=100)
+        blank = movie(4)
+        self.assertEqual(set(taste.explain(far).positive), {"year", "minutes"})
+        self.assertIsNone(taste.explain(blank).reference_key)
+        shown = taste.explain_shown([near, far, same, blank], filters=self.filters, version="structured-movie-2")
+        self.assertEqual(shown[near.item_key].preference[-2:], (5, 10))
+        self.assertIsNone(shown[far.item_key].preference)
+        self.assertEqual(shown[same.item_key].preference.minute_gap, 0)
+        self.assertIsNone(shown[blank.item_key].preference)
+        self.assertFalse(shown[blank.item_key].exploration)
+
+    def test_filter_mmr_and_exploration_are_separate(self):
+        liked = movie(1, genres=["喜剧"], studios=["乙"], family_id="s")
+        item = movie(2, genres=["喜剧", "动作"], studios=["乙"], family_id="s", minutes=90, release_year=1992)
+        filters = dict(domain="movie", themes=[" 动作 "], max_minutes=90)
+        taste = StructuredTaste([liked])
+        with patch.object(taste, "explain", wraps=taste.explain) as explain:
+            taste.score(item)
+            explain.assert_not_called()
+            result = taste.explain_shown([item], filters=filters, version="structured-movie-2+mmr-1")
+            explain.assert_called_once_with(item)
+        info = result[item.item_key]
+        self.assertEqual((info.themes, info.max_minutes), (("动作",), 90))
+        self.assertTrue(info.mmr_applied and info.preference.same_family)
+        self.assertEqual(info.preference.studios, ("乙",))
+        self.assertEqual(info.preference.genres, ("喜剧",))
+        cold = StructuredTaste([]).explain_shown([item], filters=filters, version="cold-start-1")[item.item_key]
+        self.assertEqual(cold.exploration.genres, item.genres)
+        self.assertEqual(cold.exploration.decade, 1990)
+        self.assertFalse(cold.mmr_applied)
+        self.assertEqual(cold.themes, ("动作",))
+        self.assertIsNone(cold.preference)
+        for invalid in ([item, item], [liked], [replace(item, minutes=None)], [replace(item, genres=())]):
+            with self.assertRaises(ValueError):
+                taste.explain_shown(invalid, filters=filters, version="structured-movie-2")
+        with self.assertRaises(ValueError):
+            taste.explain_shown([item], filters=filters, version="unknown")
+
+    def test_out_of_pool_like_changes_first_and_undo_removes_reference(self):
+        a, b = movie("a", genres=["科幻"]), movie("b", genres=["喜剧"])
+        pool = [movie(1, genres=["科幻"]), movie(2, genres=["喜剧"]),
+                movie(3, genres=["冒险"], release_year=2000)]
+        initial = recommend(pool)
+        self.assertEqual(initial[0]["item_key"], pool[2].item_key)
+        for liked, target in ((a, pool[0]), (b, pool[1])):
+            rows = recommend(pool, [liked])
+            self.assertEqual(rows[0]["item_key"], target.item_key)
+            self.assertEqual(rows, recommend(pool, [liked, liked]))
+            self.assertEqual(StructuredTaste([liked]).explain(target).reference_key, liked.item_key)
+            self.assertIsNone(StructuredTaste([]).explain(target).reference_key)
+            self.assertEqual(recommend(pool, []), initial)
 
 
 class SlateTests(unittest.TestCase):
