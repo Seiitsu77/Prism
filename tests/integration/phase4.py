@@ -3,7 +3,9 @@
     python -m tests.integration.phase4 load --personalization structured --workers 2 --seconds 20
     python -m tests.integration.phase4 load --mixed ...   Explanations, searches and likes in between
     python -m tests.integration.phase4 cold ...           The first request after a start
-    python -m tests.integration.phase4 flow ...           Likes, repeats, undo and a restart, over real HTTP
+    python -m tests.integration.phase4 flow ...           Likes, explanations, undo and restarts, over real HTTP
+
+`flow` needs a recommendation module that names the film a score rests on, so on a branch with an older one it fails.
 
 Needs PRISM_TEST_DATABASE_URL. Works in a database of its own there, and deletes that one at the end.
 """
@@ -20,7 +22,7 @@ import httpx
 from sqlalchemy import text
 
 from app import synthetic
-from app.catalog.approval import approve
+from app.catalog.approval import approve, withdraw
 from app.catalog.importer import import_records
 from app.catalog.titles import import_titles
 from app.db.connection import make_engine
@@ -31,6 +33,25 @@ FILMS, PEOPLE, PAUSE = 5000, 30, 2
 MOVIES = {"domain": "movie", "themes": []}
 CHINESE = "回声 潮汐 雾港 讯号 群山 长夜 归途 星河 旧城 纸鸢 灯塔 荒原".split()
 ENGLISH = "Echo Tide Harbor Signal Hills Night Return River City Kite Lantern Plain".split()
+
+
+# Two films with one name, from different years, and some that have a genre in common with the later one only.
+CALLED = {"zh-CN": "回声湾", "en": "Echo Bay"}
+EARLIER, LATER, WESTERNS = "movie:wikidata:Q900001", "movie:wikidata:Q900002", [
+    f"movie:wikidata:Q{n}" for n in range(900003, 900007)]
+
+
+def add_editions(url):
+    engine, snapshot = make_engine(url), "phase4-editions"
+    facts = {EARLIER: (2001, "歌舞"), LATER: (2002, "西部"), **{key: (1950, "西部") for key in WESTERNS}}
+    records = [json.dumps({"schema_version": 1, "item_key": key, "title": "自编", "release_year": year, "minutes": 90,
+                           "genres": [genre], "provenance": {"snapshot": snapshot}}) for key, (year, genre) in facts.items()]
+    import_records(engine, records, strict=True, approve="invented")
+    names = [{"item_key": key, "title_zh_cn": CALLED["zh-CN"] if key in (EARLIER, LATER) else f"荒野 {n}",
+              "title_en": CALLED["en"] if key in (EARLIER, LATER) else f"Wilds {n}"} for n, key in enumerate(facts)]
+    import_titles(engine, json.dumps(
+        {"schema_version": 1, "source": "wikidata", "snapshot": snapshot, "items": names}).encode())
+    engine.dispose()
 
 
 def fill(url):
@@ -177,49 +198,97 @@ def keys(state):
     return [item["item_key"] for item in state["items"]]
 
 
+def why(me, state):
+    return me.post("explanations", snapshot_id=state["snapshot_id"], item_key=state["items"][0]["item_key"])
+
+
+def explained(me, state, locale):
+    """The known match: a film of the same genre comes first, because of the edition that was chosen, and says so."""
+    assert state["items"][0]["item_key"] in WESTERNS
+    found = why(me, state)
+    assert found["category"] == "preference", found
+    [reason] = [one for one in found["reasons"] if one["kind"] == "preference"]
+    assert reason["reference"] == {"item_key": LATER, "title": CALLED[locale]}
+    assert {"field": "genres", "values": ["西部"]} in reason["evidence"]
+    return found["reasons"]
+
+
 def flow(url, settings, workers):
-    done = []
+    """Half of the people take their like back before the first restart, and the others after the second."""
+    done, waiting = [], []
+    chinese = {"filters": MOVIES, "limit": 10, "locale": "zh-CN"}
 
     def walk(base, number):
-        me, rng = Person(base), random.Random(number)
-        chinese = {"filters": MOVIES, "limit": 10, "locale": "zh-CN"}
-        wanted = rng.choice(["回声", "echo", "雾港", "City"])
+        me = Person(base)
         first = me.post("recommend", request_id="a", state_version=0, **chinese)
-        found = me.post("search", query=wanted, domain="movie", locale="zh-CN", limit=20)
+        assert why(me, first)["category"] == "exploration"
+        found = me.post("search", query=("回声湾", "Echo Bay")[number % 2], domain="movie", locale="zh-CN", limit=20)
         now = me.session()
         assert (now["items"], now["state_version"], now["feedback"]["active_events"]) == (first["items"], 1, [])
 
-        pick = rng.choice([item for item in found["items"] if item["item_key"] not in keys(first)])["item_key"]
+        assert sorted(item["release_year"] for item in found["items"]) == [2001, 2002]
+        [pick] = [item["item_key"] for item in found["items"] if item["release_year"] == 2002]
+        assert pick == LATER and pick not in keys(first)
         like, answers = {"event_id": "like", "state_version": 1, "action": "like", "item_key": pick}, []
         together(4, lambda _: answers.append(me.send("POST", "feedback", **like, search_id=found["search_id"])))
         assert [answer.status_code for answer in answers] == [200] * 4 and len({answer.text for answer in answers}) == 1
         liked = me.session()
-        assert len(liked["feedback"]["active_events"]) == 1
-        assert (keys(liked) != keys(first)) == (settings["PRISM_PERSONALIZATION"] != "off")
-        for key in keys(liked):
-            for reason in me.post("explanations", snapshot_id=liked["snapshot_id"], item_key=key)["reasons"]:
-                assert reason["kind"] != "preference" or reason["reference"]["item_key"] == pick
+        assert len(liked["feedback"]["active_events"]) == 1 and keys(liked) != keys(first)
+        explained(me, liked, "zh-CN")
 
         english = me.post("recommend", request_id="b", state_version=2, **chinese | {"locale": "en"})
         assert not any("\u4e00" <= sign <= "\u9fff" for item in english["items"] for sign in item["title"])
+        explained(me, english, "en")
+        old = me.send("POST", "explanations", snapshot_id=liked["snapshot_id"], item_key=keys(liked)[0])
+        assert (old.status_code, old.json()["error"]["code"]) == (409, "STALE_STATE")
         late = me.send("POST", "feedback", event_id="late", state_version=2, action="save", item_key=keys(liked)[0],
                        snapshot_id=liked["snapshot_id"])
         assert (late.status_code, late.json()["error"]["code"]) == (409, "STALE_STATE")
 
-        me.post("recommend", request_id="c", state_version=3, **chinese)
-        undone = me.post("feedback", event_id="undo", state_version=4, action="undo", target_event_id="like")
-        assert undone["items"] == first["items"] and me.session()["feedback"]["liked_item_keys"] == []
-        gone = me.send("POST", "explanations", snapshot_id=liked["snapshot_id"], item_key=keys(liked)[0])
-        assert gone.status_code == 409
-        done.append((me, first["items"]))
+        again = me.post("recommend", request_id="c", state_version=3, **chinese)
+        reasons = explained(me, again, "zh-CN")
+        if number % 2:
+            waiting.append((me, first["items"], reasons))
+        else:
+            take_back(me, first["items"])
+            done.append((me, first["items"]))
 
+    def take_back(me, items):
+        undone = me.post("feedback", event_id="undo", state_version=4, action="undo", target_event_id="like")
+        assert undone["items"] == items and me.session()["feedback"]["liked_item_keys"] == []
+        assert why(me, undone)["category"] == "exploration"
+
+    def everybody(work, people):
+        together(len(people), lambda number: work(*people[number]))
+
+    def resume(base, me):
+        me.url = base
+        return me, me.session()
+
+    engine = make_engine(url)
     with Server(url, settings, workers) as server:
         together(12, lambda number: walk(server.url, number))
     with Server(url, settings, workers) as server:
-        for me, items in done:
-            again = Person(server.url, me.cookies).session()
-            assert (again["items"], again["state_version"]) == (items, 5)
-    return {"people": len(done), "passed": True}
+        def still_the_same(me, _, reasons):
+            assert explained(*resume(server.url, me), "zh-CN") == reasons
+
+        def not_any_more(me, *_):
+            me, now = resume(server.url, me)
+            found = why(me, now)
+            assert (found["category"], found["reasons"]) == ("none", [])  # And not the other film of that name.
+
+        everybody(still_the_same, waiting)
+        withdraw(engine, basis="invented", items=[LATER])
+        everybody(not_any_more, waiting)
+        approve(engine, basis="invented", items=[LATER])
+        everybody(still_the_same, waiting)
+    with Server(url, settings, workers) as server:
+        everybody(lambda me, items, _: take_back(resume(server.url, me)[0], items), waiting)
+        for me, items in [*done, *((me, items) for me, items, _ in waiting)]:
+            _, now = resume(server.url, me)
+            assert (now["items"], now["state_version"]) == (items, 5)
+    engine.dispose()
+    return {"people": len(done) + len(waiting), "explained": True, "passed": True}
 
 
 def main():
@@ -234,6 +303,8 @@ def main():
     if not (server := os.environ.get("PRISM_TEST_DATABASE_URL")):
         parser.error("PRISM_TEST_DATABASE_URL is not set")
     settings = {"PRISM_PERSONALIZATION": chosen.personalization}
+    if chosen.what == "flow" and not chosen.personalization.startswith("structured"):
+        parser.error("flow checks what the structured ranking says about itself")
     with temporary_database(server) as database:
         fill(database)
         url = database.render_as_string(hide_password=False)  # For the environment of the server, nothing prints it.
@@ -242,6 +313,7 @@ def main():
         elif chosen.what == "cold":
             found = cold(url, settings)
         else:
+            add_editions(url)
             found = flow(url, settings, chosen.workers)
     print(json.dumps({"what": chosen.what, **settings, "workers": chosen.workers, **found}, indent=2))
 

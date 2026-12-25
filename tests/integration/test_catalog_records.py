@@ -98,11 +98,18 @@ PICTURE, PAGE = "https://pictures.example.invalid/a.jpg", "https://www.wikidata.
         {"more": {"url": PAGE}}, {"more": [[{"a": {"b": PICTURE}}]]}, {"more": {"posterUrl": None}},
         {"more": {"Image": "a"}}, {"more": {"tmdb": 1}}, {"more": "The Movie DB"}, {"more": "from MAL"},
         {"more": "covers/a.WEBP"}, {"more": "data:image/png;base64,AAAA"}, {"more": "https:\\/\\/example.invalid"},
-        {"untyped_relations": ["movie:tmdb:1"]})),
+        {"untyped_relations": ["movie:tmdb:1"]},
+        # What looks like one harmless link, and is something else as well.
+        {"url": "https://example.invalid/%74mdb/1"}, {"url": "https://example.invalid/%2574mdb/1"},
+        {"url": "https://example.invalid/a%2Ejpg"}, {"url": "https://example.invalid/a.jpg/x"},
+        {"url": f"https://example.invalid/?of={PAGE}"}, {"url": "https://somebody@example.invalid/"},
+        {"url": "https://example.invalid\\a"}, {"url": "https:///a"}, {"url": "https://[a"},
+        {PAGE: 1}, {"more": {"//example.invalid/a": 1}}, {"more": [{"data:image/png;base64,AAAA": None}]},
+        {"covers/a.jpg": 1})),
     *(({"metadata_json": more}, "metadata_json") for more in (
-        {"a": PAGE}, {"url": PAGE}, {"thumbnail": "x"}, {"backdrop_path": "/x"}, {"a": [{"source": "anime-compass"}]}, {"a": "b.jpg"})),
+        {"a": PAGE}, {"url": PAGE}, {PAGE: {}}, {"thumbnail": "x"}, {"backdrop_path": "/x"}, {"a": [{"source": "anime-compass"}]}, {"a": "b.jpg"})),
     *(({name: text}, name) for name in ("title", "original_title", "description")
-      for text in (PICTURE, f"见 {PAGE}", "//example.invalid/a", "来自 TMDB", "看 //example.invalid",
+      for text in (PICTURE, f"见 {PAGE}", "//example.invalid/a", "来自 TMDB", "看 //example.invalid", "A // B",
                    "www.example.invalid/a", "/covers/a.jpg")),
     *(({name: ["好", PICTURE]}, name)
       for name in ("alternative_titles", "genres", "themes", "tags", "studios", "platforms", "creators")),
@@ -120,7 +127,7 @@ def test_what_nobody_has_cleared_is_refused_wherever_it_is(changes, where):
 
 @pytest.mark.parametrize("changes", [
     *({"title": title, "original_title": title, "description": title} for title in (
-        "Mal", "Le Mal de pierres", "MAL：起源", ".hack//SIGN", "Fate//Zero", "A // B", "WWW: What a Wonderful World",
+        "Mal", "Le Mal de pierres", "MAL：起源", ".hack//SIGN", "Fate//Zero", "WWW: What a Wonderful World",
         "Image", "Data: 1", "9:30", "海报 Poster", "Malcolm X", "The Movie", "a.k.a. jpg", "S.W.A.T.", "x.com")),
     {"creators": ["Mal Young", {"name": "Mal", "role": "导演"}]}, {"genres": ["image"], "studios": ["Mal"]},
     {"provenance": {"snapshot": "wikidata-1", "retrieved_at": "2027-01-15T03:00:00Z", "url": PAGE, "revision": "12",
@@ -128,6 +135,7 @@ def test_what_nobody_has_cleared_is_refused_wherever_it_is(changes, where):
                     "semantic_fields": [], "source_revision": "wikidata-1", "review": ["P921 Q900601 suicide"],
                     "untyped_relations": []}},
     {"provenance": {"snapshot": "s", "license": "https://creativecommons.org/publicdomain/zero/1.0/"}},
+    {"provenance": {"snapshot": "s", "url": "https://www.wikidata.org/wiki/%E7%81%AF%E5%A1%94_(film)?a=b&c=d//e"}},
     {"provenance": {"snapshot": "s", "url": "http://www.wikidata.org/wiki/Q1?a=b#c", "more": {"else": [1, None, True]}}},
     {"metadata_json": {"animal": "minimal", "normal": 1.5}}, {"item_key": "anime:malta:1"},
 ])

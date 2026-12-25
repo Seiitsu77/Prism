@@ -1,7 +1,7 @@
 """Which liked film a structured score rests on, found out without asking the recommendation module.
 
 Tries each film alone, with what the others contribute left as it is. Too slow for the service, and good enough to
-check the module's own answer, or to stand in for it where the module is still too old to give one.
+check the module's own answer, or to stand in for it where the module is still so old that it has no place for one.
 """
 from collections import namedtuple
 from copy import copy
@@ -9,9 +9,10 @@ from copy import copy
 from backend.domains import structured
 from backend.domains.structured import Explanation, StructuredTaste
 
-from app.personalization.strategies import EVIDENCE, names_its_reference
+from app.personalization.strategies import KNOWN_EVIDENCE
 
-Named = namedtuple("Named", dict.fromkeys((*Explanation._fields, "reference_key")))
+# Not whether its version is known here: a new one has to be met as it is, and not hidden behind this.
+ANSWERS = "reference_key" in Explanation._fields
 
 
 def winner(taste, liked, item, explain=StructuredTaste.explain):
@@ -25,9 +26,10 @@ def winner(taste, liked, item, explain=StructuredTaste.explain):
 
 
 def stand_in(monkeypatch):
-    """Lets an older module answer like the newer one. Does nothing if it does so by itself."""
-    if names_its_reference():
+    """Lets an old module answer like the newer ones. Never touches one that answers by itself."""
+    if ANSWERS:
         return
+    named = namedtuple("Named", (*Explanation._fields, "reference_key"))
     start, explain = StructuredTaste.__init__, StructuredTaste.explain
 
     def remember(self, liked):
@@ -35,6 +37,6 @@ def stand_in(monkeypatch):
         start(self, self.liked)
 
     monkeypatch.setattr(StructuredTaste, "__init__", remember)
-    monkeypatch.setattr(StructuredTaste, "explain", lambda self, item: Named(
+    monkeypatch.setattr(StructuredTaste, "explain", lambda self, item: named(
         *explain(self, item), winner(self, self.liked, item, explain)))
-    monkeypatch.setattr(structured, "EVIDENCE_VERSION", EVIDENCE, raising=False)
+    monkeypatch.setattr(structured, "EVIDENCE_VERSION", KNOWN_EVIDENCE[-1], raising=False)

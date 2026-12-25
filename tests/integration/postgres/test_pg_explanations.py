@@ -10,7 +10,7 @@ from app import synthetic
 from app.catalog.approval import approve, withdraw
 from app.catalog.permissions import decide
 from app.catalog.titles import import_titles, remove_titles
-from app.personalization.strategies import Structured
+from app.personalization.strategies import KNOWN_EVIDENCE, Structured
 from tests.integration.evidence import stand_in
 from tests.integration.postgres.test_pg_display import MOVIES, SNAPSHOT, film
 
@@ -241,7 +241,11 @@ def test_a_list_of_other_settings_gets_no_personal_reason(films, browser):
     assert why(start("structured", api), 2)["category"] == "preference"
 
 
-@pytest.mark.parametrize("version", [None, "structured-evidence-2"])
+# No version will ever be called that. A number that is still free today may be the next real one.
+UNKNOWN = "a-version-that-nobody-has-looked-at"
+
+
+@pytest.mark.parametrize("version", [None, "", UNKNOWN, f"{KNOWN_EVIDENCE[-1]}-{UNKNOWN}"])
 def test_without_the_winner_nothing_is_made_up(films, visit, monkeypatch, version):
     """An older recommendation module does not name it, and what a newer one means nobody has looked at."""
     api = fan(visit)
@@ -255,11 +259,79 @@ def test_without_the_winner_nothing_is_made_up(films, visit, monkeypatch, versio
 
 
 def test_the_start_says_if_reasons_will_be_missing(films, browser, monkeypatch, caplog):
-    for version, expected in (("structured-evidence-1", 0), (None, 1)):
+    assert KNOWN_EVIDENCE == ("structured-evidence-1", "structured-evidence-2")
+    for version, expected in (*((known, 0) for known in KNOWN_EVIDENCE), (None, 1), ("", 1), (UNKNOWN, 1)):
         monkeypatch.setattr(structured, "EVIDENCE_VERSION", version)
         caplog.clear()
         with browser(films.boot(settings={"personalization": "structured"})).http:
             assert caplog.text.count("explanations give no personal reason") == expected
+
+
+# Two films with one name, from different years and of different genres, among others that share a genre with one of them.
+EARLIER, LATER = 31, 32
+SAME_GENRE = range(33, 39)
+EDITIONS = {EARLIER: (2001, "喜剧"), LATER: (2002, "科幻"), **{n: (1950 + n, "科幻") for n in SAME_GENRE},
+            **{n: (1950 + n, ("喜剧", "剧情")[n % 2]) for n in range(39, 49)}}
+
+
+@pytest.fixture
+def editions(shop):
+    called = {n: ("回声湾", "Echo Bay") if n in (EARLIER, LATER) else (f"轨道{n}", f"Orbit {n}") for n in EDITIONS}
+    shop.publish(*(film(n, title=f"目录名{n}", release_year=year, genres=[genre], minutes=60 + n)
+                   for n, (year, genre) in EDITIONS.items()))
+    import_titles(shop.engine, json.dumps({
+        "schema_version": 1, "source": "wikidata", "snapshot": SNAPSHOT,
+        "items": [{"item_key": key(n), "title_zh_cn": zh, "title_en": en} for n, (zh, en) in called.items()]}).encode())
+    return shop
+
+
+@pytest.mark.parametrize("name", ["structured", "structured_mmr"])
+def test_a_known_match_is_explained_by_the_edition_that_was_chosen(editions, browser, helpers, name):
+    """All the way from a search to a restart. An empty answer is a failure here, however correct its form is."""
+    def visit(earlier=None):
+        return browser(editions.boot(settings={"personalization": name}), earlier)
+
+    def top(api):
+        return int(api.state["items"][0]["item_key"].rpartition("Q")[2])
+
+    def explained(api, title):
+        assert top(api) in SAME_GENRE
+        body = why(api, top(api))
+        assert body["category"] == "preference"
+        [reason] = [one for one in body["reasons"] if one["kind"] == "preference"]
+        reference, evidence = because(reason)
+        assert reference == {"item_key": key(LATER), "title": title}
+        assert dict(evidence)["genres"] == ["科幻"]
+        return body
+
+    api = visit()
+    api.recommend(MOVIES, limit=3, locale="en")
+    first = api.state["items"]
+    assert why(api, top(api))["category"] == "exploration"
+    page = api.http.post("/api/v2/search", json={"query": "Echo Bay", "domain": "movie", "locale": "en", "limit": 10}).json()
+    [chosen] = [item for item in page["items"] if item["release_year"] == 2002]
+    assert len(page["items"]) == 2 and chosen["item_key"] == key(LATER)
+    assert key(LATER) not in [item["item_key"] for item in first]
+    assert api.post("feedback", {"event_id": "liked", "state_version": api.state["state_version"], "action": "like",
+                                 "item_key": chosen["item_key"], "search_id": page["search_id"]}).status_code == 200
+    assert api.state["items"] != first
+    english, before = explained(api, "Echo Bay"), api.state["snapshot_id"]
+
+    api.recommend(MOVIES, limit=3, locale="zh-CN")
+    chinese = explained(api, "回声湾")
+    assert english != chinese
+    assert helpers.error_code(explain(api, top(api), snapshot_id=before)) == (409, "STALE_STATE")
+
+    api = visit(api)  # Another process, which knows nothing but the database.
+    assert explained(api, "回声湾") == chinese
+    withdraw(editions.engine, basis="b", items=[key(LATER)])
+    assert why(api, top(api)) == {"category": "none", "reasons": []}  # And not the other film of that name.
+    approve(editions.engine, basis="b", items=[key(LATER)])
+    assert explained(api, "回声湾") == chinese
+
+    api.recommend(MOVIES, limit=3, locale="en")
+    assert api.undo("liked").status_code == 200
+    assert api.state["items"] == first and why(api, top(api))["category"] == "exploration"
 
 
 class Louder(Structured):

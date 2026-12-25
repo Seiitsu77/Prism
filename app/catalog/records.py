@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from math import isfinite
 from typing import Annotated, Any, Generic, Literal, TypeVar
+from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     AwareDatetime,
@@ -35,8 +36,7 @@ _NOT_USED_IN_TEXT = re.compile("tmdb|themoviedb", re.IGNORECASE)
 _TEXTS = frozenset({"title", "original_title", "alternative_titles", "description", "genres", "themes", "tags",
                     "creators", "studios", "platforms"})
 # Pictures need a permission of their own, which nobody has given. An address may lead to one, whatever it looks like.
-_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*:[\\/]{2}|%3a%2f%2f|^\s*//|\s//[\w-]+\.|\bdata:[a-z]+/|\bwww\.\S+/",
-                      re.IGNORECASE)
+_ADDRESS = re.compile(r"[a-z][a-z0-9+.-]*:[\\/]{2}|%3a%2f%2f|(?<!\S)//|\bdata:[a-z]+/|\bwww\.\S+/", re.IGNORECASE)
 _PICTURE = re.compile(r"\.(jpe?g|png|webp|gif|svg|avif|bmp|tiff?|heic|ico)(?![a-z0-9])", re.IGNORECASE)
 _PICTURE_IN_TEXT = re.compile(r"/\S*" + _PICTURE.pattern, re.IGNORECASE)
 _PICTURE_FIELD = re.compile(r"(poster|backdrop|image|img|thumb(nail)?|cover|photo|profile|logo|still|banner)s?"
@@ -212,30 +212,46 @@ def not_a_name(text: str) -> str | None:
 
 
 def _is_link(value: Any) -> bool:
-    return isinstance(value, str) and bool(re.fullmatch(r"https?://\S+", value)) and not (
-        _NOT_USED.search(value) or _PICTURE.search(value))
+    """A single web address that leads to no picture, to no source that is not used, and to no other address."""
+    if not isinstance(value, str) or not re.fullmatch(r"https?://\S+", value):
+        return False
+    plain = value
+    while (decoded := unquote(plain)) != plain:  # Each time it gets shorter.
+        plain = decoded
+    try:
+        parts = urlsplit(value)
+        if not parts.hostname or parts.username is not None:
+            return False
+    except ValueError:
+        return False
+    behind_the_host = re.sub(r"^https?://[^/?#]*[/?#]?", "", plain)
+    return not ("\\" in plain or _NOT_USED.search(plain) or _PICTURE.search(plain) or _ADDRESS.search(behind_the_host))
 
 
 def _look_into(value: Any, is_text: bool) -> str | None:
     names, picture = (_NOT_USED_IN_TEXT, _PICTURE_IN_TEXT) if is_text else (_NOT_USED, _PICTURE)
+
+    def problem(text: str, names: re.Pattern[str], picture: re.Pattern[str]) -> str | None:
+        if names.search(text):
+            return "a source that is not used"
+        if _ADDRESS.search(text):
+            return "an address where none belongs"
+        return "a picture" if picture.search(text) else None
+
     pending = [value]
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
-            if any(_PICTURE_FIELD.fullmatch(key) for key in value):
-                return "a field for a picture"
-            if any(_NOT_USED.search(key) for key in value):
-                return "a source that is not used"
+            for key in value:  # Nobody reads these, so they have to be as clean as the names of sources.
+                if _PICTURE_FIELD.fullmatch(key):
+                    return "a field for a picture"
+                if found := problem(key, _NOT_USED, _PICTURE):
+                    return found
             pending += value.values()
         elif isinstance(value, list):
             pending += value
-        elif isinstance(value, str):
-            if names.search(value):
-                return "a source that is not used"
-            if _ADDRESS.search(value):
-                return "an address where none belongs"
-            if picture.search(value):
-                return "a picture"
+        elif isinstance(value, str) and (found := problem(value, names, picture)):
+            return found
     return None
 
 

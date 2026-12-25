@@ -191,13 +191,14 @@ class Structured:
 # Every two films are some years and minutes apart, and that always adds a little. It is only worth mentioning
 # next to something else, and if they really are close.
 NEAR_YEARS, NEAR_MINUTES = 3, 10
-# What the recommendation module says about its own scores, in the version that this was written for. Since that one
-# it names the film that a score rests on.
-EVIDENCE = "structured-evidence-1"
+# What the recommendation module can say about its own scores. In all of these versions explain() names the film that
+# a score rests on, and splits the score in the way that _closest expects. A new version is only added here after
+# somebody has compared the two again, which tests/agent/test_structured_strategy.py helps with.
+KNOWN_EVIDENCE = ("structured-evidence-1", "structured-evidence-2")
 
 
 def names_its_reference() -> bool:
-    return getattr(structured, "EVIDENCE_VERSION", None) == EVIDENCE
+    return getattr(structured, "EVIDENCE_VERSION", None) in KNOWN_EVIDENCE
 
 
 def _closest(taste: StructuredTaste, liked: Sequence[Media], item: Media) -> Because | None:
