@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from datetime import datetime
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
-from app.session import Answer, FeedbackEvent, SessionState, Snapshot
+from app.session import Answer, FeedbackEvent, Search, SessionState, Snapshot
 
 
 @dataclass(frozen=True)
@@ -22,8 +24,11 @@ class RequestKey:
 
     @classmethod
     def of(cls, kind: Literal["request", "event"], id: str, request: BaseModel) -> RequestKey:
+        body = request.model_dump(mode="json")
+        if body.get("locale", "") is None:
+            del body["locale"]  # A request without it is the same as before there was such a field.
         # Hashed, so that stores never keep what the user typed.
-        content = json.dumps([type(request).__name__, request.model_dump(mode="json")], sort_keys=True)
+        content = json.dumps([type(request).__name__, body], sort_keys=True)
         return cls(kind, id, hashlib.sha256(content.encode()).hexdigest())
 
 
@@ -34,6 +39,7 @@ class Loaded:
     state: SessionState
     original: Answer | None = None  # The first answer, if this request was handled before.
     seen: Snapshot | None = None  # The snapshot asked for, if this session has it.
+    search: Search | None = None  # The same for a search. It may have expired.
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,9 @@ class Write:
     state: SessionState
     event: FeedbackEvent | None
     answer: Answer
+    # Looks once more whether this may be written, and raises if not. Called after all other checks. A store in the
+    # database of the catalogue passes its connection, so that nothing can change between that look and the commit.
+    still: Callable[[Any | None], None] | None = None
 
 
 class SessionStore(Protocol):
@@ -53,8 +62,8 @@ class SessionStore(Protocol):
     def create(self) -> str:
         """Start an empty session and return its token."""
 
-    def load(self, token: str | None, key: RequestKey | None = None,
-             snapshot_id: str | None = None) -> Loaded | None:
+    def load(self, token: str | None, key: RequestKey | None = None, snapshot_id: str | None = None,
+             search_id: str | None = None) -> Loaded | None:
         """None if the token is missing, unknown or expired.
 
         Raises IdempotencyConflict if `key` was used for something else.
@@ -66,6 +75,13 @@ class SessionStore(Protocol):
         Without a token this starts a session. If another copy of the request got there first, its
         answer is returned instead. Raises StaleState if the session has moved on since `load`, and
         IdempotencyConflict as `load` does.
+        """
+
+    def remember(self, token: str | None, search: Search, now: datetime) -> str:
+        """Store what a search found and return the token. An unknown one is replaced by that of a new session.
+
+        The session itself does not change. Its searches that ended before `now` may be forgotten, except for
+        those that a like refers to.
         """
 
     def history(self, token: str) -> list[FeedbackEvent]:

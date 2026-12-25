@@ -44,7 +44,7 @@ _IN_USE = """
     ), imported AS (SELECT source, count(*) AS imported FROM media_items GROUP BY 1
     ), vectors AS (SELECT split_part(item_key, ':', 2) AS source, count(*) AS vectors FROM media_embeddings GROUP BY 1
     ), presentations AS (SELECT source, count(*) AS presentations FROM media_presentations GROUP BY 1
-    ), titles AS (SELECT source, count(*) AS titles FROM localized_titles GROUP BY 1
+    ), titles AS (SELECT source, count(DISTINCT item_key) AS titles FROM localized_titles GROUP BY 1
     )
     SELECT source, coalesce(imported, 0) AS imported, coalesce(served, 0) AS served, coalesce(semantic, 0) AS semantic,
            coalesce(exportable, 0) AS exportable, coalesce(vectors, 0) AS vectors,

@@ -9,19 +9,21 @@ import json
 import logging
 from collections.abc import Iterator
 from functools import partial
+from math import isclose
 from typing import Any
 
-from backend.domains import recommend_from
+from backend.domains import MODEL_VERSION, recommend_from
 from backend.domains.ranking import Hit, RerankingStrategy
 
 from app.catalog.semantic import Approximate, Neighbours, SemanticRetrieval
-from app.catalog.serving import Candidates, PostgresCatalog
+from app.catalog.serving import Candidates, Known, PostgresCatalog
 from app.db.embeddings import EmbeddingSpace
 from app.engine.adapter import Ranking
+from app.explanations import reason
 from app.personalization.profile import DomainTaste, TasteProfile
 from app.personalization.strategies import Context, Labels, Strategy, check
-from app.schemas import LIMIT_FIELD
-from app.session import Signals
+from app.schemas import LIMIT_FIELD, Locale
+from app.session import Signals, Snapshot
 from app.telemetry import note, timed
 
 logger = logging.getLogger("prism.personalization")
@@ -54,13 +56,14 @@ class PersonalizedEngine:
                            "--help", self._space.model, self._space.version)
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals,
-                 avoided: tuple[str, ...] = (), revision: int | None = None) -> Ranking:
-        """`revision` ranks an earlier state of the catalogue, to compute a past list again."""
+                 avoided: tuple[str, ...] = (), locale: Locale | None = None, revision: int | None = None,
+                 title_revision: int | None = None) -> Ranking:
+        """The revisions rank an earlier state of the catalogue and its names, to compute a past list again."""
         domain = filters["domain"]
         with timed("catalog_ms"):
             found = self._catalog.candidates(
                 domain, themes=filters["themes"], maximum=filters.get(LIMIT_FIELD[domain]), excluded=excluded,
-                avoided=avoided, revision=revision, named=signals.liked)
+                avoided=avoided, revision=revision, named=signals.liked, locale=locale, title_revision=title_revision)
         note(candidates=len(found.items))
         with timed("profile_ms"):
             profile = TasteProfile.build(signals, found.named)
@@ -92,7 +95,41 @@ class PersonalizedEngine:
         as_meant = basis == (plan and plan.meant or self._strategy.name)
         note(strategy=basis or "prior",
              fallback=None if as_meant else self._why_not(basis, signals, profile, taste, near))
-        return Ranking(items, found.revision, variant)
+        return Ranking(found.titled(items), found.revision, variant, found.display)
+
+    def reasons(self, shown: Snapshot, item_key: str, signals: Signals, known: Known) -> list[dict[str, Any]]:
+        """Why this item is on this list, as far as this strategy had a part in it. `known` are the same records.
+
+        Nothing is said if the strategy no longer has the version that made the list, or if the score comes out differently.
+        """
+        base, _, version = (shown.identity.model_version or "").partition("+")
+        basis = next((name for name, one in self._strategy.versions.items() if one == version), None)
+        media, item = known.records.get(item_key), next(item for item in shown.items if item.item_key == item_key)
+        if not basis or not media or base != MODEL_VERSION:
+            return []
+        if basis == "cold_start":
+            decade = [("decade", [media.release_year // 10 * 10])] if media.release_year else []
+            return [reason("exploration", *([("genres", media.genres)] if media.genres else []), *decade)]
+        liked = tuple(known.records[key] for key in signals.liked if key in known.records)
+        profile = TasteProfile.build(signals, liked)
+        plan = self._strategy.plan(Context(media.domain, shown.filters.to_wire(), profile, profile.within(media.domain),
+                                           liked, (media,)))
+        if not plan or not plan.because:
+            return []
+        value = plan.score(media).value
+        if not plan.rescored and not isclose(value, item.score, abs_tol=1e-9):
+            return []
+        found, reasons = plan.because(media), []
+        if found and found.liked.item_key in known.shown:
+            title = known.shown[found.liked.item_key]
+            reasons.append(reason("preference", *found.evidence, reference=title and {
+                "item_key": found.liked.item_key, "title": title}))
+        if plan.rescored:
+            later = shown.items[shown.items.index(item) + 1:]
+            if any(plan.score(known.records[other.item_key]).value > value for other in later
+                   if other.item_key in known.records):
+                reasons.append(reason("diversity"))  # Something that is closer to the likes had to stand back.
+        return reasons
 
     def _neighbours(self, taste: DomainTaste, filters: dict[str, Any], excluded: list[str],
                     avoided: tuple[str, ...], found: Candidates, revision: int | None) -> Neighbours:

@@ -1,14 +1,126 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-24，分支 `feature/agent-backend`。
+更新于 2026-12-25，分支 `feature/agent-backend`。
 
 Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)和[首批 5,000 部](catalog-5000-plan.md#取数结果)。真实数据只在本机，没有提交到仓库，只在临时数据库里[演练过一次导入](#用真实的-5000-部演练)。[导入方案](wikidata-import-plan.md)已写好并演练过，正式导入尚未执行。
 
-对话助手能听懂首批的 13 个电影类型，也能[排除类型](movie-genres.md)，例如“不要恐怖片”。接口和动漫的行为没有变化。**升级要先执行迁移 `0007`。**
+对话助手能听懂首批的 13 个电影类型，也能[排除类型](movie-genres.md)，例如“不要恐怖片”。接口和动漫的行为没有变化。**升级要先执行迁移 `0008`，否则服务拒绝启动。**
 
 **以上内容已于 2026-12-23 合并到 `main`（`4270ee5`）**，推荐模块的 Wikidata 转换程序、签核过的词表和前端的 13 个电影类型也都在里面。没有部署。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 4：展示语言、片名搜索、搜索喜欢、推荐解释
+
+基线 `771f2ec`，与[启动时读入目录](#启动时读入目录)一起提交。接口见 [phase4-api-proposal.md](phase4-api-proposal.md)，规则与升级见 [display-language.md](display-language.md)。**没有合并和部署。** `contracts/`、`backend/`、`ml/`、前端、部署设置、依赖和默认设置都没有改动。
+
+**启动前必须先升级数据库到 `0008`**，更早的版本（包括以前能启动的 `0006`）都会拒绝启动。
+
+- **按语言筛选**：`/recommend` 和 `/chat` 可带 `locale`。没有可展示片名的电影在取前几名之前就去掉，由后面的合格作品补上。对话、按键、撤销和重排用同一套规则。不带 `locale` 的请求与以前相同，请求指纹也不变，升级前的请求仍能安全重发。
+- **片名有版本**：每份列表记录语言、规则和片名版本，可以重算。删除一个来源的片名会连旧版本一起删，撤回优先。
+- **片名搜索** `POST /api/v2/search`：中英文名都能匹配，不改变会话，不记录搜索词。
+- **来自搜索的喜欢**：`search_id` 代替 `snapshot_id`，仍走 `PrismService._once`。提交前再核对一次，并锁住相关记录。没有借用推荐快照，事件表有自己的外键。
+- **推荐解释** `POST /api/v2/explanations`：用快照记录的版本重新算一次，对不上就不说。不写入，不问模型。
+- **先确认再应用**：“今天有点累”只得到一个建议，下一条消息明确同意才执行。三种解析模式相同，默认仍是 `rules`。追问的文字也改得更口语，契约里的固定回复没有动。
+- **来源隔离**：没有登记过许可的来源（测试用 `tmdb`）在导入、展示资料和片名三处都被拒绝。记录里没有图片字段，响应里没有网址，请求期间不连接本机以外的地址。
+- **减少停顿**：启动后不再让垃圾回收反复扫描内存里的目录。单人连续请求的 P95 由约 112 毫秒降到约 66 毫秒。
+
+### 先失败的回归
+
+新的 `test_pg_display.py` 先在旧代码上运行：A 仅中文、B 双语、C 双缺、D 仅英文，四种策略加两种存储共 10 项，**全部失败**（请求里的 `locale` 返回 422）。实现后通过，再补充了其余情况。
+
+### 性能
+
+自编的 5,000 部电影，约 95% 有英文名、85% 有中文名。30 个会话，每次响应后等 2 秒，每人喜欢 0、1 或 5 部，中英文各半。同一台机器，单位毫秒，P50 / P95 / P99：
+
+| `structured`，只有推荐请求 | 第 1 轮 | 第 2 轮 | 第 3 轮 |
+|---|---|---|---|
+| 改动前，1 个进程 | 310 / **839** / 963 | 373 / **797** / 933 | 618 / **999** / 1,115 |
+| 现在，1 个进程 | 186 / **469** / 722 | 373 / **722** / 828 | 298 / **612** / 802 |
+| 现在，2 个进程 | 102 / 155 / 182 | 116 / 223 / 294 | 109 / 162 / 171，[另有 13 次超时](#windows-上的多进程) |
+
+**`structured` 用 1 个进程达不到 P95 ≤ 300 毫秒，改动前也达不到。用 2 个进程，得到回应的请求达到，但 Windows 上的多进程会[偶尔卡住](#windows-上的多进程)，所以不能算通过。** 默认的 `off` 用 1 个进程达到。 一次请求约 55 毫秒，其中约 36 毫秒是推荐模块对 5,000 部逐一打分，1 个进程在这个负载下已接近满载。
+
+推荐、解释、搜索、喜欢轮流进行时：
+
+| | `off`，1 个进程 | `structured`，1 个进程 | `structured`，2 个进程 |
+|---|---|---|---|
+| 推荐 | 31 / 82 / 105 | 266 / **1,083** / 1,232 | 79 / 152 / 159 |
+| 解释 | 12 / 35 / 43 | 20 / 320 / 418 | 12 / 23 / 57 |
+| 搜索 | 20 / 46 / 48 | 28 / 292 / 337 | 18 / 27 / 42 |
+| 来自搜索的喜欢 | 37 / 91 / 126 | 346 / **1,526** / 1,625 | 93 / 210 / 274 |
+
+- **错误率**：1 个进程共约 2,800 次请求，1 次连接错误。原因是脚本在等其他人到齐时让连接空闲了约 5 秒，正好碰上 uvicorn 默认的断开时间。单独验证过：空闲 4.97 到 5.03 秒的 300 个连接有 11 个出错，空闲 2 到 3.5 秒的 300 个没有。反向代理要按这个时间设置。2 个进程共约 1,670 次请求，13 次超时，见下。
+- **冷启动**：各重启 5 次，第 1 次请求 `off` 69（最慢 72），`structured` 80（最慢 86）。
+- **多进程**：2 个进程、12 人同时，每个请求都新开连接，走完搜索、喜欢、解释、换语言、撤销。同一个喜欢同时发 4 次只有一条事件，撤销后恢复原列表，重启后结果不变。
+
+复现（数据库见[测试的准备](database.md#测试)，工具自己建临时库，测完删除，每条不到 1 分钟，不要同时运行）：
+
+```powershell
+app\.venv\Scripts\python -m tests.integration.phase4 load --personalization structured --workers 1 --seconds 20
+app\.venv\Scripts\python -m tests.integration.phase4 load --personalization structured --workers 2 --seconds 30 --mixed
+app\.venv\Scripts\python -m tests.integration.phase4 cold --personalization structured
+app\.venv\Scripts\python -m tests.integration.phase4 flow --personalization structured --workers 2
+```
+
+### Windows 上的多进程
+
+一次 2 个进程的测量中，30 人里有 13 人等了 60 秒没有回应。**原因已查明，与 Prism 的代码无关**：Windows 上 `uvicorn --workers 2` 的两个进程会抢同一个新连接，没抢到的停在 `accept()` 里。十行的空程序也能重现，1 个进程时没有。这也是以前几次[原因不明的超时](real-catalog-validation.md#没有查明的问题)最可能的原因。
+
+**在 Windows 上只用 1 个进程。** Linux 上没有验证。前端的请求（`frontend/src/api/client.ts`）没有超时，遇到这种情况会一直等，请前端负责人补上。
+
+### 测试
+
+Python 3.13，真实的 PostgreSQL 16，全部通过，没有跳过：
+
+| 测试 | 通过 |
+|---|---|
+| 单元测试 `tests/agent` | 2,061 |
+| `tests/api`，12 种存储、目录、个性化和解析设置各一遍 | 每遍 372 |
+| 数据库专项 `tests/integration/postgres` | 832 |
+| 其余集成测试 | 582 |
+| Wikidata 取数命令 | 530 |
+
+- `git diff --check` 和 `python scripts/check_scope.py` 通过。原来的 20 个主题边界测试没有改动，也通过。
+- **逐处改坏**关键的 25 处（语言筛选、许可、提交前核对、有效期、跨会话、搜索游标、解释的版本与分数、建议的失效、日志等），都有测试发现。起初有 1 处发现不了（解释时不比较分数），已补测试。另有 1 处检查是多余的，已删除。
+- 新增的测试：`test_pg_display.py`（语言筛选与片名版本）、`test_pg_search.py`（搜索与来自搜索的喜欢）、`test_pg_explanations.py`、`test_pg_sources.py`（未登记的来源与外部地址）、`tests/agent/test_offers.py`、`tests/api/test_offers.py`、`tests/api/test_phase4_requests.py`（旧请求的指纹不变）。
+
+```powershell
+app\.venv\Scripts\python -m pytest tests\agent tests\api tests\integration
+```
+
+### 没有验证
+
+- 与真实前端的浏览器联调。前端还没有接入这些接口。
+- 真实的 5,000 部片名。这次只用了自编数据，没有碰本机正在使用的数据库。
+- Linux，以及 Python 3.10 的实际运行（只检查了语法）。
+
+### 待评审
+
+[接口提案的问题](phase4-api-proposal.md#请评审的问题)，其中需要项目负责人决定的是搜索的限流额度，以及英文界面是否先隐藏动漫。
+
+**请推荐模块处理**：`StructuredTaste.explain` 没有说是哪一部喜欢得分最高，后端现在逐部重算来找出它。如果它能直接返回，可以去掉这一步。每次请求对全部电影打分约 36 毫秒，是单进程不达标的主要原因。
+
+## 启动时读入目录
+
+使用数据库目录时，服务启动时先把两个频道审核过的作品读进内存，读完才接受请求。以前由重启后的第 1 个用户等待。**接口、契约、排序、默认设置和数据库都没有改动，自带的目录不受影响。** 没有合并和部署。
+
+- **只提前读入，不决定推荐什么。** 每次请求仍由 PostgreSQL 决定哪些作品入选，所以启动后新上架的在下一次请求出现，撤下的立即消失。
+- **读不出来时照常启动**，记一条警告，只写频道和错误类型，由需要这些作品的请求再读。一个频道的记录有问题，不会让另一个频道也停掉。数据库连不上或表结构不符时仍然拒绝启动。
+- 代码是 `PostgresCatalog.preload`，在 `app/main.py` 的 `lifespan` 里调用。
+
+真实的 5,000 部电影，独立的临时数据库，用后已删除。用 `app/load_test.py` 的 `cold_start` 各重启 5 次，取中位数，括号里是最慢的一次，单位毫秒：
+
+| `PRISM_PERSONALIZATION` | 第 1 次请求，以前 | 第 1 次请求，现在 | 之后，以前 / 现在 |
+|---|---|---|---|
+| `off` | 303（342） | 47（47） | 16 / 13 |
+| `structured` | 336（412） | 59（66） | 34 / 28 |
+
+- 同一台机器、同一天先后测的，所以“以前”比[上次的 464 毫秒](real-catalog-validation.md#冷启动)低。
+- 启动因此多花 0.22 到 0.30 秒，这是单独计时读入目录的结果。
+- **没有测**：改动后 50,000 部时的启动时间，Linux，多个进程同时启动。
+
+**测试结果**（Python 3.13.15，真实 PostgreSQL 16，没有跳过）：`tests/agent` 1973，`tests/api` 12 种设置各 332，`tests/integration/postgres` 587（新增 6），其余集成测试 582，Wikidata 取数命令 530。Python 3.10 只检查了语法。把新代码改坏 4 处，测试都能发现。
 
 ## Phase 3B 补丁 · 聊天追加第 21 个主题
 
@@ -575,10 +687,12 @@ HTTP 路由 main.py
 | `app/personalization/` | Phase 2.3C 新增：偏好画像 `profile.py`、打分策略 `scoring.py`、引擎 `engine.py`。Phase 2.5A 新增 `strategies.py`（可更换的排序策略）和 `replay.py`（重算以前的列表） |
 | `app/personalization_validation.py` | Phase 2.5A 新增：检查并比较排序策略，输出 JSON |
 | `app/benchmark.py`、`app/retrieval_benchmark.py`、`app/personalization_benchmark.py` | 可重复的本地性能基准：推荐、语义检索、个性化 |
+| `tests/integration/phase4.py` | Phase 4 新增：测量新接口，并用两个进程走完全流程，见[性能](#性能) |
 | `app/load_test.py`、`app/persona_evaluation.py` | Phase 2.3D 新增：对真实服务进程的压力测试，用合成用户评估个性化行为 |
 | `app/synthetic.py` | 自编的目录、向量和查询，供测试、基准和演示使用。也能读取导出的文本，代替编码程序。Phase 2.3C 增加 300 部按类型命名的演示作品，Phase 2.5A 增加形状照真实目录的自编电影 |
 | `app/db/` | 连接、表定义、向量存取与索引、数据库命令、测试用临时库 |
-| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0007` |
+| `app/migrations/`、`app/alembic.ini` | Alembic 迁移 `0001` 至 `0008` |
+| `app/catalog/display.py`、`app/catalog/search.py`、`app/explanations.py`、`app/agent/offers.py` | Phase 4 新增：展示语言的规则、片名搜索、推荐解释、先确认再应用的建议 |
 | `app/infra/` | 本地 Docker Compose、配置示例、自编的演示目录 |
 | `app/agent/` | 意图定义、规则解析器、工具、编排、回复模板。Phase 1.1 新增 `mood.py`（语气判断）和 `lexicon.py`（词表），重写 `rules.py`。Phase 2.4D 新增 `genres.py`（电影类型、同义词和排除的说法）。Phase 3A 新增 `checks.py` 和 `doubt.py`（执行前的检查，两种模式共用）、`questions.py`（共用的追问文字）、`hybrid.py`（混合解析）、`local_model.py`（本机 Ollama）、`evidence.py`（原话里确定的主题、频道和不支持的要求）、`lengths.py`（长度和上下限）和 `instruction.py`（是指令还是谈论） |
 | `app/engine/` | 引擎适配与校验、假引擎、数据库目录引擎 `catalog.py` |
@@ -618,7 +732,7 @@ HTTP 路由 main.py
 
 - **修正了导入方案测试在 Linux 上的失败**：`test_pg_import_plan.py` 执行文档里的 PowerShell 命令时，`$converted\catalog.jsonl` 里的反斜杠在 Linux 上成了文件名的一部分。现在用 `pathlib` 拼接，并按 Linux 和 Windows 的规则各检查一遍。只改了测试工具。开发用的电脑上没有 Linux 环境，**修正后还没有在 Linux 上实际运行过**。
 - **以前跳过的一项已自动运行并通过**：它用推荐模块真实的 `ml.catalog_5000`，确认转换程序写出的内容与后端的测试数据逐条相同。
-- **出现过两次超时**：10 组测试同时运行时，3.13 的 `test_pg_load_test.py` 有一项等待服务响应超过 60 秒。单独重跑整个文件、单独重跑这一项 2 次、6 份同时跑，全部通过，**没有重现，原因没有查明**。这次没有改动服务的代码。后来在验证真实目录时，双进程服务又[出现过一次](real-catalog-validation.md#没有查明的问题)。 Phase 2.5A 的全部测试同时运行时，3.10 的 `test_several_workers_answer_and_none_of_them_stays_behind` 又超时一次。它用 2 个进程和 `labels`，与冷启动无关。单独重跑整个文件、同时跑 3 份都通过，**上表是重跑后的结果**。按产品负责人的决定，暂时不继续排查。
+- **出现过两次超时**：10 组测试同时运行时，3.13 的 `test_pg_load_test.py` 有一项等待服务响应超过 60 秒。单独重跑整个文件、单独重跑这一项 2 次、6 份同时跑，全部通过，**没有重现，当时原因没有查明，后来[查明了](#windows-上的多进程)最可能的原因**。这次没有改动服务的代码。后来在验证真实目录时，双进程服务又[出现过一次](real-catalog-validation.md#没有查明的问题)。 Phase 2.5A 的全部测试同时运行时，3.10 的 `test_several_workers_answer_and_none_of_them_stays_behind` 又超时一次。它用 2 个进程和 `labels`，与冷启动无关。单独重跑整个文件、同时跑 3 份都通过，**上表是重跑后的结果**。按产品负责人的决定，暂时不继续排查。
 
 **数据库的验证环境**：本机没有 Docker，所以用临时目录中的真实 PostgreSQL 16.15 + pgvector 0.8.7 运行，PostgreSQL 主版本和 pgvector 版本与 compose 锁定的镜像一致，用完已删除。另外用真实服务进程验证过：写入后强制结束进程再重启，状态完整恢复；两个进程可以同时服务同一会话。[model-serving.md](model-serving.md#本地演示) 的演示命令也逐条执行过，结果与文档一致，只有启动容器那一步换成了临时数据库。
 
@@ -658,7 +772,7 @@ HTTP 路由 main.py
 - 引擎调用没有超时，慢调用会占住工作线程，但不占用锁和数据库连接。本机模型的调用有总超时和并发上限。
 - 收藏只记录和返回，不影响排序。喜欢默认也一样，[开启个性化](personalization.md#开启)后才影响排序。
 - 个性化的局限见 [personalization.md](personalization.md#局限)，其中最主要的是权重没有评估过、列表会过窄，也没有用真实向量验证过。性能上的阻碍见 [serving-readiness.md](serving-readiness.md#阻碍)。
-- 新进程的第 1 次推荐要把目录读进内存，50,000 部作品时超过 1 秒。`/healthz` 不等它读完。
+- 新进程[启动时先读入目录](#启动时读入目录)，读完 `/healthz` 才有回答。目录越大启动越慢，以前测到 50,000 部作品时读入要 1 秒多。
 - 审核依据只是一段文字，程序不核实审核人的身份，权限取决于谁能连接数据库。
 - 统计计数只在各进程内累加，需要由日志系统汇总。
 - 内存模式的会话闲置 24 小时后清除，总数上限 10000。PostgreSQL 模式闲置 30 天后失效，但数据不会自动清理。两种模式都没有限流。
@@ -706,7 +820,7 @@ HTTP 路由 main.py
 **部署**
 
 - 从仓库根目录启动。内存模式只能单进程，PostgreSQL 模式可以多进程。HTTPS 环境设置 `PRISM_COOKIE_SECURE=1`。
-- 先执行迁移，再启动新版本。服务不会自动迁移。升级到 `0005` 后，重新导入或审核之前要先[登记许可](source-permissions.md#从旧版本升级)。现在的版本需要 `0007`，在 `0006` 上也能启动，但不能查询片名。
+- 先执行迁移，再启动新版本。服务不会自动迁移。升级到 `0005` 后，重新导入或审核之前要先[登记许可](source-permissions.md#从旧版本升级)。现在的版本需要 `0008`，更早的都不能启动，见[升级与回滚](display-language.md#升级与回滚)。
 
 ## 待契约负责人确认
 

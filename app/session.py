@@ -29,6 +29,21 @@ class ServingIdentity:
 
 
 @dataclass(frozen=True)
+class Display:
+    """The language of a list's titles, if the client asked for one. docs/agent/display-language.md
+
+    `title_revision` is internal: with the policy, it says exactly which names the titles were chosen from.
+    """
+
+    locale: str
+    policy: str
+    title_revision: int
+
+    def to_wire(self) -> dict[str, str]:
+        return {"locale": self.locale, "policy": self.policy}
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """One list as returned, in display order. Ordinals resolve against this, never a newer list."""
 
@@ -41,6 +56,18 @@ class Snapshot:
     # Genres that movies are not to have, as asked for in the conversation. Internal, like `identity`:
     # the filters in contracts/ have no place for them.
     avoided: tuple[str, ...] = ()
+    display: Display | None = None  # None if the titles are simply those of the catalogue.
+
+
+@dataclass(frozen=True)
+class Search:
+    """What a search by title found, as it was shown. It changes nothing by itself, but a like can refer to it."""
+
+    search_id: str
+    titles: Mapping[str, str]  # By item key.
+    display: Display
+    catalog_revision: int
+    expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -55,6 +82,7 @@ class FeedbackEvent:
     snapshot_id: str | None = None
     target_event_id: str | None = None
     state_version: int = 0  # Set by SessionState.advance.
+    search_id: str | None = None  # Instead of a snapshot, if a search had found the item.
 
     def __post_init__(self) -> None:
         if self.created_at.utcoffset() is None:
@@ -120,6 +148,7 @@ class Proposal:
     ranked_at: datetime
     event: FeedbackEvent | None = None
     avoided: tuple[str, ...] = ()
+    display: Display | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +173,12 @@ class SessionState:
     version: int = 0
     current: Snapshot = Snapshot(None, make_filters("anime"), ())
     active: tuple[FeedbackEvent, ...] = ()  # Item feedback that has not been undone, oldest first.
+    # A search that the last answer in the conversation offered, as in app/agent/intents.py. Any change ends it.
+    offer: Mapping[str, Any] | None = None
+
+    @property
+    def locale(self) -> str | None:
+        return self.current.display.locale if self.current.display else None
 
     def advance(self, snapshot: Snapshot, event: FeedbackEvent | None
                 ) -> tuple[SessionState, FeedbackEvent | None]:
@@ -159,12 +194,15 @@ class SessionState:
         return Answer(self.to_wire() | extra, self.active)
 
     def to_wire(self) -> dict[str, Any]:
-        return {
+        wire = {
             "state_version": self.version,
             "snapshot_id": self.current.snapshot_id,
             "filters": self.current.filters.to_wire(),
             "items": [item_to_wire(item) for item in self.current.items],
         }
+        if self.current.display:
+            wire["display"] = self.current.display.to_wire()
+        return wire
 
 
 def item_to_wire(item: Item) -> dict[str, Any]:

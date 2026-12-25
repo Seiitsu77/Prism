@@ -64,7 +64,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 ## 迁移与回滚
 
-- 服务**不会**自动建表或升级。版本不符时拒绝启动，并提示要执行的命令。唯一的例外是 `0006`：服务可以启动，只有片名查询不可用。
+- 服务**不会**自动建表或升级。版本不符时拒绝启动，并提示要执行的命令，没有例外。
 - 每次迁移在一个事务内完成，失败时表结构保持原样。
 - 迁移文件里的 SQL 是固定的。修改 `app/db/tables.py` 后要另写新迁移，测试会比对两者的列、约束和索引。
 - 初始迁移会执行 `CREATE EXTENSION vector`，本地容器的账号有此权限。托管数据库可能要由管理员先启用。
@@ -78,6 +78,7 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 | `0005` | `source_permissions`（来源许可登记）和 `media_presentations`（展示资料） |
 | `0006` | `recommendation_snapshots.avoided`（用户在对话里排除的电影类型），默认为空 |
 | `0007` | `localized_titles`（电影的中英文片名） |
+| `0008` | 片名的版本 `title_revisions`，快照的展示语言，搜索 `searches`、`search_hits` 和事件的 `search_id`，会话的 `offer` |
 
 从 `0001` 升级不影响已有会话。旧快照的三个新列保持为空，不补填。升级后目录是空的，需要审核后才有内容。
 
@@ -89,9 +90,11 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000
 
 `0006` 只加一列，以前的列表都记为“没有排除”，因为那时还不能排除。规则见 [movie-genres.md](movie-genres.md#怎样保存)。
 
-`0007` 只新增一张表，不改动已有内容。新旧版本与新旧数据库的组合见 [bilingual-titles.md](bilingual-titles.md#升级与回滚)。
+`0007` 只新增一张表，不改动已有内容。
 
-回滚会删除数据，所以有数据时拒绝执行。`0007` 检查有没有片名。`0006` 检查有没有用户排除过类型。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
+`0008` 保留已有的片名、会话和反馈。`localized_titles` 的主键改为作品键加起始版本，去掉 `updated_at`。以前的列表不补填语言。升级与回滚见 [display-language.md](display-language.md#升级与回滚)。
+
+回滚会删除数据，所以有数据时拒绝执行。`0008` 检查有没有来自搜索的喜欢、指定过语言的列表和改正过的片名。`0007` 检查有没有片名。`0006` 检查有没有用户排除过类型。`0005` 检查有没有许可决定和展示资料。`0004` 检查有没有导出许可。`0003` 只去掉可以重新算出的列和 HNSW 索引，向量保留，所以不检查。`0002` 检查审核目录和快照，`0001` 检查会话、作品目录和向量空间：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
@@ -103,15 +106,16 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 
 | 表 | 内容 | 现状 |
 |---|---|---|
-| `sessions` | 匿名会话：Cookie 的哈希、当前版本、最近使用时间 | 使用中 |
-| `recommendation_snapshots` | 每次生成的列表：筛选条件、排除的类型、数量、引擎和模型版本 | 使用中 |
+| `sessions` | 匿名会话：Cookie 的哈希、当前版本、最近使用时间，以及助手刚提出、等用户同意的搜索 `offer`（只有频道、主题和长度） | 使用中 |
+| `recommendation_snapshots` | 每次生成的列表：筛选条件、排除的类型、数量、引擎和模型版本，展示语言和片名版本 | 使用中 |
 | `snapshot_items` | 列表中的每部作品：位置、分数、理由 | 使用中 |
-| `interaction_events` | 反馈与撤销的完整历史 | 使用中 |
+| `interaction_events` | 反馈与撤销的完整历史。每条反馈来自一份列表，或一次搜索（只限喜欢） | 使用中 |
+| `searches` `search_hits` | 一次片名搜索的语言、有效期和找到的作品，供喜欢引用。**不存搜索词**。过期 1 小时后，会话下一次搜索时清理，被喜欢引用的保留 | 使用中 |
 | `idempotency_records` | 已处理请求的指纹和原响应 | 使用中 |
 | `impressions` | 客户端上报的实际曝光 | 已建表，**无写入方** |
 | `media_items` `media_sources` `media_relations` | 导入的作品、来源、作品间关系 | 使用中，**待审核**，推荐不读取 |
 | `media_presentations` | 只给人看的资料：原名、原始语言、年份。每个作品、每个来源一行 | 可导入和删除，**还没有接口读取** |
-| `localized_titles` | 电影的大陆译名和英文名，每部一行 | 可导入和删除，由[片名查询](bilingual-titles.md#查询)读取，推荐不读取 |
+| `localized_titles` `title_revisions` | 电影的大陆译名和英文名，以及它们在哪些片名版本中有效 | 可导入和删除，由[片名查询](bilingual-titles.md#查询)、搜索和[指定了语言的列表](display-language.md)读取 |
 | `source_permissions` | 每个来源、每种用途的许可决定，只增不改，以最新的为准 | 使用中，导入、审核、导出和向量导入都先查它 |
 | `catalog_revisions` | 审核目录的每个版本：操作、依据、时间 | 使用中 |
 | `catalog_entries` | 审核过的作品内容，以及它在哪些目录版本中有效 | 使用中，推荐只读这张表 |
@@ -122,7 +126,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade base
 
 - **当前列表不单独存指针。** 每次写入恰好产生一个版本和一份快照，所以当前列表就是版本号等于会话版本的那份。
 - **单独的 `snapshot_items` 表。** 反馈和曝光都用外键指向它，因此数据库能保证：反馈的作品确实在该会话的那份列表里。它也让位置分析不必解析 JSON。
-- **历史只增不改。** 快照、列表项、事件、曝光、目录版本和许可决定有触发器，禁止修改、删除和清空。审核过的作品也一样，唯一允许的修改是结束一个版本。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
+- **历史只增不改。** 快照、列表项、事件、曝光、目录版本、片名版本和许可决定有触发器，禁止修改、删除和清空。审核过的作品也一样，唯一允许的修改是结束一个版本。删除需要显式开启，步骤见 [persistence.md](persistence.md#保留与删除)。
 - **普通列与 JSONB 的划分。** 会用来筛选的字段是普通列，`genres` 和 `themes` 是带 GIN 索引的文本数组。结构因来源或频道而异的内容用 JSONB：`creators`、`metadata_json`、`provenance`、快照的 `filters`，以及列表项的集数或片长。
 - **`item_key` 必须等于 `domain:source:id`。** 数据库逐段检查，来源不能含冒号，所以只有一种拆法。`game:`、`tv:` 等新频道不需要改表。
 - **推荐记录不外键到 `media_items`。** 引擎自带的作品不一定入库。使用数据库目录时，快照用外键指向目录版本。

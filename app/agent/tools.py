@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.engine import EngineAdapter
 from app.errors import EventNotFound
-from app.schemas import AnimeFilters, FeedbackAction, Filters, Identifier, Limit, MovieFilters, Theme
+from app.schemas import AnimeFilters, FeedbackAction, Filters, Identifier, Limit, Locale, MovieFilters, Theme
 from app.session import Exclusions, FeedbackEvent, Proposal, SessionState, Signals
 
 
@@ -23,6 +23,7 @@ class ToolContext:
     state: SessionState
     # The session's filters, carried over to the domain the user is looking at.
     filters: AnimeFilters | MovieFilters
+    locale: Locale | None = None  # Of this request, or else the one that the session has kept.
 
 
 class _Args(BaseModel):
@@ -40,7 +41,9 @@ class FeedbackArgs(_Args):
     action: FeedbackAction
     item_key: Identifier
     title: str
-    snapshot_id: Identifier
+    # Where the item was: in a list or, for a like, among what a search had found.
+    snapshot_id: Identifier | None = None
+    search_id: Identifier | None = None
 
 
 class UndoArgs(_Args):
@@ -60,17 +63,18 @@ class _EngineTool:
         self._engine = engine
         self._exclusions = exclusions
 
-    def _rank(self, filters: AnimeFilters | MovieFilters, limit: int, avoided: tuple[str, ...],
+    def _rank(self, filters: AnimeFilters | MovieFilters, limit: int, avoided: tuple[str, ...], locale: Locale | None,
               active: Sequence[FeedbackEvent], now: datetime, event: FeedbackEvent | None = None) -> Proposal:
         """The list for these filters if `active` were the session's feedback at `now`."""
         ranked = self._engine.recommend(filters, limit, self._exclusions.keys(filters.domain, active, now),
-                                        Signals.of(active), avoided if filters.domain == "movie" else ())
-        return Proposal(filters, limit, ranked.items, ranked.identity, now, event, avoided)
+                                        Signals.of(active), avoided if filters.domain == "movie" else (), locale)
+        return Proposal(filters, limit, ranked.items, ranked.identity, now, event, avoided, ranked.display)
 
     def _refresh(self, context: ToolContext, event: FeedbackEvent, active: Sequence[FeedbackEvent]) -> Proposal:
         """The current list again, at the time of the event."""
         current = context.state.current
-        return self._rank(context.filters, current.limit, current.avoided, active, event.created_at, event)
+        return self._rank(context.filters, current.limit, current.avoided, context.locale, active, event.created_at,
+                          event)
 
 
 class RecommendTool(_EngineTool):
@@ -78,7 +82,8 @@ class RecommendTool(_EngineTool):
     args = RecommendArgs
 
     def run(self, context: ToolContext, args: RecommendArgs) -> Proposal:
-        return self._rank(args.filters, args.limit, args.avoided, context.state.active, self._exclusions.clock())
+        return self._rank(args.filters, args.limit, args.avoided, context.locale, context.state.active,
+                          self._exclusions.clock())
 
 
 class RecordFeedbackTool(_EngineTool):
@@ -87,7 +92,7 @@ class RecordFeedbackTool(_EngineTool):
 
     def run(self, context: ToolContext, args: FeedbackArgs) -> Proposal:
         event = FeedbackEvent(args.event_id, args.action, self._exclusions.clock(), item_key=args.item_key,
-                              title=args.title, snapshot_id=args.snapshot_id)
+                              title=args.title, snapshot_id=args.snapshot_id, search_id=args.search_id)
         return self._refresh(context, event, [*context.state.active, event])
 
 

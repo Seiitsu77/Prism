@@ -5,16 +5,18 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from app.errors import IdempotencyConflict, StaleState
-from app.session import Answer, FeedbackEvent, SessionState, Snapshot
+from app.session import Answer, FeedbackEvent, Search, SessionState, Snapshot
 from app.storage.base import Loaded, RequestKey, Write, new_token
 
 # Answers and snapshots kept per session. Forgetting an old answer cannot apply a write twice: its
 # state_version is stale by then, and used event ids are remembered separately.
 HISTORY_LIMIT = 500
+SEARCH_LIMIT = 100
 
 
 @dataclass
@@ -24,6 +26,7 @@ class _Record:
     events: dict[str, FeedbackEvent] = field(default_factory=dict)
     snapshots: OrderedDict[str, Snapshot] = field(default_factory=OrderedDict)
     answers: OrderedDict[tuple[str, str], tuple[str, Answer]] = field(default_factory=OrderedDict)
+    searches: OrderedDict[str, Search] = field(default_factory=OrderedDict)
 
     def original(self, key: RequestKey) -> Answer | None:
         if (known := self.answers.get((key.kind, key.id))) is None:
@@ -50,15 +53,20 @@ class InMemorySessionStore:
         with self._lock:
             return self._add(_Record(self._clock()))
 
-    def load(self, token: str | None, key: RequestKey | None = None,
-             snapshot_id: str | None = None) -> Loaded | None:
+    def load(self, token: str | None, key: RequestKey | None = None, snapshot_id: str | None = None,
+             search_id: str | None = None) -> Loaded | None:
         with self._lock:
             if (record := self._find(token)) is None:
                 return None
             return Loaded(record.state, record.original(key) if key else None,
-                          record.snapshots.get(snapshot_id) if snapshot_id else None)
+                          record.snapshots.get(snapshot_id) if snapshot_id else None,
+                          record.searches.get(search_id) if search_id else None)
 
     def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
+        if write.still:
+            # First, because the lock is no place to wait for a database. Whoever is told to stop here although a
+            # copy of the request got through meanwhile will get that copy's answer when they ask again.
+            write.still(None)
         with self._lock:
             if token is None:
                 record = _Record(self._clock())
@@ -72,12 +80,25 @@ class InMemorySessionStore:
             if write.state.version != write.base_version:
                 record.state = write.state
                 record.snapshots[write.state.current.snapshot_id] = write.state.current
-                _trim(record.snapshots)
+                _trim(record.snapshots, HISTORY_LIMIT)
                 if write.event:
                     record.events[write.event.event_id] = write.event
+            else:
+                record.state = replace(record.state, offer=write.state.offer)
             record.answers[write.key.kind, write.key.id] = (write.key.fingerprint, write.answer)
-            _trim(record.answers)
+            _trim(record.answers, HISTORY_LIMIT)
             return token or self._add(record), write.answer
+
+    def remember(self, token: str | None, search: Search, now: datetime) -> str:
+        with self._lock:
+            record = self._find(token)
+            if record is None:
+                token = self._add(record := _Record(self._clock()))
+            for old in [old for old in record.searches.values() if old.expires_at <= now]:
+                del record.searches[old.search_id]
+            record.searches[search.search_id] = search
+            _trim(record.searches, SEARCH_LIMIT)
+            return token
 
     def history(self, token: str) -> list[FeedbackEvent]:
         with self._lock:
@@ -116,6 +137,6 @@ class InMemorySessionStore:
             del self._sessions[token]
 
 
-def _trim(history: OrderedDict[Any, Any]) -> None:
-    while len(history) > HISTORY_LIMIT:
+def _trim(history: OrderedDict[Any, Any], most: int) -> None:
+    while len(history) > most:
         history.popitem(last=False)

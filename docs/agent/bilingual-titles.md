@@ -1,10 +1,10 @@
 # 电影的中英文片名
 
-更新于 2026-12-23，分支 `feature/agent-backend`。需要数据库迁移 `0007`。
+更新于 2026-12-25，分支 `feature/agent-backend`。需要数据库迁移 `0008`。
 
-每部电影最多有两个展示名：**中国大陆译名** `title_zh_cn` 和**英文名** `title_en`。它们单独存放，只能按作品键查询，**不参与推荐、文本和向量**，也不改动已有的 `title`、快照和反馈。后端不翻译，也不从别的字段猜测片名。
+每部电影最多有两个展示名：**中国大陆译名** `title_zh_cn` 和**英文名** `title_en`。它们单独存放，**不参与打分、文本和向量**，也不改动已有的 `title`、快照和反馈。后端不翻译，也不从别的字段猜测片名。从 Phase 4 起，用户选了语言时，它们还决定[哪些电影可以展示](display-language.md)，并可以按名字[搜索](phase4-api-proposal.md#片名搜索)。
 
-已合并到 `main`（`74e0f0d`），没有部署。
+导入和查询已合并到 `main`（`74e0f0d`），Phase 4 的部分没有合并。都没有部署。
 
 ## 导入
 
@@ -35,7 +35,7 @@ app\.venv\Scripts\python -m app.db import-titles .\titles-v1.json --sha256 文�
 | 许可 | 来源同时有 `store` 和 `display` |
 | 文件 | 加上 `--sha256` 后，必须是检查过的那一份 |
 
-任何一项不合格，**整份都不写入**。成功后输出新增、更新和未变的数量，以及 `both`、`cn_only`、`en_only`、`missing` 四项统计，可与导出方的数字核对。重复导入同一份文件不产生写入，导入改正过的文件会替换片名。
+任何一项不合格，**整份都不写入**。成功后输出新增、更新和未变的数量，以及 `both`、`cn_only`、`en_only`、`missing` 四项统计，可与导出方的数字核对。重复导入同一份文件不产生写入。导入改正过的文件会替换片名，旧的一行[作为历史保留](display-language.md#片名也有版本)，用来重算以前的列表。
 
 **撤下过作品或只更新过部分作品之后**，旧文件的范围不再一致，要由推荐模块按现在的目录重新导出。已经导入的片名不受影响。
 
@@ -57,7 +57,7 @@ POST /api/v2/presentations/lookup
 | 未知、未审核、已撤下、没有导入片名，或来源现在没有许可 | 省略，不说明是哪一种 |
 | 两个片名都是 `null` | 已确认没有，界面显示“片名待补” |
 | 0 个或超过 50 个键（重复的也算）、键的格式不对、多余的字段 | 422 `INVALID_REQUEST`，只指出位置，不重复内容 |
-| 数据库不可用、超过时限，或还没有升级 | 503 `SERVICE_UNAVAILABLE`。界面沿用旧卡片 |
+| 数据库不可用或超过时限 | 503 `SERVICE_UNAVAILABLE`。界面沿用旧卡片 |
 | 后端没有使用 PostgreSQL 目录 | 200，`items` 为空 |
 
 - **每次都重新核对**审核状态和许可，撤下作品或收回许可后，下一次查询就不再返回。响应带 `Cache-Control: no-store`。
@@ -69,7 +69,7 @@ POST /api/v2/presentations/lookup
 
 规则与其他内容相同，见[来源许可](source-permissions.md)。`python -m app.db permissions` 的 `titles` 是已存入的数量，没有许可时列在 `not_permitted` 里。
 
-收回许可会立即停止显示，但**不会删除已存的片名**，要由人执行。删除不需要许可：
+收回许可会立即停止显示，但**不会删除已存的片名**，要由人执行。删除不需要许可，旧版本的片名也一起删除：
 
 ```powershell
 app\.venv\Scripts\python -m app.db remove-titles --source wikidata
@@ -79,16 +79,11 @@ app\.venv\Scripts\python -m app.db remove-titles --source wikidata
 
 ## 升级与回滚
 
-迁移 `0007` 只新增一张表 `localized_titles`，不改动已有内容。
+迁移 `0007` 新增表 `localized_titles`，`0008` 给它加上版本。**现在的服务需要 `0008`，在更早的数据库上不能启动**，包括以前可以启动的 `0006`。`0008` 的内容、升级和回滚见 [display-language.md](display-language.md#升级与回滚)。
 
-| 组合 | 结果 |
-|---|---|
-| 新版本 + 旧数据库（`0006`） | 可以启动，原有的四个接口照常，片名查询返回 503，日志里有提示。升级后不用重启就能查询。`app.db` 的命令要先升级才能用 |
-| 旧版本 + 新数据库（`0007`） | 已经在运行的继续服务，但 `/healthz` 变成 503。**重新启动会被拒绝**，要先回滚数据库 |
+不想显示片名时，执行上面的 `remove-titles` 就够了，不需要回滚数据库。但用户选了语言时，没有片名的电影不会出现，所以全部删除后电影列表是空的。
 
-`0005` 或更早的数据库仍然不能启动，与以前相同。
-
-不想显示片名时，执行上面的 `remove-titles` 就够了，不需要回滚数据库。要换回旧版本，先删除片名，再执行：
+要退到还没有片名的版本，先删除片名，再执行：
 
 ```powershell
 app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade 0006
@@ -128,6 +123,7 @@ app\.venv\Scripts\python -m alembic -c app/alembic.ini downgrade 0006
 
 ## 已知限制
 
+- 每次导入的旧片名会一直保留，直到删除这个来源的片名。
 - 只有电影和 Wikidata 一个来源。动漫没有双语片名。
 - 每部电影只存一个大陆译名，不保存港澳台等地区的译名。
 - 人工改正在推荐模块的导出步骤里完成，后端没有单独修改一部的命令。模型建议的译名要先经过[逐部审核](title-review.md)，才能写进改正文件。

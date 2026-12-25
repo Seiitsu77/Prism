@@ -120,6 +120,8 @@ SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了�
 
 进程内只缓存转换好的记录。每次请求由 PostgreSQL 决定哪些作品的哪个版本入选，缓存只在版本完全一致时使用，而审核过的版本不会改变，所以不会读到旧内容。多个进程各自缓存，互不影响结果。
 
+**启动时先读入一遍**：两个频道审核过的作品读完，服务才接受请求，所以第 1 个用户不用等。读不出来时照常启动，并记一条警告，由之后的请求再读。
+
 **缓存容量**：任何时刻都不超过 `PostgresCatalog(max_kept=…)`，默认 20 万条，每条约 2 KB。
 
 - 放不下时先清掉本次请求用不到的，最早读入的优先。新版本读入后，同一作品的旧版本随即清掉。
@@ -172,18 +174,21 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 
 | 字段 | 含义 |
 |---|---|
-| `event` | `recommendation`，或数据库故障时的 `database_failure` |
+| `event` | `recommendation`，数据库故障时的 `database_failure`，以及下面的 `search` 和 `explanation` |
 | `route` `outcome` `domain` | 接口、`OK` 或错误码、频道 |
 | `total_ms` | 从进入处理到生成响应，含会话读写。不含在队列里等工作线程的时间 |
 | `engine_ms` | 引擎调用总耗时。自带目录时就是排序耗时 |
 | `catalog_ms` `rank_ms` `candidates` | 读取目录、排序的耗时和候选数。只有数据库目录才有 |
 | `returned` `empty` | 返回条数，是否为空 |
 | `engine` `model_version` `catalog_revision` `config_revision` | 版本 |
+| `locale` `display_policy` `title_revision` | 展示语言、规则版本和片名版本。只有指定过语言时才有 |
 | `totals` | 本进程启动以来的推荐次数、空结果数、失败数、数据库故障数，以及空结果率 `empty_rate` |
 
 开启个性化时还有 `strategy`、`fallback` 等字段，见 [personalization.md](personalization.md#观测)。每个耗时包含什么，见 [ranking-strategies.md](ranking-strategies.md#记录什么)。
 
-日志不含用户说的话、筛选主题、作品键、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
+[搜索和解释](phase4-api-proposal.md)各写一行，不计入 `totals`：`search` 有 `outcome`、`total_ms`、`domain`、`locale`、`returned`、`more`，`explanation` 有 `outcome`、`total_ms`、`category`。失败时只有前两项。
+
+日志不含用户说的话、搜索词、片名、筛选主题、作品键、搜索凭据、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
 
 ## 以后接入训练好的模型
 

@@ -44,10 +44,11 @@ def test_new_session_starts_empty(api):
     }
 
 
-def test_openapi_lists_the_four_contract_routes_and_the_proposed_lookup(api):
+def test_openapi_lists_the_four_contract_routes_and_the_proposed_ones(api):
     paths = api.http.get("/openapi.json").json()["paths"]
     assert {(p, m) for p, ops in paths.items() for m in ops} == {
         ("/api/v2/chat", "post"), ("/api/v2/recommend", "post"),
         ("/api/v2/feedback", "post"), ("/api/v2/session", "get"),
-        ("/api/v2/presentations/lookup", "post"),  # Not in contracts/ yet, see docs/agent/bilingual-titles.md.
+        # Not in contracts/ yet, see docs/agent/bilingual-titles.md and docs/agent/phase4-api-proposal.md.
+        ("/api/v2/presentations/lookup", "post"), ("/api/v2/search", "post"), ("/api/v2/explanations", "post"),
     }

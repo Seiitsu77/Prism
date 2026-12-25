@@ -16,6 +16,8 @@ from typing import Any
 from backend.domains import MODEL_VERSION
 from sqlalchemy import Engine, text
 
+from app.catalog.display import POLICY
+from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.serving import PostgresCatalog
 from app.engine.catalog import CatalogEngine
 from app.personalization.engine import PersonalizedEngine
@@ -36,8 +38,8 @@ _LISTS = text("""
 @dataclass(frozen=True)
 class Replayed:
     strategy: str  # The setting at that time. `off` without personalisation.
-    # `same`, `different`, or why it was not tried: `vectors` are replaced when they are computed again,
-    # and of `another_version` the code is gone.
+    # `same`, `different`, or why it was not tried: `vectors` are replaced when they are computed again, of
+    # `another_version` the code is gone, and with `names_removed` the names of a source are, or may not be shown.
     outcome: str
 
 
@@ -56,12 +58,18 @@ def replay(engine: Engine, strategies: Mapping[str, Callable[[], Strategy]] = ST
     made["off"], versions["off"] = CatalogEngine(catalog), {MODEL_VERSION}
     with engine.begin() as db:
         rows = db.execute(_LISTS, {"since": since}).all()
+        removed = db.scalar(text("SELECT max(revision) FROM title_revisions WHERE action = 'remove'")) or 0
+        permissions = Permissions(db, hold=False)
+        hidden = any(permissions.problem(source, *NEEDS["titles"])
+                     for source in db.scalars(text("SELECT DISTINCT source FROM localized_titles")))
     for row in rows:
         config, name = row.config_revision or "", strategy_of(row.config_revision)
         if "embedding=" in config:
             yield Replayed(name, "vectors")
-        elif row.model_version not in versions.get(name, ()):
+        elif row.model_version not in versions.get(name, ()) or row.display_policy not in (None, POLICY):
             yield Replayed(name, "another_version")
+        elif row.title_revision is not None and (hidden or row.title_revision < removed):
+            yield Replayed(name, "names_removed")
         else:
             yield Replayed(name, "same" if _again(engine, made[name], row, config) else "different")
 
@@ -74,7 +82,8 @@ def _again(engine: Engine, ranks: Any, row: Any, config: str) -> bool:
     domain = row.filters["domain"]
     extra = {} if isinstance(ranks, CatalogEngine) else {"signals": Signals.of(active)}
     found = ranks(filters=row.filters, limit=row.item_limit, excluded=rules.keys(domain, active, row.ranked_at),
-                  avoided=tuple(row.avoided) if domain == "movie" else (), revision=row.catalog_revision, **extra)
+                  avoided=tuple(row.avoided) if domain == "movie" else (), revision=row.catalog_revision,
+                  locale=row.display_locale, title_revision=row.title_revision, **extra)
     return found.items == row.items and MODEL_VERSION + found.variant == row.model_version
 
 

@@ -1,0 +1,244 @@
+"""Measures the interfaces of phase 4 with 5,000 invented films, and walks through all of them with two processes.
+
+    python -m tests.integration.phase4 load --personalization structured --workers 2 --seconds 20
+    python -m tests.integration.phase4 load --mixed ...   Explanations, searches and likes in between
+    python -m tests.integration.phase4 cold ...           The first request after a start
+    python -m tests.integration.phase4 flow ...           Likes, repeats, undo and a restart, over real HTTP
+
+Needs PRISM_TEST_DATABASE_URL. Works in a database of its own there, and deletes that one at the end.
+"""
+import argparse
+import json
+import os
+import random
+import threading
+import time
+from collections import defaultdict
+
+import httpx
+from sqlalchemy import text
+
+from app import synthetic
+from app.catalog.approval import approve
+from app.catalog.importer import import_records
+from app.catalog.titles import import_titles
+from app.db.connection import make_engine
+from app.db.testing import temporary_database
+from app.load_test import Server, Visitor, cold_start, percentiles, server_side
+
+FILMS, PEOPLE, PAUSE = 5000, 30, 2
+MOVIES = {"domain": "movie", "themes": []}
+CHINESE = "回声 潮汐 雾港 讯号 群山 长夜 归途 星河 旧城 纸鸢 灯塔 荒原".split()
+ENGLISH = "Echo Tide Harbor Signal Hills Night Return River City Kite Lantern Plain".split()
+
+
+def fill(url):
+    """About 85 in 100 films have a Chinese name, and 95 an English one."""
+    engine, rng, records, names = make_engine(url), random.Random(4), [], []
+    synthetic.permit(engine, "wikidata")
+    for n, line in enumerate(synthetic.films(FILMS), 1):
+        key, (a, b) = f"movie:wikidata:Q{n}", (rng.randrange(12), rng.randrange(12))
+        records.append(json.dumps(json.loads(line) | {"item_key": key, "provenance": {"snapshot": "phase4"}}))
+        names.append({"item_key": key, "title_zh_cn": f"{CHINESE[a]}{CHINESE[b]} {n}" if rng.random() < 0.85 else None,
+                      "title_en": f"{ENGLISH[a]} {ENGLISH[b]} {n}" if rng.random() < 0.95 else None})
+    import_records(engine, records, strict=True)
+    approve(engine, source="wikidata", snapshot="phase4", basis="invented")
+    import_titles(engine, json.dumps({"schema_version": 1, "source": "wikidata", "snapshot": "phase4",
+                                      "items": names}).encode())
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+        db.execute(text("VACUUM ANALYZE"))
+    engine.dispose()
+
+
+def load(url, settings, workers, seconds, mixed):
+    """Everybody waits two seconds after every answer. Half of them see Chinese names, and they have 0, 1 or 5 likes."""
+    steps = ["recommend", "explain", "search"] if mixed else ["recommend"]
+    taken, problems, start = defaultdict(list), [], [0.0]
+    ready = threading.Barrier(PEOPLE, action=lambda: start.__setitem__(0, time.perf_counter()))
+
+    def visit(base, number):
+        rng, locale, state = random.Random(number), ("zh-CN", "en")[number % 2], {"state_version": 0}
+
+        def ask(http, name, path, **body):
+            nonlocal state
+            began = time.perf_counter()
+            try:
+                answer = http.post(f"/api/v2/{path}", json=body)
+                answer.raise_for_status()
+            except httpx.HTTPError as problem:
+                problems.append(f"{name}: {type(problem).__name__}")
+                return None
+            if start[0] and began > start[0] + 1:
+                taken[name].append((time.perf_counter() - began) * 1000)
+            if "state_version" in answer.json():
+                state = answer.json()
+            return answer.json()
+
+        def recommend(http):
+            ask(http, "recommend", "recommend", request_id=f"r{state['state_version']}", filters=MOVIES, limit=10,
+                state_version=state["state_version"], locale=locale)
+
+        def like(http, name, event, item, **source):
+            ask(http, name, "feedback", event_id=event, action="like", item_key=item["item_key"],
+                state_version=state["state_version"], **source)
+
+        with httpx.Client(base_url=base, timeout=60) as http:
+            recommend(http)
+            for n in range((1, 0, 5)[number % 3]):
+                like(http, "like", f"l{n}", rng.choice(state["items"]), snapshot_id=state["snapshot_id"])
+            cookies = http.cookies
+        ready.wait(120)
+        time.sleep(rng.uniform(0, PAUSE))
+        # A new connection: the server closes the old one after five seconds without a request.
+        with httpx.Client(base_url=base, timeout=60, cookies=cookies) as http:
+            turn = 0
+            while time.perf_counter() < start[0] + seconds + 1:
+                step, turn = steps[turn % len(steps)], turn + 1
+                if step == "recommend":
+                    recommend(http)
+                elif step == "explain":
+                    ask(http, "explain", "explanations", snapshot_id=state["snapshot_id"],
+                        item_key=rng.choice(state["items"])["item_key"])
+                else:
+                    found = ask(http, "search", "search", query=rng.choice(CHINESE + ENGLISH), domain="movie",
+                                locale=locale, limit=10)
+                    if found and found["items"]:
+                        time.sleep(PAUSE)
+                        like(http, "like from a search", f"s{turn}", rng.choice(found["items"]),
+                             search_id=found["search_id"])
+                time.sleep(PAUSE)
+
+    with Server(url, settings, workers) as server:
+        together(PEOPLE, lambda number: visit(server.url, number), ready)
+        inside = server_side(server.lines()[-200:])
+    total = sum(map(len, taken.values()))
+    return {"requests": total, "errors": len(problems), "kinds of errors": sorted(set(problems)),
+            **{name: {"n": len(values), **percentiles(values)} for name, values in taken.items()}, "server": inside}
+
+
+def together(count, work, barrier=None):
+    failures = []
+
+    def guarded(number):
+        try:
+            work(number)
+        except BaseException as problem:
+            failures.append(problem)
+            if barrier:
+                barrier.abort()
+
+    threads = [threading.Thread(target=guarded, args=(number,)) for number in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if failures:
+        raise failures[0]
+
+
+def cold(url, settings):
+    class Chinese(Visitor):
+        def ask(self, path, **body):
+            return super().ask(path, **body | ({"locale": "zh-CN"} if path == "recommend" else {}))
+
+    import app.load_test
+    app.load_test.Visitor = Chinese
+    found = cold_start(url, settings, restarts=5)
+    return {name: value for name, value in found.items() if name != "server"}
+
+
+class Person:
+    """Opens a new connection for every request, so that any of the processes may answer."""
+
+    def __init__(self, url, cookies=()):
+        self.url, self.cookies = url, dict(cookies)
+
+    def send(self, method, path, **body):
+        with httpx.Client(base_url=self.url, cookies=self.cookies, timeout=30) as http:
+            answer = http.request(method, f"/api/v2/{path}", json=body or None)
+            self.cookies.update(http.cookies)
+        return answer
+
+    def post(self, path, **body):
+        answer = self.send("POST", path, **body)
+        assert answer.status_code == 200, (path, answer.status_code, answer.text)
+        return answer.json()
+
+    def session(self):
+        return self.send("GET", "session?include=feedback").json()
+
+
+def keys(state):
+    return [item["item_key"] for item in state["items"]]
+
+
+def flow(url, settings, workers):
+    done = []
+
+    def walk(base, number):
+        me, rng = Person(base), random.Random(number)
+        chinese = {"filters": MOVIES, "limit": 10, "locale": "zh-CN"}
+        wanted = rng.choice(["回声", "echo", "雾港", "City"])
+        first = me.post("recommend", request_id="a", state_version=0, **chinese)
+        found = me.post("search", query=wanted, domain="movie", locale="zh-CN", limit=20)
+        now = me.session()
+        assert (now["items"], now["state_version"], now["feedback"]["active_events"]) == (first["items"], 1, [])
+
+        pick = rng.choice([item for item in found["items"] if item["item_key"] not in keys(first)])["item_key"]
+        like, answers = {"event_id": "like", "state_version": 1, "action": "like", "item_key": pick}, []
+        together(4, lambda _: answers.append(me.send("POST", "feedback", **like, search_id=found["search_id"])))
+        assert [answer.status_code for answer in answers] == [200] * 4 and len({answer.text for answer in answers}) == 1
+        liked = me.session()
+        assert len(liked["feedback"]["active_events"]) == 1
+        assert (keys(liked) != keys(first)) == (settings["PRISM_PERSONALIZATION"] != "off")
+        for key in keys(liked):
+            for reason in me.post("explanations", snapshot_id=liked["snapshot_id"], item_key=key)["reasons"]:
+                assert reason["kind"] != "preference" or reason["reference"]["item_key"] == pick
+
+        english = me.post("recommend", request_id="b", state_version=2, **chinese | {"locale": "en"})
+        assert not any("\u4e00" <= sign <= "\u9fff" for item in english["items"] for sign in item["title"])
+        late = me.send("POST", "feedback", event_id="late", state_version=2, action="save", item_key=keys(liked)[0],
+                       snapshot_id=liked["snapshot_id"])
+        assert (late.status_code, late.json()["error"]["code"]) == (409, "STALE_STATE")
+
+        me.post("recommend", request_id="c", state_version=3, **chinese)
+        undone = me.post("feedback", event_id="undo", state_version=4, action="undo", target_event_id="like")
+        assert undone["items"] == first["items"] and me.session()["feedback"]["liked_item_keys"] == []
+        gone = me.send("POST", "explanations", snapshot_id=liked["snapshot_id"], item_key=keys(liked)[0])
+        assert gone.status_code == 409
+        done.append((me, first["items"]))
+
+    with Server(url, settings, workers) as server:
+        together(12, lambda number: walk(server.url, number))
+    with Server(url, settings, workers) as server:
+        for me, items in done:
+            again = Person(server.url, me.cookies).session()
+            assert (again["items"], again["state_version"]) == (items, 5)
+    return {"people": len(done), "passed": True}
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python -m tests.integration.phase4")
+    parser.add_argument("what", choices=["load", "cold", "flow"])
+    parser.add_argument("--personalization", default="structured")
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--seconds", type=int, default=20)
+    parser.add_argument("--mixed", action="store_true")
+    chosen = parser.parse_args()
+    if not (server := os.environ.get("PRISM_TEST_DATABASE_URL")):
+        parser.error("PRISM_TEST_DATABASE_URL is not set")
+    settings = {"PRISM_PERSONALIZATION": chosen.personalization}
+    with temporary_database(server) as database:
+        fill(database)
+        url = database.render_as_string(hide_password=False)  # For the environment of the server, nothing prints it.
+        if chosen.what == "load":
+            found = load(url, settings, chosen.workers, chosen.seconds, chosen.mixed)
+        elif chosen.what == "cold":
+            found = cold(url, settings)
+        else:
+            found = flow(url, settings, chosen.workers)
+    print(json.dumps({"what": chosen.what, **settings, "workers": chosen.workers, **found}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

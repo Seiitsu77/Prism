@@ -110,7 +110,7 @@ def test_an_upgrade_keeps_sessions_from_before(server):
                 "SELECT id, 's-old', 1, 'movie:demo:2', '弈局尽头', 0.8, '{}', '{\"minutes\": 100}' FROM sessions",
             ):
                 db.exec_driver_sql(statement)
-        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0007"):
+        with pytest.raises(DatabaseNotReady, match="at 0001, expected 0008"):
             check_ready(engine)
         command.upgrade(alembic_config(url), "head")
         app = create_app(Settings(storage="postgres", database_url=url.render_as_string(hide_password=False)))
@@ -228,7 +228,7 @@ def test_a_session_can_be_erased_deliberately(movies, database, sql, session_id)
     engine = make_engine(database)
     with engine.begin() as db:
         db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
-        for table in ("idempotency_records", "impressions", "interaction_events", "snapshot_items",
+        for table in ("idempotency_records", "impressions", "interaction_events", "searches", "snapshot_items",
                       "recommendation_snapshots"):
             db.exec_driver_sql(f"DELETE FROM {table} WHERE session_id = %s", (session,))
         db.exec_driver_sql("DELETE FROM sessions WHERE id = %s", (session,))
@@ -236,8 +236,10 @@ def test_a_session_can_be_erased_deliberately(movies, database, sql, session_id)
     assert movies.session().json()["state_version"] == 0
 
 
+SEARCH = ("INSERT INTO searches (session_id, search_id, display_locale, display_policy, title_revision, "
+          "catalog_revision, expires_at) VALUES (:s, 'q', 'en', 'movie-title-1', 0, 0, now())")
 EVENT = ("INSERT INTO interaction_events (session_id, event_id, state_version, action, item_key, title, snapshot_id, "
-         "target_event_id) VALUES (:s, :e, :v, :a, :k, :t, :n, :g)")
+         "search_id, target_event_id) VALUES (:s, :e, :v, :a, :k, :t, :n, :q, :g)")
 
 
 @pytest.mark.parametrize("change", [
@@ -251,14 +253,42 @@ EVENT = ("INSERT INTO interaction_events (session_id, event_id, state_version, a
     {"a": "undo", "k": None, "t": None, "n": None},
     {"a": "undo", "g": "s"},
     {"a": "undo", "g": "nope", "k": None, "t": None, "n": None},
+    {"q": "q"},  # From a list and from a search.
+    {"q": "nope", "n": None},
+    {"q": "q", "n": None, "k": "movie:demo:2"},  # Not what that search has found.
+    {"q": "q", "n": None, "a": "save"},  # Only a like can come from a search.
+    {"q": "q", "a": "undo", "g": "s", "k": None, "t": None, "n": None},
 ])
 def test_impossible_events_are_rejected(movies, sql, session_id, change):
     movies.feedback("save", "movie:demo:1", event_id="s", snapshot_id=movies.state["snapshot_id"])
     good = {"s": session_id(movies), "e": "x", "v": 9, "a": "like", "k": "movie:demo:1", "t": "倒数第七步",
-            "n": movies.state["snapshot_id"], "g": None}
+            "n": movies.state["snapshot_id"], "q": None, "g": None}
+    sql(SEARCH, s=good["s"])
+    sql("INSERT INTO search_hits VALUES (:s, 'q', 'movie:demo:1', '倒数第七步')", s=good["s"])
     with pytest.raises(IntegrityError):
         sql(EVENT, **good | change)
     assert sql(EVENT, **good) == 1
+    assert sql(EVENT, **good | {"n": None, "q": "q", "e": "y", "v": 10}) == 1
+
+
+def test_what_a_search_found_is_not_changed_and_stays_as_long_as_a_like_refers_to_it(movies, sql, session_id):
+    session = session_id(movies)
+    sql(SEARCH, s=session)
+    sql("INSERT INTO search_hits VALUES (:s, 'q', 'movie:demo:1', '倒数第七步')", s=session)
+    for table in ("searches", "search_hits"):
+        with pytest.raises(DBAPIError, match=f"UPDATE on {table} is not allowed"):
+            sql(f"UPDATE {table} SET search_id = 'other'")
+    sql(EVENT, s=session, e="x", v=9, a="like", k="movie:demo:1", t="倒数第七步", n=None, q="q", g=None)
+    with pytest.raises(IntegrityError, match="fk_interaction_events_search_hits"):
+        sql("DELETE FROM searches")
+
+
+@pytest.mark.parametrize("values", ["'en', NULL, NULL", "NULL, 'movie-title-1', 0", "'en', 'movie-title-1', 999"])
+def test_a_list_says_all_about_its_language_or_nothing(movies, sql, session_id, values):
+    insert = ("INSERT INTO recommendation_snapshots (session_id, snapshot_id, state_version, filters, item_limit, engine, "
+              "display_locale, display_policy, title_revision) VALUES (:s, 'x', 9, '{}', 1, 'fake', {})")
+    with pytest.raises(IntegrityError):
+        sql(insert.replace("{})", values + ")"), s=session_id(movies))
 
 
 def test_an_undo_cannot_reach_into_another_session_or_happen_twice(movies, boot, browser, sql, session_id):
@@ -267,10 +297,10 @@ def test_an_undo_cannot_reach_into_another_session_or_happen_twice(movies, boot,
     other.chat("想看心理博弈类电影")
     undo = {"a": "undo", "k": None, "t": None, "n": None, "g": "s"}
     with pytest.raises(IntegrityError):
-        sql(EVENT, s=session_id(other), e="u", v=9, **undo)
-    assert sql(EVENT, s=session_id(movies), e="u1", v=9, **undo) == 1
+        sql(EVENT, s=session_id(other), e="u", v=9, q=None, **undo)
+    assert sql(EVENT, s=session_id(movies), e="u1", v=9, q=None, **undo) == 1
     with pytest.raises(IntegrityError):
-        sql(EVENT, s=session_id(movies), e="u2", v=10, **undo)
+        sql(EVENT, s=session_id(movies), e="u2", v=10, q=None, **undo)
 
 
 @pytest.mark.parametrize("change", [
@@ -319,111 +349,129 @@ def test_a_rollback_does_not_drop_what_is_shown(library):
 
 
 TITLES = """
+    WITH added AS (INSERT INTO title_revisions (revision, action, source) VALUES (1, 'import', 'wikidata') RETURNING revision)
+    INSERT INTO localized_titles (item_key, from_revision, source, snapshot, title_zh_cn)
+    SELECT 'movie:wikidata:Q1', revision, 'wikidata', 's', '名' FROM added"""
+OLD_TITLES = """
     INSERT INTO localized_titles (item_key, source, snapshot, title_zh_cn) VALUES ('movie:wikidata:Q1', 'wikidata', 's', '名')"""
+FILM = {"schema_version": 1, "item_key": "movie:wikidata:Q1", "title": "片", "minutes": 90, "provenance": {"snapshot": "s"}}
+MOVIES = {"domain": "movie", "themes": []}
 
 
-def test_localized_titles_come_and_go_without_touching_anything_else(shop, browser):
+def rest(shop):
+    """Everything but the names."""
+    return {table: shop.sql(f"SELECT xmin::text, t::text FROM {table} t ORDER BY 2") for (table,) in shop.sql(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' "
+        "AND table_name NOT IN ('localized_titles', 'title_revisions', 'alembic_version')")}
+
+
+def step(shop, revision, *x):
     from alembic import command
 
     from app.db import alembic_config
+    config = alembic_config(shop.url)
+    config.cmd_opts = argparse.Namespace(x=list(x))
+    (command.upgrade if revision == "head" else command.downgrade)(config, revision)
 
-    def rest():
-        return {table: shop.sql(f"SELECT xmin::text, t::text FROM {table} t ORDER BY 2") for (table,) in shop.sql(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' "
-            "AND table_name NOT IN ('localized_titles', 'alembic_version')")}
 
-    def step(revision, *x):
-        config = alembic_config(shop.url)
-        config.cmd_opts = argparse.Namespace(x=list(x))
-        (command.upgrade if revision == "head" else command.downgrade)(config, revision)
-
-    shop.publish({"schema_version": 1, "item_key": "movie:wikidata:Q1", "title": "片", "minutes": 90,
-                  "provenance": {"snapshot": "s"}})
+def test_localized_titles_come_and_go_without_touching_anything_else(shop, browser):
+    shop.publish(FILM)
     api = browser(shop.boot())
-    api.recommend({"domain": "movie", "themes": []})
-    api.feedback("like", "movie:wikidata:Q1")
-    before, tables = rest(), catalogue(shop.url)
+    api.recommend(MOVIES)
+    api.feedback("like", FILM["item_key"])
+    before, tables = rest(shop), catalogue(shop.url)
     assert len(before) > 10 and before["interaction_events"]
-    step("0006")  # There are no names yet, so nothing is lost.
-    assert rest() == before
-    assert {row for row in tables if "localized_titles" not in row[1]} == catalogue(shop.url)
-    step("head")
-    assert rest() == before and catalogue(shop.url) == tables
+    step(shop, "0006")  # There are no names yet, so nothing is lost.
+    assert not any(name in what for _, what, _ in catalogue(shop.url)
+                   for name in ("localized_titles", "title_revision", "searches", "search_hits", "display"))
+    step(shop, "head")
+    assert rest(shop) == before and catalogue(shop.url) == tables
     shop.sql(TITLES)
     with pytest.raises(RuntimeError, match="localized_titles is not empty"):
-        step("0006")
+        step(shop, "0006")
     assert shop.sql("SELECT title_zh_cn FROM localized_titles") == [("名",)]
-    step("0006", "drop_data=yes")
-    assert rest() == before
-    step("head")
-    assert rest() == before and shop.sql("SELECT count(*) FROM localized_titles") == [(0,)]
+    step(shop, "0006", "drop_data=yes")
+    step(shop, "head")
+    assert rest(shop) == before and shop.sql("SELECT count(*) FROM localized_titles") == [(0,)]
 
 
-def test_the_service_runs_on_the_schema_before_localized_titles(shop, monkeypatch, caplog):
-    """So a new version can start before anybody has upgraded, and an upgrade needs no restart."""
-    from alembic import command
+def test_an_upgrade_to_languages_keeps_names_lists_and_feedback(shop, browser):
+    """What is there from before says nothing about a language, and the names it has can be shown in one at once."""
+    shop.publish(FILM)
+    api = browser(shop.boot())
+    api.recommend(MOVIES)
+    api.feedback("like", FILM["item_key"], event_id="before")
+    seen, stored = api.session().json(), rest(shop)
+    step(shop, "0007")
+    shop.sql(OLD_TITLES)
+    step(shop, "head")
+    assert rest(shop) == stored
+    assert shop.sql("SELECT * FROM title_revisions ORDER BY 1")[1][:3] == (1, "import", "wikidata")
+    assert shop.sql("SELECT item_key, title_zh_cn, title_en, from_revision, to_revision FROM localized_titles") == [
+        (FILM["item_key"], "名", None, 1, None)]
 
-    from app.db import DatabaseNotReady, alembic_config, check_ready
+    again = browser(shop.boot(), earlier=api)
+    assert again.session().json() == seen and "display" not in seen
+    assert [i["title"] for i in seen["items"]] == ["片"]
+    listed = again.recommend(MOVIES, locale="zh-CN").json()
+    assert [i["title"] for i in listed["items"]] == ["名"] and listed["display"]["locale"] == "zh-CN"
+    assert again.undo("before").status_code == 200
+    # A name that nobody has corrected survives the way back, and so does the feedback.
+    with pytest.raises(RuntimeError, match="The database has lists in a chosen language. Back it up"):
+        step(shop, "0007")
+    step(shop, "0007", "drop_data=yes")
+    assert shop.sql("SELECT title_zh_cn FROM localized_titles") == [("名",)]
+    assert shop.sql("SELECT event_id, action FROM interaction_events ORDER BY state_version")[0] == ("before", "like")
+    step(shop, "head")
+
+
+def test_going_back_does_not_drop_a_like_or_a_corrected_name_by_accident(shop, browser):
+    from app.catalog.titles import import_titles
+    shop.publish(FILM)
+
+    def names(title):
+        return json.dumps({"schema_version": 1, "source": "wikidata", "snapshot": "s", "items": [
+            {"item_key": FILM["item_key"], "title_zh_cn": title, "title_en": None}]}).encode()
+
+    import_titles(shop.engine, names("旧译"))
+    import_titles(shop.engine, names("新译"))
+    with pytest.raises(RuntimeError, match="The database has names that were corrected since. Back it up"):
+        step(shop, "0007")
+    api = browser(shop.boot())
+    found = api.http.post("/api/v2/search", json={
+        "query": "新译", "domain": "movie", "locale": "zh-CN", "limit": 5}).json()
+    liked = api.post("feedback", {"event_id": "e", "state_version": 0, "action": "like", "item_key": FILM["item_key"],
+                                  "search_id": found["search_id"]})
+    assert liked.status_code == 200, liked.text
+    api.state = liked.json()
+    assert api.undo("e").status_code == 200
+    api.feedback("save", FILM["item_key"], event_id="kept")
+    with pytest.raises(RuntimeError, match="has likes that came from a search, lists in a chosen language, names that"):
+        step(shop, "0007")
+    step(shop, "0007", "drop_data=yes")
+    assert shop.sql("SELECT title_zh_cn FROM localized_titles") == [("新译",)]
+    assert shop.sql("SELECT event_id FROM interaction_events") == [("kept",)]
+    step(shop, "head")
+    assert browser(shop.boot(), earlier=api).session().json()["state_version"] == 3
+
+
+@pytest.mark.parametrize("revision", ["0005", "0006", "0007"])
+def test_the_service_does_not_run_on_any_older_schema(shop, monkeypatch, revision):
+    """It could not say in which language a list is, and would lose what somebody was offered."""
+    from app.db import DatabaseNotReady
     from app.db.__main__ import main
-    config = alembic_config(shop.url)
-    shop.publish(*({"schema_version": 1, "item_key": f"movie:wikidata:Q{n}", "title": f"片{n}", "minutes": 90,
-                    "provenance": {"snapshot": "s"}} for n in (1, 2)))
-
-    def recommend(version):
-        return http.post("/api/v2/recommend", json={"request_id": f"r{version}", "state_version": version, "limit": 5,
-                                                    "filters": {"domain": "movie", "themes": []}})
-
-    def lookup():
-        return http.post("/api/v2/presentations/lookup", json={"item_keys": ["movie:wikidata:Q1"]})
-
-    command.downgrade(config, "0006")
+    wrong = f"at {revision}, expected 0008. Run: python -m alembic -c app/alembic.ini upgrade head"
+    monkeypatch.setenv("PRISM_DATABASE_URL", shop.url.render_as_string(hide_password=False))
+    step(shop, revision)
     try:
-        with TestClient(shop.boot(settings={"personalization": "structured"})) as http:
-            assert "looking them up answers 503. Run: python -m alembic" in caplog.text
-            state = recommend(0).json()
-            assert len(state["items"]) == 2
-            for n, action in enumerate(("save", "like"), 1):
-                state = http.post("/api/v2/feedback", json={
-                    "event_id": f"e{n}", "state_version": n, "action": action, "item_key": "movie:wikidata:Q2",
-                    "snapshot_id": state["snapshot_id"]}).json()
-            assert http.post("/api/v2/chat", json={"request_id": "c", "state_version": 3, "domain": "movie", "message":
-                             "90分钟以内", "snapshot_id": state["snapshot_id"]}).status_code == 200
-            state = http.get("/api/v2/session?include=feedback").json()
-            assert state["feedback"]["liked_item_keys"] == ["movie:wikidata:Q2"]
-            assert http.get("/healthz").status_code == 200
-            assert (lookup().status_code, lookup().json()["error"]["code"]) == (503, "SERVICE_UNAVAILABLE")
-            assert http.get("/api/v2/session?include=feedback").json() == state
-
-            # Whatever changes the catalogue still needs the current schema.
-            monkeypatch.setenv("PRISM_DATABASE_URL", shop.url.render_as_string(hide_password=False))
-            with pytest.raises(DatabaseNotReady, match="at 0006, expected 0007"):
-                check_ready(shop.engine)
-            with pytest.raises(SystemExit, match="at 0006, expected 0007"):
-                main(["remove-titles", "--source", "wikidata"])
-
-            command.upgrade(config, "head")
-            assert lookup().json() == {"items": []}
-            shop.sql(TITLES)
-            assert [item["title_zh_cn"] for item in lookup().json()["items"]] == ["名"]
-            assert http.get("/api/v2/session?include=feedback").json() == state
-    finally:
-        command.upgrade(config, "head")
-
-
-def test_the_service_does_not_run_on_any_older_schema(shop):
-    from alembic import command
-
-    from app.db import DatabaseNotReady, alembic_config
-    config = alembic_config(shop.url)
-    command.downgrade(config, "0005")
-    try:
-        with pytest.raises(DatabaseNotReady, match="at 0005, expected 0007"), TestClient(shop.boot()):
+        with pytest.raises(DatabaseNotReady, match=wrong), TestClient(shop.boot()):
             pass
-        with pytest.raises(DatabaseNotReady, match="at 0005, expected 0007"):
+        with pytest.raises(DatabaseNotReady, match=wrong):
             shop.catalog().check()
+        with pytest.raises(SystemExit, match=wrong):
+            main(["remove-titles", "--source", "wikidata"])
     finally:
-        config.cmd_opts = argparse.Namespace(x=["drop_data=yes"])
-        command.upgrade(config, "head")
+        step(shop, "head")
 
 
 def test_texts_cleared_before_vectors_existed_have_to_be_approved_again(library):

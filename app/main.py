@@ -1,6 +1,7 @@
 """FastAPI application. Run with `python -m uvicorn app.main:app --port 8000` from the repo root."""
 from __future__ import annotations
 
+import gc
 import logging
 import secrets
 from collections.abc import AsyncIterator, Callable
@@ -21,15 +22,20 @@ from app.agent.tools import Toolbox
 from app.config import Settings
 from app.engine import EngineAdapter, RecommendFn, describe_engine, load_engine
 from app.errors import ServiceUnavailable, install_error_handlers
+from app.explanations import Explainer
 from app.schemas import (
     ChatRequest,
     ChatResponse,
     ErrorResponse,
+    ExplanationRequest,
+    ExplanationResponse,
     FeedbackRequest,
     FeedbackResponse,
     LookupRequest,
     LookupResponse,
     RecommendRequest,
+    SearchRequest,
+    SearchResponse,
     StateResponse,
 )
 from app.service import PrismService, Reply
@@ -76,9 +82,10 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     """
     settings = settings or Settings.from_env()
     settings.validate()
-    database = catalog = titles = None
+    database = catalog = titles = search = None
     if settings.needs_database:
         # Imported here so that memory mode works without the database packages.
+        from app.catalog.search import TitleSearch
         from app.catalog.serving import PostgresCatalog
         from app.catalog.titles import Titles
         from app.db import make_engine
@@ -89,6 +96,7 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             store = store or PostgreSQLSessionStore(database)
         if settings.catalog == "postgres":
             catalog, titles = PostgresCatalog(database), Titles(database)
+            search = TitleSearch(database, catalog)
     sessions = store or InMemorySessionStore()
     personalized = settings.personalization != "off" and not engine
     if strategy and not personalized:
@@ -112,7 +120,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
                             over_catalog=catalog is not None and not engine)
     toolbox = Toolbox(adapter, exclusions)
     parser = parser or make_parser(settings)
-    service = PrismService(sessions, Agent(parser, toolbox, new_id), toolbox, new_id)
+    service = PrismService(sessions, Agent(parser, toolbox, new_id), toolbox, new_id, search,
+                           Explainer(catalog, personal), clock)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
                 settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
 
@@ -126,12 +135,14 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             # An unknown token is never adopted: the service answers with a new one instead.
             sent = request.cookies.get(COOKIE)
             token, answer = action(sent)
-            body = answer.to_wire(include_feedback="feedback" in (include or ()))
-            response = JSONResponse(body, headers={"Cache-Control": "no-store"})
-            if token != sent:
-                response.set_cookie(COOKIE, token, path=PREFIX, httponly=True,
-                                    samesite="lax", secure=settings.cookie_secure)
-            return response
+            return reply(sent, token, answer.to_wire(include_feedback="feedback" in (include or ())))
+
+    def reply(sent: str | None, token: str | None, body: dict[str, Any]) -> JSONResponse:
+        response = JSONResponse(body, headers={"Cache-Control": "no-store"})
+        if token != sent:
+            response.set_cookie(COOKIE, token, path=PREFIX, httponly=True,
+                                samesite="lax", secure=settings.cookie_secure)
+        return response
 
     router = APIRouter(prefix=PREFIX)
     errors: dict[int | str, dict[str, Any]] = {
@@ -155,8 +166,27 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     def feedback(request: Request, body: Annotated[FeedbackRequest, Body()], include: Include = None):
         return handle(request, include, lambda token: service.feedback(token, body))
 
-    # Not in contracts/ yet. It neither reads nor starts a session, and it fails on its own: the lists above
-    # do not need it. No other catalogue than the one in PostgreSQL has localized titles.
+    # The rest is not in contracts/ yet: docs/agent/phase4-api-proposal.md. Neither of these two changes a session.
+    @router.post("/search", response_model=SearchResponse,
+                 responses={status: errors[status] for status in (422, 503)})
+    def find(request: Request, body: SearchRequest):
+        with telemetry.measured("search") as line:
+            sent = request.cookies.get(COOKIE)
+            token, found = service.search(sent, body)
+            line.update(domain=body.domain, locale=body.locale, returned=len(found["items"]),
+                        more=found["next_cursor"] is not None)
+            return reply(sent, token, found)
+
+    @router.post("/explanations", response_model=ExplanationResponse, responses=errors)
+    def explain(request: Request, body: ExplanationRequest):
+        with telemetry.measured("explanation") as line:
+            sent = request.cookies.get(COOKIE)
+            found = service.explain(sent, body)
+            line.update(category=found["category"])
+            return reply(sent, sent, found)
+
+    # It neither reads nor starts a session, and it fails on its own: the lists above do not need it. No other
+    # catalogue than the one in PostgreSQL has localized titles.
     @router.post("/presentations/lookup", response_model=LookupResponse,
                  responses={status: errors[status] for status in (422, 503)})
     def lookup(body: LookupRequest, response: Response):
@@ -169,10 +199,18 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         await run_in_threadpool(check)
         if catalog:
             await run_in_threadpool(catalog.warn_if_empty)
+            # The server takes no requests before this is done, so once /healthz answers, the first one is fast.
+            await run_in_threadpool(catalog.preload)
             await run_in_threadpool(titles.warn_if_missing)
         if personal:
             await run_in_threadpool(personal.check)
+        if catalog:
+            # The catalogue stays in memory for good. To look through it for garbage again and again takes up to
+            # 50 ms each time, in the middle of a request.
+            gc.collect()
+            gc.freeze()
         yield
+        gc.unfreeze()
         sessions.close()
         if database:
             database.dispose()

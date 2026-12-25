@@ -77,8 +77,9 @@ def test_a_suggestion_is_seen_only_after_it_was_approved(films, tmp_path):
         report = import_titles(films.engine, names(json.loads((folder / "corrections.json").read_bytes())))
         assert (report.inserted, report.updated, report.unchanged) == (0, 1, 3)
         assert shown() == {FIRST: "流光时刻表", SECOND: None, THIRD: None, NAMED: "回声之城"}
-        after = everything(films, "localized_titles")
-        assert after == {table: rows for table, rows in before.items() if table != "localized_titles"}
+        names_only = ("localized_titles", "title_revisions")
+        assert everything(films, *names_only) == {
+            table: rows for table, rows in before.items() if table not in names_only}
         assert listed(2) == ranked
 
         decide(films.engine, "wikidata", ["display"], allowed=False, basis="试验", decided_by="项目")

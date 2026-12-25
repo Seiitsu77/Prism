@@ -99,6 +99,22 @@ def timed(name: str) -> Iterator[None]:
             current[name] = round(current.get(name, 0) + milliseconds(start), 3)
 
 
+@contextmanager
+def measured(event: str) -> Iterator[dict[str, Any]]:
+    """One line of its own for a request that is not about a list: how it ended, how long it took, and what is put
+    into the dict, for which the rules above hold as well.
+    """
+    fields: dict[str, Any] = {}
+    start, outcome = perf_counter(), "OK"
+    try:
+        yield fields
+    except Exception as exc:
+        outcome = getattr(exc, "code", "INTERNAL_ERROR")
+        raise
+    finally:
+        _write(event, outcome=outcome, total_ms=milliseconds(start), **fields)
+
+
 def count_database_failure() -> None:
     _write("database_failure", totals=_totals.add("database_failures"))
 

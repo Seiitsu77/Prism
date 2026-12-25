@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from app.agent import replies
+from app.agent import offers, replies
 from app.agent.intents import (
     ClarifyIntent,
     FeedbackIntent,
@@ -17,7 +18,7 @@ from app.agent.intents import (
 )
 from app.agent.tools import Toolbox, ToolContext
 from app.errors import ModelUnavailable
-from app.schemas import LIMIT_FIELD, AnimeFilters, Item, MovieFilters, make_filters
+from app.schemas import LIMIT_FIELD, AnimeFilters, Item, Locale, MovieFilters, make_filters
 from app.session import Proposal, SessionState, Snapshot
 
 logger = logging.getLogger("prism.agent")
@@ -29,6 +30,7 @@ AnyFilters = AnimeFilters | MovieFilters
 class Turn:
     reply: str
     proposal: Proposal | None = None  # None means a question: nothing may be written.
+    offer: dict[str, Any] | None = None  # The search that a question proposes. It takes a yes to carry it out.
 
 
 class _Clarify(Exception):
@@ -41,12 +43,21 @@ class Agent:
         self._toolbox = toolbox
         self._new_id = new_id
 
-    def respond(self, state: SessionState, message: str, domain: str, seen: Snapshot | None) -> Turn:
+    def respond(self, state: SessionState, message: str, domain: str, seen: Snapshot | None,
+                locale: Locale | None = None) -> Turn:
         """`domain` is the page the user is on and `seen` the snapshot they were looking at."""
         filters = switch_domain(state.current.filters, domain)
         items = seen.items if seen else ()
-        intent = self._parse(message, IntentContext(filters, tuple(i.title for i in items), state.current.avoided))
-        context = ToolContext(state, filters)
+        context = ToolContext(state, filters, locale or state.locale)
+        reply = offers.answer(message, state.offer) if state.offer else None
+        if reply is False:
+            return Turn(offers.LEFT_AS_IT_IS)
+        if reply is None and all(message != item.title for item in items) and (
+                proposed := offers.propose(message, filters, state.current.avoided, bool(state.current.items))):
+            question, offered = proposed
+            return Turn(question, offer=offered and offered.model_dump(mode="json", exclude_none=True))
+        intent = reply or self._parse(
+            message, IntentContext(filters, tuple(i.title for i in items), state.current.avoided))
         try:
             if isinstance(intent, ClarifyIntent):
                 return Turn(intent.question)

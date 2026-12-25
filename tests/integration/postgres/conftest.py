@@ -8,7 +8,7 @@ from tests.api.conftest import Api, error_code, keys
 
 SERVER = os.environ.get("PRISM_TEST_DATABASE_URL")
 # Whatever these tests import is invented, also where it borrows the name of a real source.
-INVENTED = ("demo", "synthetic", "test", "vec", "other", "tmdb", "wikidata", "bangumi", "x", "t", "s", "a", "foo", "malmo")
+INVENTED = ("demo", "synthetic", "test", "vec", "other", "wikidata", "bangumi", "x", "t", "s", "a", "foo", "malmo")
 
 
 PERMIT = text("""
@@ -157,11 +157,12 @@ class Shop:
     def clean(self):
         for app in self.apps:
             app.state.database.dispose()
-        for table in ("idempotency_records", "impressions", "interaction_events", "snapshot_items",
+        for table in ("idempotency_records", "impressions", "interaction_events", "searches", "snapshot_items",
                       "recommendation_snapshots", "sessions", "catalog_entries"):
             self.sql(f"DELETE FROM {table}", purge=True)
         self.sql("DELETE FROM catalog_revisions WHERE revision > 0", purge=True)
-        self.sql("DELETE FROM media_items")
+        self.sql("DELETE FROM media_items")  # And with them their names.
+        self.sql("DELETE FROM title_revisions WHERE revision > 0", purge=True)
         with self.engine.begin() as db:  # A test may have changed what is permitted.
             db.exec_driver_sql("SET LOCAL prism.allow_purge = 'on'")
             db.exec_driver_sql("DELETE FROM source_permissions")

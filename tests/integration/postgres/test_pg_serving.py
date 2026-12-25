@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.catalog.approval import approve, withdraw
 from app.catalog.media import to_media
+from app.catalog.serving import PostgresCatalog
 from app.config import Settings
 from app.engine.catalog import CatalogEngine
 from app.main import create_app
@@ -653,6 +654,97 @@ def test_startup_says_so_if_nothing_is_approved(shop, caplog):
     shop.publish(work("m1"))
     with TestClient(shop.boot("memory")) as http:
         assert "No approved records" not in caplog.text and http.get("/healthz").status_code == 200
+
+
+# Reading the catalogue at the start. TestClient only starts an application that is used as a context manager.
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """How many records of which domain were read, by any catalogue."""
+    seen, load = [], PostgresCatalog._load
+
+    def listen(self, wanted):
+        seen.append(({version.split(" ")[1].split(":")[0] for version in wanted}, len(wanted)))
+        return load(self, wanted)
+
+    monkeypatch.setattr(PostgresCatalog, "_load", listen)
+    return seen
+
+
+@pytest.mark.parametrize("personalization", ["off", "labels", "structured_mmr"])
+def test_the_first_request_after_the_start_reads_no_records(shop, browser, reads, personalization):
+    rng = random.Random(5)
+    shop.publish(*(work(f"{kind}{n}", genres=rng.sample(["喜剧", "悬疑", "科幻"], 2), quality_prior=rng.random(),
+                        release_year=rng.randint(1950, 2020)) for kind, count in (("m", 60), ("a", 25)) for n in range(count)))
+    settings = {"personalization": personalization}
+
+    def visit(api):
+        lists = [api.recommend(MOVIES | {"themes": ["喜剧"], "max_minutes": 90}), api.recommend(MOVIES, limit=50)]
+        lists += [api.feedback("like", api.state["items"][0]["item_key"]), api.recommend(ANIME)]
+        assert all(titles(response) for response in lists)
+        return [response.json()["items"] for response in lists]
+
+    without = visit(browser(shop.boot(settings=settings)))
+    assert len(reads) > 1  # As it was before: each of them has to wait for what it is the first to need.
+    reads.clear()
+
+    api = browser(shop.boot(settings=settings))
+    with api.http:
+        assert reads == [({"anime"}, 25), ({"movie"}, 60)]
+        reads.clear()
+        assert visit(api) == without
+        assert reads == []
+
+
+def test_what_changes_after_the_start_is_served_as_ever(shop, browser, reads):
+    shop.publish(work("m1"), work("m2"), work("a1"))
+    api = browser(shop.boot())
+    with api.http:
+        reads.clear()
+        withdraw(shop.engine, items=["movie:synthetic:1"], basis="b")
+        assert titles(api.recommend(MOVIES)) == ["m2"] and reads == []
+        shop.publish(work("m2", title="改名"), work("m3"))
+        assert titles(api.recommend(MOVIES)) == ["改名", "m3"] and reads == [({"movie"}, 2)]
+
+
+def test_a_catalogue_that_is_empty_at_the_start_can_be_filled_later(shop, browser, reads, caplog):
+    api = browser(shop.boot())
+    with api.http:
+        assert "No approved records" in caplog.text and "in advance" not in caplog.text and reads == []
+        assert titles(api.recommend(MOVIES)) == []
+        shop.publish(work("m1"))
+        assert titles(api.recommend(MOVIES)) == ["m1"]
+
+
+def test_records_that_cannot_be_read_do_not_stop_the_start(shop, browser, helpers, monkeypatch, caplog):
+    """One channel being broken is no reason to take the other one away as well."""
+    shop.publish(work("m1"), work("a1"))
+    load = PostgresCatalog._load
+
+    def broken(self, wanted):
+        if "anime:" in wanted[0]:
+            raise ValueError("私密")
+        return load(self, wanted)
+
+    monkeypatch.setattr(PostgresCatalog, "_load", broken)
+    api = browser(shop.boot())
+    with api.http:
+        assert "Could not read the anime catalogue in advance (ValueError)" in caplog.text
+        assert "movie catalogue" not in caplog.text and "私密" not in caplog.text
+        assert api.http.get("/healthz").status_code == 200
+        assert titles(api.recommend(MOVIES)) == ["m1"]
+        failing(api.recommend(ANIME), helpers)
+        monkeypatch.setattr(PostgresCatalog, "_load", load)
+        assert titles(api.recommend(ANIME)) == ["a1"]
+
+
+def test_the_collector_leaves_the_catalogue_alone_while_the_server_runs(shop, browser):
+    shop.publish(work("m1"))
+    assert gc.get_freeze_count() == 0
+    with TestClient(shop.boot()):
+        assert gc.get_freeze_count() > 0
+    assert gc.get_freeze_count() == 0
 
 
 def test_labels_are_normalised_like_the_module_does(shop):
