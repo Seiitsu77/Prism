@@ -9,12 +9,11 @@ from fractions import Fraction
 from math import ceil
 from types import MappingProxyType
 
-from backend.domains.media import Media, clean
+from backend.domains.media import Media, check_catalog_metadata, clean
 
 ADAPTER_VERSION = "wikidata-movie-3"
 ZH = ("zh-hans", "zh-cn", "zh-sg", "zh-my", "zh", "zh-hant", "zh-tw", "zh-hk", "zh-mo")
 LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?")
-RESEARCH = re.compile(r"movielens|myanimelist|mal([ 0-9_:-]|$)|anime[ _-]?compass", re.I)
 
 # Vocabulary v1. These IDs belong only to the invented fixtures, never a global QID map.
 GENRES = ("悬疑", "推理", "科幻", "奇幻", "冒险", "恋爱", "喜剧", "运动", "音乐", "历史",
@@ -324,9 +323,9 @@ def validate(row, snapshot):
             or not isinstance(row.get("referenced", {}), dict)):
         raise ValueError("invalid identity")
     source = obj(row.get("provenance"))
+    check_catalog_metadata(source, provenance=True)
     if (not text(snapshot) or clean(snapshot) != snapshot or source.get("snapshot") != snapshot
-            or source.get("research_only", False) is not False
-            or any(isinstance(v, str) and RESEARCH.match(v) for v in source.values())):
+            or source.get("research_only", False) is not False):
         raise ValueError("invalid provenance")
     for key in ("url", "license", "content_hash"):
         if source.get(key) is not None and not text(source[key]):

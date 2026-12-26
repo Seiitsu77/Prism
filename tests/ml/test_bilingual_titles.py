@@ -82,6 +82,8 @@ class TitleTests(unittest.TestCase):
         first, *rest = example()
         for invalid in (None, {}, row(5), row(2), dict(first, item_id="Q01"),
                         dict(first, provenance={"snapshot": "other"}),
+                        dict(first, provenance={"snapshot": SNAPSHOT, "source": "TMDB"}),
+                        row(en="https://example.invalid/poster.jpg"),
                         dict(first, provenance={"snapshot": SNAPSHOT, "review": ["pending"]}),
                         dict(first, provenance={"snapshot": SNAPSHOT, "research_only": True})):
             with self.assertRaises(ValueError):

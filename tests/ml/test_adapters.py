@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.domains.media import Media
-from ml.adapters import BangumiArchiveAdapter, MovieLensAdapter, TMDBMovieAdapter
+from backend.domains.media import Media, Provenance
+from ml.adapters import BangumiArchiveAdapter, MovieLensAdapter
 from ml.ingest import ingest
+from ml.wikidata_fixture import film
 
 
 def run(source, text, after=0):
@@ -22,9 +23,9 @@ class AdapterTests(unittest.TestCase):
     def test_local_cli_handles_utf8_and_exit_status(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "synthetic input.jsonl"
-            command = [sys.executable, "-S", "-m", "ml.ingest", "tmdb", str(path),
+            command = [sys.executable, "-S", "-m", "ml.ingest", "synthetic", str(path),
                        "--snapshot", "synthetic-v1"]
-            good = '{"id":99,"title":"纸山"}\n'
+            good = '{"item_key":"movie:test:99","title":"纸山"}\n'
             for text, status in ((good, 0), (good + "invalid\n", 1)):
                 path.write_text(text, encoding="utf-8-sig")
                 proc = subprocess.run(command, capture_output=True, encoding="utf-8",
@@ -40,7 +41,9 @@ class AdapterTests(unittest.TestCase):
             "tags": [{"name": "试验", "count": 4}], "meta_tags": ["推理", "试验"],
             "series": True,
         }, snapshot="v1")
-        other = TMDBMovieAdapter().normalize({"id": 42, "title": "棋"}, snapshot="v1")
+        other = Media(item_key="movie:test:42", title="棋", provenance=Provenance("v1"))
+        with self.assertRaises(ValueError):
+            item.to_database_record()
         self.assertNotEqual(item.item_key, other.item_key)
         self.assertEqual(item.item_key, "anime:bangumi:42")
         self.assertEqual((item.title, item.original_title), ("银色棋盘", "銀の盤"))
@@ -51,64 +54,82 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(item.episodes)
         self.assertIsNone(item.semantic_text)
 
-    def test_tmdb_details_and_missing_metadata(self):
-        item = TMDBMovieAdapter().normalize({
-            "id": 55, "original_title": "Paper Hill", "title": "",
-            "overview": "纸山", "release_date": "", "runtime": 0, "vote_count": 0,
-            "vote_average": 0, "genres": [{"id": 1, "name": "悬疑"}],
-            "production_companies": [{"id": 1, "name": "纸山工作室"}],
-            "belongs_to_collection": {"id": 42, "name": "纸山系列"},
-            "semantic_fields": ["overview"],
-        }, snapshot="local-1")
-        self.assertEqual(item.family_id, "42")
-        self.assertEqual(item.studios, ("纸山工作室",))
-        self.assertEqual(item.genres, ("悬疑",))
-        self.assertEqual(item.title, "Paper Hill")
-        self.assertEqual((item.rating_count, item.minutes, item.quality_prior), (0, 0, 0))
-        self.assertIsNone(item.popularity)
-        self.assertIsNone(item.release_year)
-        self.assertIsNone(item.semantic_text)
-        self.assertEqual(item.provenance.snapshot, "local-1")
+    def test_disallowed_sources_rejected_before_reading_input(self):
+        for source in ("tmdb", "movielens", "bangumi", "mal", "anime_compass", "other"):
+            for database in (False, True):
+                with self.subTest(source=source, database=database), self.assertRaisesRegex(ValueError, "not enabled"):
+                    ingest(None, source=source, database=database, snapshot="fixture",
+                           output=io.StringIO(), errors=io.StringIO())
+        command = [sys.executable, "-B", "-S", "-m", "ml.ingest", "tmdb", "absent.jsonl",
+                   "--snapshot", "fixture", "--database"]
+        proc = subprocess.run(command, capture_output=True, cwd=Path(__file__).resolve().parents[2])
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        self.assertIn(b"invalid choice", proc.stderr)
 
-    def test_research_csv_only(self):
-        text = ('movieId,title,genres\n1,"Moon, Paper (2020)",Drama|Mystery\n'
-                '2,青纸,(no genres listed)\n1,Duplicate,Drama\n3,Bad\n')
-        stats, rows, _ = run("movielens", text)
-        self.assertEqual((stats["duplicate"], stats["malformed"]), (1, 1))
-        self.assertTrue(rows[0]["research_only"])
-        self.assertEqual(rows[0]["title"], "Moon, Paper")
-        self.assertEqual(rows[0]["release_year"], 2020)
-        self.assertEqual(rows[1]["genres"], [])
-        self.assertNotIn("semantic_text", rows[0])
-        self.assertNotIsInstance(MovieLensAdapter().normalize(
-            {"movieId": "8", "title": "X", "genres": ""}, snapshot="s"
-        ), Media)
+    def test_research_is_separate_from_catalog(self):
+        adapter = MovieLensAdapter()
+        record = adapter.normalize({"movieId": "1", "title": "Moon, Paper (2020)",
+                                    "genres": "Drama|Mystery"}, snapshot="fixture")
+        self.assertTrue(record.record()["research_only"])
+        self.assertEqual((record.title, record.release_year), ("Moon, Paper", 2020))
+        self.assertNotIn("semantic_text", record.record())
+        self.assertNotIsInstance(record, Media)
+        self.assertEqual(adapter.normalize({"movieId": "2", "title": "青纸", "genres": "(no genres listed)"},
+                                           snapshot="fixture").genres, ())
         with self.assertRaises(ValueError):
-            run("movielens", "userId,movieId,rating,timestamp\n")
+            adapter.normalize({"userId": "1", "movieId": "2", "rating": "4"}, snapshot="fixture")
+
+    def test_blocked_sources_relations_and_external_images(self):
+        fields = dict(item_key="movie:synthetic:42", title="自编", provenance=Provenance("fixture"))
+        for source in ("tmdb", "themoviedb", "tmdb_cache", "mal", "anime-compass", "myanimelist", "movielens"):
+            key = f"movie:{source}:42"
+            for change in (dict(item_key=key), dict(relations=[key])):
+                with self.assertRaises(ValueError):
+                    Media(**{**fields, **change})
+        for metadata in ({"extra": [{"tmdb_id": 4}]}, {"poster_url": "/asset"},
+                         {"art": "https://example.invalid/cover"}, {"src": "data:image/png;base64,AAAA"}):
+            with self.assertRaises(ValueError):
+                Media(**fields, metadata_json=json.dumps(metadata))
+        with self.assertRaises(ValueError):
+            Media(**fields, description="https://example.invalid/cover.png")
+
+    def test_no_third_party_metadata_in_either_export(self):
+        for change in ({"url": "https://example.invalid/image.jpg"}, {"cache": [{"source": "TMDB"}]},
+                       {"page": "https://image.tmdb.org/invented.jpg"},
+                       {"page": "https://example.invalid/file.jpg"},
+                       {"extra": [{"license": "https://example.invalid/file.jpg"}]},
+                       {"nested": {"poster_url": "https://example.invalid/cover"}}):
+            row = film(7)
+            row["provenance"].update(change)
+            output, presentations, errors = io.StringIO(), io.StringIO(), io.StringIO()
+            stats = ingest(io.StringIO(json.dumps(row)), source="wikidata", output=output,
+                           presentations=presentations, errors=errors, snapshot=row["provenance"]["snapshot"])
+            self.assertEqual(stats["malformed"], 1)
+            self.assertEqual((output.getvalue(), presentations.getvalue()), ("", ""))
+            self.assertNotIn("example.invalid", errors.getvalue())
 
     def test_bad_records_are_isolated_and_not_logged(self):
-        text = '\n'.join([
-            "{broken", "[]", '{"id":true,"title":"hidden"}',
-            '{"id":1,"title":"hidden","runtime":-1}',
-            '{"id":1,"title":"hidden","release_date":"2024-02-30"}',
-            '{"id":1,"title":"hidden","genres":"bad"}',
-            '{"id":1,"title":"ok"}',
-        ])
-        stats, rows, errors = run("tmdb", text)
+        good = {"item_key": "movie:test:1", "title": "ok"}
+        rows = [dict(good, title="hidden", **bad) for bad in (
+            {"minutes": -1}, {"genres": "bad"}, {"release_year": -1}, {"poster_url": "https://example.invalid"},
+        )]
+        text = "\n".join(["{broken", "[]", *map(json.dumps, rows), json.dumps(good)])
+        stats, rows, errors = run("synthetic", text)
         self.assertEqual(stats["malformed"], 6)
-        self.assertEqual(rows[0]["item_key"], "movie:tmdb:1")
+        self.assertEqual(rows[0]["item_key"], "movie:test:1")
         self.assertNotIn("hidden", errors)
         self.assertIn('"record": 6', errors)
 
     def test_resume_rebuilds_duplicate_state(self):
-        text = ('{"id":1,"name":"A","type":2}\n{"type":4}\n'
-                '{"id":"001","name":"B","type":2}\n{"id":2,"name":"C","type":2}\n')
-        stats, rows, errors = run("bangumi", text)
-        self.assertEqual(stats, {"accepted": 2, "skipped": 1, "malformed": 0, "duplicate": 1})
+        text = '\n'.join(json.dumps(dict(item_key=f"movie:test:{key}", title=title))
+                         for key, title in ((1, "A"), (1, "B"), (2, "C")))
+        stats, rows, errors = run("synthetic", text)
+        self.assertEqual(stats, {"accepted": 2, "skipped": 0, "malformed": 0, "duplicate": 1})
         self.assertEqual(rows[0]["title"], "A")
-        self.assertEqual(run("bangumi", text, after=2)[1:], (rows[1:], errors))
+        self.assertEqual(run("synthetic", text, after=1)[1:], (rows[1:], errors))
         with self.assertRaises(ValueError):
-            run("bangumi", text, after=5)
+            run("synthetic", text, after=5)
 
     def test_synthetic_whitelist(self):
         text = ('{"item_key":"tv:synthetic:1","title":" 雨 ","episodes":3}\n'

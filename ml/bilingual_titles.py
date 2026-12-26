@@ -11,6 +11,8 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
+from backend.domains.media import check_catalog_metadata, check_catalog_text
+
 from . import wikidata as wd
 from .catalog_5000 import SIZE, SNAPSHOT, checked_input
 from .ingest import _rows
@@ -35,6 +37,7 @@ def clean(value):
 def extract(row, snapshot):
     row = wd.obj(row)
     provenance = wd.obj(row.get("provenance"))
+    check_catalog_metadata(provenance, provenance=True)
     qid = wd.qid(row.get("item_id"))
     entity = row.get("entity")
     if (not qid or not isinstance(entity, dict) or provenance.get("snapshot") != snapshot
@@ -47,6 +50,7 @@ def extract(row, snapshot):
         if label.get("language", code) != code or code.lower() not in MAINLAND + ENGLISH:
             continue
         value = clean(label.get("value"))
+        check_catalog_text(value)
         if value and found.setdefault(code.lower(), value) != value:
             raise ValueError("conflicting labels for the same language code")
 
@@ -76,6 +80,7 @@ def corrections(data, snapshot, keys):
                 or not clean(entry["title_zh_cn"]) or not clean(entry["basis"])):
             raise ValueError("correction requires a catalog key, mainland title and review basis")
         result[key] = clean(entry["title_zh_cn"])
+        check_catalog_text(result[key])
     return result
 
 

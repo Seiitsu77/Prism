@@ -1,7 +1,6 @@
 """Stream a local, authorized snapshot to JSON Lines. No network or catalog writes."""
 
 import argparse
-import csv
 import json
 import sys
 import tempfile
@@ -13,19 +12,13 @@ from typing import TextIO
 from backend.domains.media import Media
 
 from . import wikidata as wd
-from .adapters import ADAPTERS, MovieLensAdapter, WikidataMovieAdapter
+from .adapters import ADAPTERS, WikidataMovieAdapter
 
 
 def _rows(stream: TextIO, source: str) -> Iterator[tuple[int, dict | None]]:
-    if source == "movielens":
-        reader = csv.DictReader(stream, strict=True)
-        if reader.fieldnames != list(MovieLensAdapter.columns):
-            raise ValueError("expected movies.csv header")
-        yield from enumerate(reader, 1)
-        return
     for number, line in enumerate(stream, 1):
         try:
-            row = json.loads(line, object_pairs_hook=wd.distinct_keys if source == "wikidata" else None)
+            row = json.loads(line, object_pairs_hook=wd.distinct_keys)
         except (ValueError, RecursionError):
             row = None
         yield number, row if isinstance(row, dict) else None
@@ -37,8 +30,8 @@ def ingest(
     vocabulary: wd.Vocabulary | None = None,
 ) -> Counter:
     """Resume an immutable snapshot by rebuilding the seen-key set through 'after'."""
-    if database and source == "movielens":
-        raise ValueError("MovieLens is research-only")
+    if source not in ADAPTERS:
+        raise ValueError("source not enabled for catalog ingestion")
     if presentations is not None and (source != "wikidata" or output is presentations):
         raise ValueError("expected separate Wikidata presentation stream")
     seen: set[str] = set()
@@ -124,8 +117,6 @@ def main() -> int:
         parser.error("--vocabulary is only valid for Wikidata")
     if (args.source == "wikidata") != (args.output_dir is not None):
         parser.error("--output-dir is required for Wikidata and only valid for that source")
-    if args.database and args.source == "movielens":
-        parser.error("MovieLens is research-only and cannot be exported to media_items")
     if args.after < 0 or not args.snapshot.strip():
         parser.error("expected nonnegative offset and nonempty snapshot")
     sys.stdout.reconfigure(encoding="utf-8")
@@ -138,8 +129,8 @@ def main() -> int:
             else:
                 stats = ingest(stream, source=args.source, snapshot=args.snapshot, after=args.after,
                                database=args.database, output=sys.stdout, errors=sys.stderr)
-    except (OSError, csv.Error, ValueError):
-        parser.error("check input, encoding, vocabulary, CSV format, checkpoint and new output directory")
+    except (OSError, ValueError):
+        parser.error("check input, encoding, vocabulary, checkpoint and new output directory")
     print(json.dumps(stats, sort_keys=True), file=sys.stderr)
     return int(bool(stats["duplicate"] or stats["malformed"]))
 

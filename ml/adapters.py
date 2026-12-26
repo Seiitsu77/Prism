@@ -79,34 +79,6 @@ class BangumiArchiveAdapter:
         )
 
 
-class TMDBMovieAdapter:
-    """One movie details object, not a paginated search response."""
-
-    def normalize(self, row: dict, *, snapshot: str) -> Media:
-        collection = row.get("belongs_to_collection")
-        family = None
-        if collection is not None:
-            if not isinstance(collection, dict):
-                raise ValueError("invalid collection")
-            family = _id(collection.get("id"))
-        original = _optional(row.get("original_title"))
-        return Media(
-            item_key="movie:tmdb:" + _id(row.get("id")),
-            title=_title(row.get("title"), original),
-            original_title=original,
-            description=_optional(row.get("overview")),
-            genres=_names(row.get("genres")),
-            studios=_names(row.get("production_companies")),
-            minutes=row.get("runtime"),
-            family_id=family,
-            release_year=_year(row.get("release_date")),
-            quality_prior=_prior(row.get("vote_average")),
-            popularity=row.get("popularity"),
-            rating_count=row.get("vote_count"),
-            provenance=Provenance(snapshot),
-        )
-
-
 @dataclass(frozen=True)
 class ResearchMovie:
     """A research row deliberately has no public catalog domain or ranking fields."""
@@ -170,13 +142,10 @@ class WikidataMovieAdapter:
 
 
 class Adapter(Protocol):
-    def normalize(self, row: dict, *, snapshot: str) -> Media | ResearchMovie | None: ...
+    def normalize(self, row: dict, *, snapshot: str) -> Media | None: ...
 
 
 ADAPTERS: dict[str, Adapter] = {
     "wikidata": WikidataMovieAdapter(),
     "synthetic": SyntheticCatalogAdapter(),
-    "bangumi": BangumiArchiveAdapter(),
-    "tmdb": TMDBMovieAdapter(),
-    "movielens": MovieLensAdapter(),
 }

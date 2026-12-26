@@ -10,10 +10,12 @@ from . import recommend_from
 from .catalog import CatalogProvider
 from .cold_start import ColdStart
 from .media import Media, clean
-from .ranking import Hit, Score, distinct_families, features, scan
+from .ranking import Hit, Score, distinct_families, features, match_themes, scan
 
 VERSION = "structured-movie-2"
 MMR_VERSION = "mmr-1"
+EVIDENCE_VERSION = "structured-evidence-2"
+NEAR_YEARS, NEAR_MINUTES = 3, 10
 
 
 class Contributions(NamedTuple):
@@ -32,6 +34,44 @@ class Explanation(NamedTuple):
     relevance: float
     parts: Contributions
     evidence: tuple[str, ...]
+    reference_key: str | None = None
+
+    @property
+    def positive(self) -> dict[str, float]:
+        return {key: value for key, value in self.parts._asdict().items() if value > 0}
+
+    @property
+    def has_substantive_match(self) -> bool:
+        """Year and duration alone cannot justify a preference explanation."""
+        p = self.parts
+        return p.genres + p.repetition > 0 or p.creators > 0 or p.studios > 0 or p.family > 0
+
+
+class Preference(NamedTuple):
+    """Internal facts to permission-check before rendering. Never infer a creator's role."""
+
+    reference_key: str
+    genres: tuple[str, ...]
+    creators: tuple[str, ...]
+    studios: tuple[str, ...]
+    same_family: bool
+    year_gap: int | None
+    minute_gap: int | None
+
+
+class Exploration(NamedTuple):
+    """Available inputs to genre/era exploration. No claim about a particular rank."""
+
+    genres: tuple[str, ...]
+    decade: int | None
+
+
+class ShownEvidence(NamedTuple):
+    themes: tuple[str, ...]
+    max_minutes: int | None
+    preference: Preference | None
+    exploration: Exploration | None
+    mmr_applied: bool
 
 
 _EMPTY = Explanation(0.0, Contributions(*(0.0,) * 7), ())
@@ -47,6 +87,7 @@ def _family(item: Media):
 
 @dataclass(frozen=True)
 class _Interest:
+    key: str
     genres: frozenset[str]
     creators: frozenset[str]
     studios: frozenset[str]
@@ -56,7 +97,7 @@ class _Interest:
 
     @classmethod
     def of(cls, item: Media):
-        return cls(frozenset(item.genres), frozenset(item.creators), frozenset(item.studios),
+        return cls(item.item_key, frozenset(item.genres), frozenset(item.creators), frozenset(item.studios),
                    item.release_year, item.minutes, _family(item))
 
 
@@ -73,9 +114,9 @@ class StructuredTaste:
         self._strength = {g: 1 - 0.5 ** n for g, n in counts.items()}
         self.confidence = len(self.interests) / (len(self.interests) + 2)
 
-    def explain(self, item: Media) -> Explanation:
+    def _best(self, item: Media):
         if item.domain != "movie":
-            return _EMPTY
+            return 0.0, None
         family = _family(item)
         best = 0.0
         winner = None
@@ -112,15 +153,64 @@ class StructuredTaste:
             value = (genre + repeat + director + studio + year + duration + series) * scale
             if value > best:
                 best = value
-                winner = (shared, scale, (genre, repeat, director, studio, year, duration, series))
+                winner = (i.key, shared, scale, (genre, repeat, director, studio, year, duration, series))
+        return best, winner
+
+    def explain(self, item: Media) -> Explanation:
+        best, winner = self._best(item)
         if winner is None:
             return _EMPTY
-        labels, scale, parts = winner
-        return Explanation(best, Contributions(*(v * scale for v in parts)), tuple(sorted(labels)))
+        key, labels, scale, parts = winner
+        return Explanation(best, Contributions(*(v * scale for v in parts)), tuple(sorted(labels)), key)
 
     def score(self, item: Media) -> Score:
-        match = self.explain(item)
-        return Score(match.relevance, match.evidence)
+        best, winner = self._best(item)
+        return Score(best, tuple(sorted(winner[1])) if winner else ())
+
+    def explain_shown(
+        self, shown: Iterable[Media], *, filters: dict, version: str,
+        allowed_reference_keys: Iterable[str] | None = None,
+    ) -> dict[str, ShownEvidence]:
+        """Use the original ranking's likes. Optionally restrict references after picking the winner.
+
+        Omitting the restriction assumes the caller has revalidated every reference.
+        An empty collection withholds every preference, even when the raw score is positive.
+        """
+        cold = version == "cold-start-1"
+        diverse = version == f"{VERSION}+{MMR_VERSION}"
+        if filters.get("domain") != "movie" or not (cold or diverse or version == VERSION):
+            raise ValueError("unsupported movie evidence context")
+        if isinstance(allowed_reference_keys, str):
+            raise ValueError("expected a collection of reference keys")
+        allowed = self.liked_keys if allowed_reference_keys is None else frozenset(allowed_reference_keys)
+        interests = {i.key: i for i in self.interests}
+        cap = filters.get("max_minutes")
+        themes = filters["themes"]
+        result = {}
+        for item in shown:
+            matched = match_themes(item, themes)
+            if (item.domain != "movie" or item.item_key in result or item.item_key in self.liked_keys
+                    or (themes and not matched) or (cap is not None and (not item.minutes or item.minutes > cap))):
+                raise ValueError("inconsistent movie evidence input")
+            detail = _EMPTY if cold else self.explain(item)
+            preference = None
+            if detail.reference_key in allowed and detail.has_substantive_match:
+                ref = interests[detail.reference_key]
+                parts = detail.parts
+                year = abs(item.release_year - ref.year) if parts.year else None
+                minutes = abs(item.minutes - ref.minutes) if parts.minutes else None
+                preference = Preference(
+                    ref.key, detail.evidence, tuple(sorted(ref.creators.intersection(item.creators))),
+                    tuple(sorted(ref.studios.intersection(item.studios))), parts.family > 0,
+                    year if year is not None and year <= NEAR_YEARS else None,
+                    minutes if minutes is not None and minutes <= NEAR_MINUTES else None,
+                )
+            exploration = None
+            if cold:
+                decade = item.release_year // 10 * 10 if item.release_year else None
+                exploration = Exploration(item.genres, decade)
+            result[item.item_key] = ShownEvidence(matched, cap, preference, exploration, diverse)
+        return result
 
 
 def redundancy(left: Media, right: Media) -> float:

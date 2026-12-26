@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from backend.domains.media import TEXT_FIELDS, clean, split_key
+from backend.domains.media import TEXT_FIELDS, check_catalog_metadata, clean, split_key
 from ml.benchmark.download import private_path
 from ml.research.embedding import Encoder, content_hash, vectors
 from ml.research.fixture import FixtureEncoder
@@ -44,6 +44,7 @@ def _parse(line: bytes) -> Text:
             or row["representation_version"] != REPRESENTATION):
         raise ValueError("unexpected text format")
     domain, source, _ = split_key(row["item_key"])
+    check_catalog_metadata(row["snapshot"])
     if (domain != row["domain"] or source != "synthetic" or row["source"] != source
             or type(row["approved_revision"]) is not int or row["approved_revision"] < 1
             or not clean(row["snapshot"]) or RESEARCH.search(row["snapshot"])):
