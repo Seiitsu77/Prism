@@ -15,12 +15,14 @@ import type {
   ChatTranscriptEntry,
   DirectFeedbackAction,
   Domain,
+  ExplanationResponse,
   FeedbackRecord,
   FeedbackRequest,
   Filters,
   Item,
   MockFaultMode,
   RecommendRequest,
+  SearchResultItem,
   ServerFeedbackState,
   SessionState,
 } from './types/contract';
@@ -29,7 +31,10 @@ import type {
   MetadataProvider,
   ObservedItemEntry,
 } from './types/presentation';
-import { PrismApiError } from './types/contract';
+import {
+  SUPPORTED_DISPLAY_POLICY,
+  PrismApiError,
+} from './types/contract';
 import { defaultPrismClient, type PrismApiClient } from './api/client';
 import { lookupPresentations } from './api/presentations';
 import { displayTitle, type DisplayItem } from './presentation/bilingualTitles';
@@ -39,11 +44,13 @@ import { filterThemesForDomain } from './constants/catalog';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
+import type { SearchLikeOutcome } from './components/CatalogSearchBar';
 import { DashboardView, type RequestErrorSource } from './components/DashboardView';
 import { AssistantPanel, type ContextChangeHighlight, type RestoreDraftRequest } from './components/AssistantPanel';
 import { ItemDetailDrawer } from './components/ItemDetailDrawer';
 import { LibraryDrawer, type LibraryTab } from './components/LibraryDrawer';
 import { ChooseThisDialog } from './components/ChooseThisDialog';
+import { AiSettingsPreviewModal } from './components/AiSettingsPreviewModal';
 import type { OnboardingStep } from './components/OnboardingFlow';
 
 const ONBOARDING_STORAGE_KEY = 'prism.onboarding.completed.v1';
@@ -229,9 +236,15 @@ export function App({
   const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
+  const [detailFocusSection, setDetailFocusSection] = useState<'why' | null>(null);
+  const [detailOpenedFromSearch, setDetailOpenedFromSearch] = useState<boolean>(false);
+  const [explanationData, setExplanationData] = useState<ExplanationResponse | null>(null);
+  const [explanationLoading, setExplanationLoading] = useState<boolean>(false);
+  const [explanationError, setExplanationError] = useState<'stale' | 'unavailable' | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<LibraryTab>('saved');
   const [labOpen, setLabOpen] = useState<boolean>(false);
+  const [aiPreviewOpen, setAiPreviewOpen] = useState<boolean>(false);
   // Strictly in-memory local-only final selection ("就看这个") — never persisted or sent to backend.
   const [chooseDraft, setChooseDraft] = useState<{ item: Item; domain: Domain } | null>(null);
   const [chosenSelection, setChosenSelection] = useState<{ item: Item; domain: Domain } | null>(null);
@@ -255,9 +268,18 @@ export function App({
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
   const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
+  const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
   const lookupSeqRef = useRef<number>(0);
+  const explanationSeqRef = useRef<number>(0);
+  const explanationAbortRef = useRef<AbortController | null>(null);
+  const detailItemRef = useRef<Item | null>(null);
+  detailItemRef.current = detailItem;
+  const lastRecommendLimitRef = useRef<number | null>(null);
+  const legacyDisplayRefreshRef = useRef<string | null>(null);
+  const prevLocaleRef = useRef<'zh-CN' | 'en'>(locale);
+  const localeSwitchSeqRef = useRef<number>(0);
   const chatInFlightRef = useRef<boolean>(false);
   const highlightTimerRef = useRef<number | null>(null);
   const restoreSeqRef = useRef<number>(0);
@@ -425,6 +447,7 @@ export function App({
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      explanationAbortRef.current?.abort();
     };
   }, []);
 
@@ -459,6 +482,15 @@ export function App({
     if (next.feedback) {
       // Server feedback is authoritative: replace wholesale instead of merging.
       setServerFeedback(sanitizeServerFeedback(next.feedback));
+    }
+    // Whenever the snapshot changes (undo, feedback, language switch, refresh),
+    // immediately invalidate any cached or in-flight explanation for the old snapshot.
+    if (next.snapshot_id !== sessionRef.current.snapshot_id) {
+      explanationAbortRef.current?.abort();
+      explanationSeqRef.current += 1;
+      setExplanationData(null);
+      setExplanationLoading(false);
+      setExplanationError(null);
     }
   }, []);
 
@@ -541,6 +573,39 @@ export function App({
       applySessionState(res.data);
       setPendingRetry(null);
       syncDevFaultState();
+
+      // Upgrade path: if an existing non-empty movie session lacks server display policy,
+      // refresh explicitly ONCE (never loop if backend does not support display).
+      // Only adopt the refreshed response if it actually carries `display`, avoiding
+      // unwanted churn against pre-Phase-4 servers that omit `display`.
+      const data = res.data;
+      if (data.items.length > 0 && lastRecommendLimitRef.current === null) {
+        lastRecommendLimitRef.current = Math.min(Math.max(data.items.length, 1), 50);
+      }
+      const refreshKey = data.snapshot_id ?? `v${data.state_version}`;
+      if (
+        data.filters.domain === 'movie' &&
+        data.items.length > 0 &&
+        !data.display &&
+        legacyDisplayRefreshRef.current !== refreshKey
+      ) {
+        legacyDisplayRefreshRef.current = refreshKey;
+        const limit = Math.min(Math.max(data.items.length, 1), 50);
+        try {
+          const refreshed = await client.recommend({
+            request_id: createId(),
+            state_version: data.state_version,
+            filters: cloneFilters(data.filters),
+            limit,
+            locale,
+          });
+          if (!refreshed.staleIgnored && refreshed.data.display) {
+            applySessionState(refreshed.data);
+          }
+        } catch {
+          // Non-fatal: keep already-loaded session without looping.
+        }
+      }
     } catch (err) {
       const apiErr =
         err instanceof PrismApiError
@@ -553,36 +618,54 @@ export function App({
       setLoading(false);
       syncDevFaultState();
     }
-  }, [applySessionState, client, syncDevFaultState]);
+  }, [applySessionState, client, locale, syncDevFaultState, t.errors.failedGeneric]);
 
-  // Independent, non-blocking bilingual movie presentation lookup.
-  // Intentionally NOT keyed on `locale` so switching languages updates titles in place with zero network calls.
+  // Independent, non-blocking bilingual movie presentation lookup for legacy sessions
+  // or off-page library items. When server provides supported `display.policy`, current
+  // `session.items` already carry authoritative localized titles and must NOT be overwritten.
+  const hasSupportedServerDisplay = session.display?.policy === SUPPORTED_DISPLAY_POLICY;
+  const unsupportedDisplayPolicy =
+    session.display && session.display.policy !== SUPPORTED_DISPLAY_POLICY
+      ? session.display.policy
+      : null;
+
   const movieLookupKeySignature = useMemo(() => {
     const keys = new Set<string>();
-    for (const it of session.items) {
-      if (it.item_key.startsWith('movie:wikidata:Q')) keys.add(it.item_key);
+    const currentItemKeys = new Set(session.items.map((it) => it.item_key));
+    if (!hasSupportedServerDisplay) {
+      for (const it of session.items) {
+        if (it.item_key.startsWith('movie:wikidata:Q')) keys.add(it.item_key);
+      }
     }
     for (const k of Object.keys(observedItemsMap)) {
-      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+      if (k.startsWith('movie:wikidata:Q') && !(hasSupportedServerDisplay && currentItemKeys.has(k))) {
+        keys.add(k);
+      }
     }
     for (const k of savedKeys) {
-      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+      if (k.startsWith('movie:wikidata:Q') && !(hasSupportedServerDisplay && currentItemKeys.has(k))) {
+        keys.add(k);
+      }
     }
     for (const k of likedKeys) {
-      if (k.startsWith('movie:wikidata:Q')) keys.add(k);
+      if (k.startsWith('movie:wikidata:Q') && !(hasSupportedServerDisplay && currentItemKeys.has(k))) {
+        keys.add(k);
+      }
     }
     return Array.from(keys).sort().join('|');
-  }, [likedKeys, observedItemsMap, savedKeys, session.items]);
+  }, [hasSupportedServerDisplay, likedKeys, observedItemsMap, savedKeys, session.items]);
 
   useEffect(() => {
     if (!movieLookupKeySignature) {
       setDisplayEntries({});
+      setDisplayLookupPending(false);
       setDisplayLookupFailed(false);
       return;
     }
     const keys = movieLookupKeySignature.split('|').filter(Boolean);
     const seq = (lookupSeqRef.current += 1);
     const controller = new AbortController();
+    setDisplayLookupPending(true);
 
     void lookupPresentations(keys, {
       mode: client.mode,
@@ -595,6 +678,7 @@ export function App({
       // Lookup covers the full requested set. Omitted entries may have been withdrawn.
       // Failed batches fall back to the existing recommendation title.
       setDisplayEntries(result.entries);
+      setDisplayLookupPending(false);
       setDisplayLookupFailed(result.failed);
     });
 
@@ -608,6 +692,56 @@ export function App({
     void refreshSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Phase 4: when user switches display language on a movie session (or a session using
+  // server display policy), re-request POST /recommend with current filters, limit, version,
+  // and new locale. Slow older-language responses must never overwrite the newer language.
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+
+    // Immediately drop any cached or in-flight explanation tied to the previous language.
+    explanationAbortRef.current?.abort();
+    explanationSeqRef.current += 1;
+    setExplanationData(null);
+    setExplanationLoading(false);
+    setExplanationError(null);
+
+    const latest = sessionRef.current;
+    const shouldRefreshForLocale =
+      latest.filters.domain === 'movie' &&
+      (latest.items.length > 0 || latest.display != null);
+    if (!shouldRefreshForLocale) return;
+
+    const myLocaleSeq = (localeSwitchSeqRef.current += 1);
+    const limit = Math.min(
+      Math.max(lastRecommendLimitRef.current ?? (latest.items.length > 0 ? latest.items.length : 10), 1),
+      50,
+    );
+    const payload: RecommendRequest = {
+      request_id: createId(),
+      state_version: latest.state_version,
+      filters: cloneFilters(latest.filters),
+      limit,
+      locale,
+    };
+
+    void client
+      .recommend(payload)
+      .then((result) => {
+        if (localeSwitchSeqRef.current !== myLocaleSeq) return;
+        if (result.staleIgnored) return;
+        applySessionState(result.data);
+      })
+      .catch((err) => {
+        if (localeSwitchSeqRef.current !== myLocaleSeq) return;
+        if (err instanceof PrismApiError && (err.code === 'STALE_STATE' || err.status === 409)) {
+          setError(err);
+          setErrorSource('recommend');
+          setPendingRetry(null);
+        }
+      });
+  }, [applySessionState, client, locale]);
 
   const executeChat = useCallback(
     async (payload: ChatRequest, options?: { skipUserBubble?: boolean }) => {
@@ -789,19 +923,25 @@ export function App({
         domain: session.filters.domain,
         message: trimmed,
         snapshot_id: session.snapshot_id,
+        locale,
       };
       void executeChat(payload);
     },
-    [executeChat, session.filters.domain, session.snapshot_id, session.state_version],
+    [executeChat, locale, session.filters.domain, session.snapshot_id, session.state_version],
   );
 
   const executeRecommend = useCallback(
     async (payload: RecommendRequest, notice?: NoticeText) => {
+      const requestWithLocale: RecommendRequest = {
+        ...payload,
+        locale: payload.locale ?? locale,
+      };
+      lastRecommendLimitRef.current = requestWithLocale.limit;
       setLoading(true);
       setError(null);
       setErrorSource(null);
       try {
-        const result = await client.recommend(payload);
+        const result = await client.recommend(requestWithLocale);
         setPendingRetry(null);
 
         if (result.staleIgnored) {
@@ -823,13 +963,13 @@ export function App({
         const retryable = isRetryableError(apiErr);
         setError(apiErr);
         setErrorSource('recommend');
-        setPendingRetry(retryable ? { kind: 'recommend', payload } : null);
+        setPendingRetry(retryable ? { kind: 'recommend', payload: requestWithLocale } : null);
       } finally {
         setLoading(false);
         syncDevFaultState();
       }
     },
-    [applySessionState, client, showToast, syncDevFaultState, t.errors.failedRecommend],
+    [applySessionState, client, locale, showToast, syncDevFaultState, t.errors.failedRecommend],
   );
 
   const handleDomainSwitch = useCallback(
@@ -988,6 +1128,7 @@ export function App({
         }
         if (
           payload.action !== 'undo' &&
+          'snapshot_id' in payload &&
           (apiErr.code === 'SNAPSHOT_NOT_FOUND' || apiErr.status === 404)
         ) {
           invalidateSnapshot(payload.snapshot_id);
@@ -1009,6 +1150,200 @@ export function App({
       showToast,
       t.toasts.undoMessage,
       syncDevFaultState,
+    ],
+  );
+
+  const openItemDetail = useCallback(
+    (item: Item, options?: { focusWhy?: boolean; fromSearch?: boolean }) => {
+      setLibraryOpen(false);
+      setDetailItem(item);
+      setDetailFocusSection(options?.focusWhy ? 'why' : null);
+      setDetailOpenedFromSearch(Boolean(options?.fromSearch));
+      setExplanationData(null);
+      setExplanationError(null);
+
+      explanationAbortRef.current?.abort();
+      explanationSeqRef.current += 1;
+
+      if (options?.fromSearch) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      const snapId = resolveSnapshotForItem(item.item_key);
+      if (!snapId) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      // Only call /api/v2/explanations when requested ("为什么推荐").
+      if (!options?.focusWhy) {
+        setExplanationLoading(false);
+        return;
+      }
+
+      const mySeq = explanationSeqRef.current;
+      const reqSnapshotId = snapId;
+      const reqItemKey = item.item_key;
+      const controller = new AbortController();
+      explanationAbortRef.current = controller;
+      setExplanationLoading(true);
+
+      void client
+        .explanations(
+          { snapshot_id: reqSnapshotId, item_key: reqItemKey },
+          { signal: controller.signal },
+        )
+        .then((res) => {
+          // Strict anti-stale guards: snapshot, item, and sequence must all still match.
+          if (controller.signal.aborted || explanationSeqRef.current !== mySeq) return;
+          if (detailItemRef.current?.item_key !== reqItemKey) return;
+          if (sessionRef.current.snapshot_id !== reqSnapshotId) return;
+          if (res.snapshot_id !== reqSnapshotId || res.item_key !== reqItemKey) return;
+          setExplanationData(res);
+          setExplanationError(null);
+          setExplanationLoading(false);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || explanationSeqRef.current !== mySeq) return;
+          if (detailItemRef.current?.item_key !== reqItemKey) return;
+          setExplanationData(null);
+          setExplanationLoading(false);
+          if (err instanceof PrismApiError) {
+            if (err.status === 409 || err.code === 'STALE_STATE') {
+              setExplanationError('stale');
+              return;
+            }
+            if (
+              err.code === 'ITEM_UNAVAILABLE' ||
+              err.code === 'SNAPSHOT_NOT_FOUND' ||
+              err.status === 404
+            ) {
+              setExplanationError('unavailable');
+              return;
+            }
+          }
+          setExplanationError(null);
+        });
+    },
+    [client, resolveSnapshotForItem],
+  );
+
+  const handleOpenSearchDetail = useCallback(
+    (result: SearchResultItem) => {
+      const item: Item = {
+        item_key: result.item_key,
+        title: result.title,
+        score: 0,
+        evidence: result.evidence ? [...result.evidence] : [],
+        episodes: result.episodes ?? null,
+        minutes: result.minutes ?? null,
+      };
+      // Strictly view-only: never caches into observedItemsRef or borrows current snapshot_id.
+      openItemDetail(item, { fromSearch: true });
+    },
+    [openItemDetail],
+  );
+
+  const handleSearchLike = useCallback(
+    async ({
+      item,
+      searchId,
+      eventId,
+      stateVersion,
+    }: {
+      item: SearchResultItem;
+      searchId: string;
+      eventId: string;
+      stateVersion: number;
+    }): Promise<SearchLikeOutcome> => {
+      if (!client.canLikeFromSearch) {
+        return { status: 'error', message: t.errors.failedFeedback };
+      }
+      // Strictly omits snapshot_id when sending search_id feedback.
+      const payload: FeedbackRequest = {
+        event_id: eventId,
+        state_version: stateVersion,
+        action: 'like',
+        item_key: item.item_key,
+        search_id: searchId,
+      };
+      try {
+        const result = await client.feedback(payload);
+        setPendingRetry(null);
+        if (result.staleIgnored) {
+          showToast({ kind: 'staleFeedback' });
+          return { status: 'ok' };
+        }
+        const data = result.data;
+        lastFeedbackRef.current = { payload, itemTitle: item.title };
+        setHasLastFeedback(true);
+        applySessionState(data);
+        syncDevFaultState();
+        if (!data.feedback) {
+          recordFeedbackEvent({
+            event_id: data.event_id,
+            action: 'like',
+            item_key: item.item_key,
+            item_title: item.title,
+            state_version: data.state_version,
+            undone: false,
+          });
+        }
+        const isUndoable = data.feedback
+          ? data.feedback.active_events.some(
+              (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
+            )
+          : true;
+        const removedFromCurrentList = !data.items.some((it) => it.item_key === item.item_key);
+        showToast(
+          {
+            kind: 'feedback',
+            action: 'like',
+            item_key: item.item_key,
+            title: item.title,
+            removed: removedFromCurrentList,
+          },
+          isUndoable ? data.event_id : undefined,
+        );
+        return { status: 'ok' };
+      } catch (err) {
+        const apiErr =
+          err instanceof PrismApiError
+            ? err
+            : new PrismApiError(0, 'UNKNOWN', t.errors.failedFeedback);
+        if (apiErr.code === 'STALE_STATE' || apiErr.status === 409) {
+          setError(apiErr);
+          setErrorSource('feedback');
+          setPendingRetry(null);
+          return { status: 'stale', message: t.search.staleNotice };
+        }
+        if (apiErr.code === 'SEARCH_NOT_FOUND') {
+          return { status: 'search_not_found', message: t.search.expiredNotice };
+        }
+        if (apiErr.code === 'ITEM_UNAVAILABLE') {
+          return { status: 'item_unavailable', message: t.search.itemUnavailableNotice };
+        }
+        if (apiErr.status === 404) {
+          return { status: 'search_not_found', message: t.search.expiredNotice };
+        }
+        if (isRetryableError(apiErr)) {
+          return { status: 'retryable', message: t.errors.unavailableFeedback };
+        }
+        return { status: 'error', message: apiErr.message || t.errors.failedFeedback };
+      }
+    },
+    [
+      applySessionState,
+      client,
+      recordFeedbackEvent,
+      showToast,
+      syncDevFaultState,
+      t.errors.failedFeedback,
+      t.errors.unavailableFeedback,
+      t.search.expiredNotice,
+      t.search.itemUnavailableNotice,
+      t.search.staleNotice,
     ],
   );
 
@@ -1235,6 +1570,15 @@ export function App({
         !hadFeedbackFailure &&
         latest.filters.domain === 'movie' &&
         latest.filters.themes.length > 0;
+      const shouldLoadDefaultMoviesOnHttpSkip =
+        reason === 'skip' &&
+        client.mode === 'http' &&
+        onboardingStep === 'domain' &&
+        !shouldClearSeedFilters &&
+        !hadFeedbackFailure &&
+        latest.state_version === 0 &&
+        latest.items.length === 0 &&
+        !latest.snapshot_id;
 
       writeOnboardingCompleted();
       setOnboardingCompleted(true);
@@ -1259,9 +1603,21 @@ export function App({
         void executeRecommend(payload, {
           kind: reason === 'skip' ? 'onboardingClearedSkip' : 'onboardingClearedComplete',
         });
+      } else if (shouldLoadDefaultMoviesOnHttpSkip) {
+        // First-time HTTP visitor who skips onboarding lands directly on movies (via /recommend, no /chat).
+        const payload: RecommendRequest = {
+          request_id: createId(),
+          state_version: latest.state_version,
+          filters: {
+            domain: 'movie',
+            themes: [],
+          },
+          limit: 10,
+        };
+        void executeRecommend(payload);
       }
     },
-    [executeRecommend],
+    [client.mode, executeRecommend, onboardingStep],
   );
 
   const handleOnboardingComplete = useCallback(async () => {
@@ -1316,7 +1672,16 @@ export function App({
     setServerFeedback(fresh.feedback ? sanitizeServerFeedback(fresh.feedback) : null);
     setObservedItemsMap({});
     setDisplayEntries({});
+    setDisplayLookupPending(false);
     setDisplayLookupFailed(false);
+    explanationAbortRef.current?.abort();
+    legacyDisplayRefreshRef.current = null;
+    lastRecommendLimitRef.current = null;
+    setExplanationData(null);
+    setExplanationLoading(false);
+    setExplanationError(null);
+    setDetailFocusSection(null);
+    setDetailOpenedFromSearch(false);
     setOnboardingInProgress(false);
     setOnboardingStep('domain');
     setOnboardingSelectedGenres([]);
@@ -1359,8 +1724,10 @@ export function App({
       </div>
 
       <HeaderBar
+        client={client}
         domain={activeDomain}
         session={session}
+        likedKeys={likedKeys}
         showDevTools={devToolsEnabled}
         showRecommendationLab={labEnabled}
         labOpen={labOpen}
@@ -1371,6 +1738,8 @@ export function App({
         libraryOpen={libraryOpen}
         canDuplicateTest={hasLastFeedback}
         onDomainSwitch={handleDomainSwitch}
+        onSearchLike={handleSearchLike}
+        onOpenSearchDetail={handleOpenSearchDetail}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
         onToggleLab={() => {
           setDetailItem(null);
@@ -1385,6 +1754,7 @@ export function App({
         onSetFaultMode={handleSetFaultMode}
         onRefreshSession={() => void refreshSession()}
         onResetSession={handleResetSession}
+        onOpenAiPreview={devToolsEnabled ? () => setAiPreviewOpen(true) : undefined}
         onRunDuplicateFeedbackTest={handleRunDuplicateFeedbackTest}
         onSendSamplePrompt={handleSendMessage}
       />
@@ -1433,7 +1803,11 @@ export function App({
             isServerFeedback={serverFeedback !== null}
             metadataProvider={effectiveMetadataProvider}
             displayEntries={displayEntries}
+            displayLookupPending={displayLookupPending}
             displayLookupFailed={displayLookupFailed}
+            unsupportedDisplayPolicy={unsupportedDisplayPolicy}
+            preferMovieFirst={client.mode === 'http'}
+            isHttpMode={client.mode === 'http'}
             showOnboarding={showOnboarding}
             onboardingStep={onboardingStep}
             onboardingDomain={onboardingDomain}
@@ -1461,10 +1835,8 @@ export function App({
             onUpdateFilters={handleUpdateFilters}
             onFeedback={handleCardFeedback}
             onUndoEvent={handleUndoEvent}
-            onOpenDetail={(item) => {
-              setLibraryOpen(false);
-              setDetailItem(item);
-            }}
+            onOpenDetail={(item) => openItemDetail(item)}
+            onWhyThis={(item) => openItemDetail(item, { focusWhy: true })}
             onRefreshSession={() => void refreshSession()}
             onRetry={handleRetry}
             onDismissError={() => {
@@ -1530,16 +1902,34 @@ export function App({
             : null
         }
         displayEntry={detailItem ? displayEntries[detailItem.item_key] : undefined}
+        displayLookupPending={displayLookupPending}
         metadataLoading={metadataLoading}
+        explanationData={explanationData}
+        explanationLoading={explanationLoading}
+        explanationError={explanationError}
+        focusSection={detailFocusSection}
+        openedFromSearch={detailOpenedFromSearch}
         filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
-        snapshotId={detailItem ? resolveSnapshotForItem(detailItem.item_key) : null}
+        snapshotId={
+          detailItem && !detailOpenedFromSearch
+            ? resolveSnapshotForItem(detailItem.item_key)
+            : null
+        }
         busy={loading}
         isSaved={detailItem ? savedKeys.includes(detailItem.item_key) : false}
         isLiked={detailItem ? likedKeys.includes(detailItem.item_key) : false}
         isChosen={detailItem ? chosenSelection?.item.item_key === detailItem.item_key : false}
         activeSaveEventId={detailSaveEventId}
         activeLikeEventId={detailLikeEventId}
-        onClose={() => setDetailItem(null)}
+        onClose={() => {
+          explanationAbortRef.current?.abort();
+          setDetailItem(null);
+          setDetailFocusSection(null);
+          setDetailOpenedFromSearch(false);
+          setExplanationData(null);
+          setExplanationLoading(false);
+          setExplanationError(null);
+        }}
         onFeedback={handleCardFeedback}
         onUndoEvent={handleUndoEvent}
         onChooseItem={(item) => {
@@ -1586,12 +1976,17 @@ export function App({
         activeEventIds={activeEventIds}
         busy={loading}
         onClose={() => setLibraryOpen(false)}
-        onOpenDetail={(item) => {
-          setLibraryOpen(false);
-          setDetailItem(item);
-        }}
+        onOpenDetail={(item) => openItemDetail(item)}
         onUndoEvent={handleUndoEvent}
       />
+
+      {/* Mock / Dev-Only AI Settings Preview (strictly hidden on production HTTP UI) */}
+      {devToolsEnabled && (
+        <AiSettingsPreviewModal
+          isOpen={aiPreviewOpen}
+          onClose={() => setAiPreviewOpen(false)}
+        />
+      )}
 
       {/* Floating Feedback / Undo Toast */}
       {toast && (

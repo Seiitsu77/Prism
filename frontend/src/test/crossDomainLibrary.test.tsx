@@ -77,6 +77,7 @@ function createSnapshotValidatingFetch(options: {
         snapshot_id: currentSnapId,
         filters: currentFilters,
         items: currentItems,
+        display: { locale: 'zh-CN', policy: 'movie-title-1' },
         feedback: feedbackPayload(),
       });
     }

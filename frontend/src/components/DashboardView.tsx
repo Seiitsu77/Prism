@@ -45,7 +45,11 @@ interface DashboardViewProps {
   isServerFeedback: boolean;
   metadataProvider: MetadataProvider | null;
   displayEntries?: Record<string, DisplayItem>;
+  displayLookupPending?: boolean;
   displayLookupFailed?: boolean;
+  unsupportedDisplayPolicy?: string | null;
+  preferMovieFirst?: boolean;
+  isHttpMode?: boolean;
   showOnboarding?: boolean;
   onboardingStep?: OnboardingStep;
   onboardingDomain?: Domain;
@@ -70,6 +74,7 @@ interface DashboardViewProps {
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onUndoEvent: (eventId: string) => void;
   onOpenDetail: (item: Item) => void;
+  onWhyThis?: (item: Item) => void;
   onRefreshSession: () => void;
   onRetry: () => void;
   onDismissError: () => void;
@@ -155,7 +160,11 @@ export function DashboardView({
   isServerFeedback,
   metadataProvider,
   displayEntries = {},
+  displayLookupPending = false,
   displayLookupFailed = false,
+  unsupportedDisplayPolicy = null,
+  preferMovieFirst = false,
+  isHttpMode = false,
   showOnboarding = false,
   onboardingStep = 'domain',
   onboardingDomain,
@@ -180,6 +189,7 @@ export function DashboardView({
   onFeedback,
   onUndoEvent,
   onOpenDetail,
+  onWhyThis,
   onRefreshSession,
   onRetry,
   onDismissError,
@@ -329,8 +339,19 @@ export function DashboardView({
         </section>
       )}
 
+      {/* Unsupported server display policy notice (no infinite refresh, no client reorder) */}
+      {unsupportedDisplayPolicy && !isOnboardingStepActive && (
+        <p
+          className="lookup-fallback-note"
+          role="note"
+          data-testid="unsupported-display-policy-note"
+        >
+          {t.dashboard.displayPolicyUnsupported(unsupportedDisplayPolicy)}
+        </p>
+      )}
+
       {/* Non-blocking bilingual lookup degraded notice (Movie only) */}
-      {displayLookupFailed && !isAnime && !isOnboardingStepActive && (
+      {displayLookupFailed && !unsupportedDisplayPolicy && !isAnime && !isOnboardingStepActive && (
         <p className="lookup-fallback-note" role="note" data-testid="lookup-fallback-note">
           {t.dashboard.lookupErrorNote}
         </p>
@@ -436,6 +457,7 @@ export function DashboardView({
           canRetry={canRetry}
           metadataProvider={metadataProvider}
           displayEntries={displayEntries}
+          preferMovieFirst={preferMovieFirst}
           onChooseDomain={onOnboardingChooseDomain}
           onToggleGenre={onOnboardingToggleGenre}
           onDiscoverWithGenres={onOnboardingDiscoverWithGenres}
@@ -503,6 +525,7 @@ export function DashboardView({
               submittingItemKeys={onboardingSubmittingKeys ?? new Set()}
               error={error}
               metadataProvider={metadataProvider}
+              preferMovieFirst={preferMovieFirst}
               onChooseDomain={onOnboardingChooseDomain}
               onLikeItem={onOnboardingLikeItem}
               onBackToDomain={onOnboardingBackToDomain}
@@ -513,18 +536,46 @@ export function DashboardView({
             />
           </div>
         ) : (
-        <section className="empty-panel" data-testid="empty-state">
+        <section
+          className="empty-panel"
+          data-testid="empty-state"
+          data-state={isHttpMode && isAnime && !hasFilters ? 'anime-preparing' : 'empty'}
+        >
           <div className="empty-prism-ring">
             <PrismLogo domain={domain} size={30} />
           </div>
           <h3 className="empty-title">
-            {!hasFilters ? t.dashboard.emptyTitleNoFilter : t.dashboard.emptyTitleFiltered}
+            {!hasFilters
+              ? isHttpMode && isAnime
+                ? t.dashboard.animePreparingTitle
+                : t.dashboard.emptyTitleNoFilter
+              : t.dashboard.emptyTitleFiltered}
           </h3>
           <p className="empty-desc">
-            {!hasFilters ? domainText.emptyPrompt : t.dashboard.emptyDescFiltered}
+            {!hasFilters
+              ? isHttpMode && isAnime
+                ? t.dashboard.animePreparingDesc
+                : domainText.emptyPrompt
+              : t.dashboard.emptyDescFiltered}
           </p>
           <div className="empty-actions">
             {!hasFilters ? (
+              isHttpMode && isAnime && onSwitchDomain ? (
+                <>
+                  <button
+                    type="button"
+                    className="accent-btn"
+                    data-testid="back-to-movies-btn"
+                    onClick={() => onSwitchDomain('movie')}
+                  >
+                    {t.dashboard.backToMoviesBtn}
+                  </button>
+                  <button type="button" className="icon-btn" onClick={onOpenAssistant}>
+                    <MessageSquareText size={14} />
+                    <span>{t.dashboard.openAssistantBtn}</span>
+                  </button>
+                </>
+              ) : (
               <>
                 <button type="button" className="accent-btn" onClick={onOpenAssistant}>
                   <MessageSquareText size={14} />
@@ -540,6 +591,7 @@ export function DashboardView({
                   </button>
                 )}
               </>
+              )
             ) : (
               <>
                 {isAnime && session.filters.max_episodes != null && (
@@ -595,6 +647,7 @@ export function DashboardView({
               domain={domain}
               metadata={metadataProvider ? metadataProvider(item) : null}
               displayEntry={displayEntries[item.item_key]}
+              displayLookupPending={displayLookupPending}
               snapshotId={session.snapshot_id}
               busy={controlsBusy}
               isSaved={savedKeys.includes(item.item_key)}
@@ -602,6 +655,7 @@ export function DashboardView({
               isChosen={chosenItem?.item.item_key === item.item_key}
               onFeedback={onFeedback}
               onOpenDetail={onOpenDetail}
+              onWhyThis={onWhyThis}
               onChooseItem={onChooseItem}
             />
           ))}

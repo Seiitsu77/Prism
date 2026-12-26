@@ -137,6 +137,7 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
           state_version: version,
           snapshot_id: 'snap-24d-0',
           filters: { domain: 'movie', themes: [], max_minutes: 120 },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: currentItems,
           feedback: { saved_item_keys: [], liked_item_keys: likedKeys, active_events: activeEvents },
         });
@@ -232,8 +233,9 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
     const cardB = screen.getByTestId('rec-card-movie:wikidata:Q1002');
     await user.click(within(cardB).getByRole('button', { name: /查看《.*》详情/ }));
     const drawer = await screen.findByTestId('item-detail-drawer');
-    expect(drawer).toHaveTextContent('Why Prism recommended this');
-    expect(drawer).toHaveTextContent('当前响应未包含额外的推荐依据字段');
+    // Phase 4: localized explanation heading & honest non-causal fallback wording.
+    expect(drawer).toHaveTextContent('为什么推荐');
+    expect(drawer).toHaveTextContent('当前响应未包含额外的证据字段');
     await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByTestId('item-detail-drawer')).not.toBeInTheDocument();
@@ -302,6 +304,7 @@ describe('Phase 2.4D — Real Movie Dashboard Readiness', () => {
           state_version: version,
           snapshot_id: 'snap-switch-0',
           filters: { domain: currentDomain, themes: currentThemes, max_minutes: 120 },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: [
             {
               item_key: 'movie:wikidata:Q2001',

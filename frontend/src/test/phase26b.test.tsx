@@ -56,7 +56,8 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     });
 
     expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'zh-CN', SAMPLE_DISPLAY_ITEMS[0])).toBe('City of Echoes');
-    expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'en', SAMPLE_DISPLAY_ITEMS[0])).toBe('回声之城');
+    // Phase 4 policy: English cards must NOT display a Chinese subtitle.
+    expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[0], 'en', SAMPLE_DISPLAY_ITEMS[0])).toBeNull();
     expect(displaySecondaryTitle(SAMPLE_DISPLAY_ITEMS[1], 'zh-CN', SAMPLE_DISPLAY_ITEMS[1])).toBeNull();
 
     expect(selectLocale('en', 'zh-CN')).toBe('en');
@@ -101,7 +102,7 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     expect(failed.entries).toEqual({});
   });
 
-  it('switches zh-CN <-> en in place with zero network requests, remembers locale, keeps backend filter keys Chinese, and leaves chat text verbatim', async () => {
+  it('re-requests /recommend with new locale on language switch, remembers locale, keeps backend filter keys Chinese, and leaves chat text verbatim', async () => {
     const user = userEvent.setup();
     window.localStorage.setItem('prism.onboarding.completed.v1', 'true');
 
@@ -148,8 +149,8 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         recommendBodies.push(body);
         return jsonResponse({
-          state_version: 3,
-          snapshot_id: 'snap-26b-filtered',
+          state_version: 2 + recommendBodies.length,
+          snapshot_id: `snap-26b-filtered-${recommendBodies.length}`,
           filters: body.filters,
           items: movies,
           feedback: {
@@ -220,12 +221,14 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     expect(document.documentElement.lang).toBe('en');
     expect(window.localStorage.getItem('prism.locale.v1')).toBe('en');
 
-    // Bilingual titles update in place with zero extra API calls
+    // Phase 4 review policy: switching language on a movie session re-requests
+    // POST /recommend with the new locale; lookup stays zero extra calls.
     expect(screen.getByRole('heading', { name: 'City of Echoes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Harbor in June' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '夜班列车' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Title unavailable' })).toBeInTheDocument();
-    expect(recommendBodies.length).toBe(callsBeforeSwitch.recommend);
+    await waitFor(() => expect(recommendBodies.length).toBe(callsBeforeSwitch.recommend + 1));
+    expect(recommendBodies[recommendBodies.length - 1].locale).toBe('en');
     expect(chatCalls).toBe(callsBeforeSwitch.chat);
     expect(feedbackCalls).toBe(callsBeforeSwitch.feedback);
     expect(lookupCalls).toBe(callsBeforeSwitch.lookup);
@@ -240,7 +243,7 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     // Clicking translated English genre filter ("Crime") MUST send original Chinese key ("犯罪") to backend!
     await user.click(screen.getByTestId('filter-chip-犯罪'));
     expect(screen.getByTestId('filter-chip-犯罪')).toHaveTextContent('Crime');
-    await waitFor(() => expect(recommendBodies.length).toBe(callsBeforeSwitch.recommend + 1));
+    await waitFor(() => expect(recommendBodies.length).toBe(callsBeforeSwitch.recommend + 2));
     expect((recommendBodies[recommendBodies.length - 1].filters as { themes: string[] }).themes).toContain('犯罪');
 
     // Saved preference persists across remount/reload
@@ -264,6 +267,7 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
       items: [movie], feedback: { saved_item_keys: [], liked_item_keys: [], active_events: [] },
     };
     let withdrawn = false;
+    let version = 1;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === '/api/v2/session?include=feedback') return jsonResponse(state);
@@ -272,13 +276,19 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
       }
       if (url === '/api/v2/feedback?include=feedback') {
         const { event_id } = JSON.parse(String(init?.body));
-        return jsonResponse({ ...state, state_version: 2, event_id });
+        version += 1;
+        return jsonResponse({ ...state, state_version: version, event_id });
       }
       if (url === '/api/v2/recommend?include=feedback') {
-        withdrawn = true;
+        const reqBody = JSON.parse(String(init?.body)) as { filters: { themes: string[] } };
+        if (reqBody.filters.themes.includes('犯罪')) {
+          withdrawn = true;
+        }
+        version += 1;
         return jsonResponse({
-          ...state, state_version: 3, snapshot_id: 'after', items: [movie, another],
-          filters: JSON.parse(String(init?.body)).filters,
+          ...state, state_version: version, snapshot_id: withdrawn ? 'after' : 'before',
+          items: withdrawn ? [movie, another] : [movie],
+          filters: reqBody.filters,
         });
       }
       throw new Error('Unexpected request ' + url);

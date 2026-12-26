@@ -76,8 +76,14 @@ export function useDialogA11y(
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      if (prevFocusRef.current && prevFocusRef.current.isConnected) {
-        prevFocusRef.current.focus();
+      const prev = prevFocusRef.current;
+      if (
+        prev &&
+        prev.isConnected &&
+        prev !== document.body &&
+        prev !== document.documentElement
+      ) {
+        prev.focus();
       } else if (fallbackRef.current) {
         const fallbackEl = document.querySelector<HTMLElement>(fallbackRef.current);
         fallbackEl?.focus();

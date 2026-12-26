@@ -540,3 +540,112 @@
 - **未测项与限制**：
   - 本轮未连接真实后端语义解析服务（mock 模式不执行本地自然语言解析，澄清回复按约定展示演示说明）；真实后端“2020 年以后”等限制说明与跨轮澄清联调待集成环境验证。
   - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未新增依赖，未合并或部署。
+
+## 20. Phase 3B 完成：首次访问电影优先引导、诚实标签语义与模拟 AI 设置预览
+- **基线同步**：已确认 `e1199b3` 已合入 `origin/main`（PR #32，`738da65`），工作区干净并 fast-forward 至 `738da65`。
+- **核心改动**：
+  1. **HTTP 模式首访电影优先引导（`App.tsx`, `DashboardView.tsx`, `OnboardingFlow.tsx`, `phase3b.css`）**：
+     - 仅在 `client.mode === 'http'` 时，向全新空会话的引导第 1 步优先展示「电影 · Movie」入口及说明（不修改服务端初始空会话字段，不声称动漫未上线），同时保留清晰的「动漫 · Anime」和「跳过引导」。
+     - 首访用户若直接从第 1 步点击「跳过引导」，通过现有 `POST /api/v2/recommend`（`domain: 'movie', themes: []`，无 `/chat`）直接加载电影列表；手动选择动漫、已有快照、老会话或刷新后的非空动漫会话均保持原状不被拉回电影；`mock` 模式保持原有双频道顺序不变。
+     - 若从类型选择步（`genres`）或偏好步跳过，延续 Phase 2.5A/2.5B 的零多余请求与临时筛选清理逻辑。
+  2. **诚实标签语义与清晰反馈区分（`messages.ts`, `mediaMetadata.ts`）**：
+     - 将卡片和详情页的 `推荐依据` / `Evidence` 文案调整为更诚实的 **`相关标签` / `Related tags`**，并在说明中明确提示标签可能仅来自当前筛选条件，不单独代表个性化因果；绝不展示虚构匹配百分比、画像、在线状态或评分。
+     - 保持「喜欢」「收藏」「已看」「跳过」「撤销」各自独立，复用服务端权威反馈与片库已喜欢撤销入口。
+  3. **开发/mock 工具内 AI 设置预览弹窗（`AiSettingsPreviewModal.tsx`, `HeaderBar.tsx`, `App.tsx`, `useDialogA11y.ts`）**：
+     - 仅在 `devToolsEnabled`（开发/mock 模式）下挂载，从顶部模拟工具弹窗进入；**正式 HTTP 页面不展示该菜单、任何密钥输入框、TV/Game 或语音按钮**。
+     - 完整覆盖基础模式（无需 Key）、可选模型入口（假提供方 + 只读占位符 `demo-key-placeholder-••••`）、连接中、连接失败、回到基础模式 5 个状态；明确标注模拟，零可编辑密码/密钥框、零存储写入、零日志、零网络请求。
+     - 修复 `useDialogA11y.ts` 焦点恢复缺陷：当弹窗从已卸载 popover 内部打开导致 `document.activeElement` 退回 `document.body` 时，正确回退至 `fallbackFocusSelector`（`[data-testid="dev-tools-toggle"]`）。
+- **未来最小后端契约提案（待评审，暂未接入）**：
+  - 若未来正式支持 Web BYOK / 多提供方模型配置，建议先在公共契约评审最小只读能力声明与连接状态字段：
+    - `GET /api/v2/assistant/capabilities` → `{ mode: "basic" | "configured", supported_providers: Array<{ id: string, label: string, requires_key: boolean, host_accessible: boolean }> }`（注：服务端无法直接访问访客本机 Ollama）。
+    - 可选会话级连接测试结果（绝不回传、落库或记录明文密钥）。
+- **60 秒人工演示步骤**：
+  1. **已真实接入**：在 HTTP 空会话（已清除本地 `prism.onboarding.completed.v1`）打开首页 → 确认优先显示「电影 · Movie」与「动漫 / 跳过」→ 点「跳过引导」直入电影推荐 → 点「喜欢」确认计数独立于「收藏」→ 打开「片库 / 已喜欢」撤销 → 切换 `English` / `简体中文` 确认「相关标签 / Related tags」与助手会话保持不变。
+  2. **仅供开发预览**：在 mock 模式打开顶部「模拟工具 → AI 设置预览（模拟）」→ 依次点击「预览可选模型入口 → 模拟连接测试 → 回到基础模式」→ 按 `Escape` 确认关闭且焦点回到「模拟工具」按钮。
+- **验证命令与结果**：
+  - `git diff --check`：通过
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**19 passed / 118 passed**（`19.77s`；新增 `phase3b.test.tsx` 3 项测试覆盖 HTTP 新会话优先电影/跳过直入电影无 `/chat`/手选动漫保留、非空动漫刷新不被拉回/诚实相关标签/503 失败不假成功/点赞收藏独立与撤销/中英切换、mock AI 预览无密钥输入/零存储与零请求/`Escape` 焦点恢复）。
+  - `npm --prefix frontend run build`：通过（`index-DqmduNbi.js` `411.01 kB` / `122.31 kB` gzip，`index-BPyiq7OT.css` `78.37 kB` / `14.07 kB` gzip，`RecommendationLab-CSINNIJJ.js` `582.36 kB` / `162.83 kB` gzip）。
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`。
+- **未验证事项与限制**：
+  - 本轮使用隔离 HTTP mock 客户端验证，未连接真实 FastAPI + PostgreSQL 服务与真实模型；真实两端不同喜欢历史对照排序及“取消时长，其他照旧”联调待集成验收执行。
+  - 未修改 `app/`、`backend/`、`ml/`、`contracts/` 或根配置文件，未合并或部署。
+
+## 21. Phase 4 第一轮完成：双主题深色界面、全片库搜索、同名区分、推荐解释与诚实边界
+- **基线核对**：分支 `feature/frontend`（HEAD `81f2cf5`），共同基线 `origin/main` `738da65`，验收标签 `phase-3b-acceptance`；保留未跟踪 `docs/frontend/HANDOFF.md` 未删除。严格仅改动 `frontend/` 与 `docs/frontend/`。
+- **来源合规声明**：Phase 4 **未接入 TMDB**（`frontend/src` 内零 `themoviedb` / `tmdb.org` / `api.tmdb` / `image.tmdb` 引用，无免费 Key 配置，无虚构剧情简介、评分或仿制图片）。
+- **核心改动**：
+  1. **深色双主题与紧凑头部（`styles/phase4.css`, `main.tsx`）**：
+     - 电影主色 `#0088af`、高亮 `#6dfaff`；动漫主色 `#31e5ff`、高亮 `#ffc2ee`；高亮统一用于 `:focus-visible`、选中态、爱心与助手入口，浅色按钮统一使用深色文字（`--accent-btn-ink` / `--accent-highlight-contrast`）。
+     - 头部高度收敛至 `56px`（移动端自适应换行承载搜索栏），桌面保留右侧常驻助手，移动端保留浮动入口。
+  2. **顶部常驻全片库中英文搜索（`components/CatalogSearchBar.tsx`, `components/HeaderBar.tsx`, `api/client.ts`, `mocks/mockServer.ts`）**：
+     - 明确标注 **`全片库` / `Full catalog`**；支持 `/` 聚焦（输入框/弹窗内自动忽略）、`Esc` 清空并退出、`250ms` 防抖、`AbortController` 取消与递增序号丢弃过期响应。
+     - 结果同时展示 `year`（无年份显示 `年份未知` / `Year unknown`，绝不虚构）与 `item_key` 以区分同名电影；搜索、查看详情、关闭弹窗均不改动 `state_version`、`snapshot_id`、`filters` 或喜欢记录；`409 STALE_STATE` 仅提示刷新不自动重放。
+     - **诚实能力门控**：`client.canLikeFromSearch` 在 `http` 模式下严格为 `false`（**不开放**搜索喜欢按钮，绝不借用推荐 `snapshot_id`），遇到后端 `404`/`405`/`501` 诚实提示「全片库搜索接口待后端上线」；仅 `mock` 模式内置合成同名样例（`潮汐轨道` 2016 vs 2023，零 TMDB）演示 `search_id` 喜欢（禁止同时携带 `snapshot_id`）与撤销。
+  3. **卡片精简、详情分离与「为什么推荐」（`components/RecommendationCard.tsx`, `components/ItemDetailDrawer.tsx`, `presentation/mediaMetadata.ts`）**：
+     - **片长/集数只出现一次**：移除卡片角标与海报底部的重复时长/集数渲染，统一仅在 `rec-meta-line` 展示一次。
+     - 保留长标题完整换行可读（解除 `-webkit-line-clamp` 截断）；卡片与详情保留 `item_key` 以区分同名作品；新增 **`为什么推荐` / `Why this`** 入口，自动定位解释区块并在 `mock` / 可用后端调用 `POST /api/v2/explanations`（`404`/`405`/`501` 时静默回退至有据可依的本地标签/筛选说明，不推断个人偏好）。
+     - 详情抽屉明确拆分「剧情简介」（暂无获准简介时诚实提示）与「为什么推荐」；清理 3 处残留旧措辞（`mediaMetadata.ts` 两处「推荐依据」及 `ChooseThisDialog` 的「依据：/ Evidence:」）。
+  4. **双语规则与空动漫状态（`presentation/bilingualTitles.ts`, `i18n/messages.ts`, `components/DashboardView.tsx`, `App.tsx`）**：
+     - `displaySecondaryTitle` 在 `en` 模式下固定返回 `null`（**英文卡片不额外显示中文副标题**）。
+     - 新增 `containsCjk` 与 `isPendingLocalizedTitle`，在 `en` 模式下当 Wikidata 电影标题查询仍在途中时避免闪现中文旧 `title`。
+     - 英文助手的中文输入支持提示收敛至**仅提示一次**（顶部 `assistant-en-caveat`），移除占位符、欢迎语与快捷标签上的重复说明；欢迎语改为自然简短表达（不假装有观影经历或跨会话记忆）。
+     - HTTP 模式下真实动漫列表为空且无筛选时，保留 `data-testid="empty-state"` 并附加 `data-state="anime-preparing"`，展示 **`动漫片库还在准备中`** 与 **`返回电影频道`** 按钮。
+     - 顺带修复此前核对发现的 `App.tsx:refreshSession` 依赖遗漏（补齐 `t.errors.failedGeneric`）及 `LibraryDrawer.onOpenDetail` 统一走 `openItemDetail(item)` 重置搜索预览/解释状态。
+- **因 Phase 4 产品政策变更而替换的旧测试断言（逐条记录）**：
+  1. `frontend/src/test/phase26b.test.tsx`：`displaySecondaryTitle(..., 'en', ...)` 由 `'回声之城'` 改为 `null` —— 原因：Phase 4 要求「英文卡片不额外显示中文副标题」。
+  2. `frontend/src/test/phase27a.test.tsx`、`frontend/src/test/App.test.tsx`、`frontend/src/test/httpIntegration.test.tsx`：原 `not.toHaveTextContent(item_key)` 改为校验 `card-item-key` 展示 `item_key` —— 原因：Phase 4 要求「片单与搜索保留作品键和年份区分同名」（`snap-server-42`、`/api/v2`、`/recommend`、`SessionState` 等其余技术标识仍保持隐藏）。
+  3. `frontend/src/test/phase2.test.tsx`、`frontend/src/test/phase24d.test.tsx`：原 `'Why Prism recommended this'` 改为 `'为什么推荐'`，原 `'当前响应未包含额外的推荐依据字段'` 改为 `'当前响应未包含额外的证据字段'` —— 原因：Phase 4 要求切换语言覆盖全部界面且无证据时不暗示个人偏好/因果归因。
+- **待后端评审的新契约提案（前端仅做只读门控/mock 演示，未擅自改 `contracts/` 或 `app/`）**：
+  1. `POST /api/v2/search`：`{ query, domain, locale, limit?, cursor? }` → `{ search_id, items: SearchResultItem[], next_cursor? }`（不改变 `state_version` / `snapshot_id` / `filters`）。
+  2. `POST /api/v2/feedback` 搜索来源变体：`{ event_id, state_version, action: 'like', item_key, search_id }`（禁止同时携带 `snapshot_id`；后端上线前 HTTP 模式不开放搜索喜欢按钮）。
+  3. `POST /api/v2/explanations`：`{ snapshot_id, item_key, locale? }` → `{ snapshot_id, item_key, reasons, personalized }`。
+  4. 显式展示语言过滤策略：API 未协商前，前端不会私自删行或重排服务端返回列表。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**20 个测试文件 / 123 项测试全部通过**（`33.15s`，含新增 `phase4.test.tsx` 5 项测试；首次运行发现上述 3 处旧断言冲突，按 Phase 4 政策更新并复跑全绿）
+  - `npm --prefix frontend run build`：通过（`index-DpeO-jYa.js` `431.73 kB` / `128.01 kB` gzip，`index-DDjdfFO7.css` `85.88 kB` / `15.38 kB` gzip，`RecommendationLab-zE20zJSH.js` `582.36 kB` / `162.83 kB` gzip）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **未验证 / 待联调事项**：
+  - 真实 FastAPI + PostgreSQL 端到端联调待后端交付 `POST /api/v2/search`、`search_id` 喜欢与 `POST /api/v2/explanations` 后验收。
+  - 未在当前会话做桌面/移动端实机浏览器截图目检（样式已按深色高对比与响应式规则实现，建议联调时复核 `1440×900` 与 `390×844`）。
+  - 未执行 `VITE_ENABLE_RECOMMENDATION_LAB=true` 单独构建。
+  - 未合并、未推送、未部署、未修改后端或共享契约。
+
+## 22. Phase 4 集成评审修复完成：对齐 `72299b4` 真实 HTTP 契约与图片白名单
+- **基线核对**：分支 `feature/frontend`（HEAD `807565b`），对照 `72299b4:docs/agent/phase4-api-proposal.md` 与合成交互样例 `Prism-Phase4-HTTP.json`；保留未跟踪 `docs/frontend/HANDOFF.md` 未混入。严格仅改动 `frontend/` 与 `docs/frontend/`。
+- **逐项修复内容**：
+  1. **展示语言 `locale` 与 `display` 策略对齐（`types/contract.ts`, `App.tsx`, `DashboardView.tsx`, `mocks/mockServer.ts`）**：
+     - `POST /api/v2/recommend`（含首访引导、跳过直入电影、筛选、跨频道、切换语言）与 `POST /api/v2/chat` 统一携带 `locale`。
+     - 切换语言时按当前 `filters`、当前会话条数（`lastRecommendLimitRef`）、最新 `state_version` 重新请求 `POST /recommend`，以 `localeSwitchSeqRef` 丢弃晚到的旧语言响应；电影 `session.display.policy === 'movie-title-1'` 时跳过对当前 `session.items` 的 `presentations/lookup`，避免旧查询覆盖服务端已本地化片名。
+     - 升级前缺少 `display` 的非空电影会话在挂载后显式刷新**一次**（`legacyDisplayRefreshRef` 防无限循环）；仅当响应携带 `display` 时覆盖当前会话，避免误伤未支持 `display` 的旧服务端。
+     - 收到不支持的 `display.policy` 时显示明确提示（`unsupported-display-policy-note`），禁止无限刷新，也不做客户端删卡或重排。
+  2. **真实 HTTP 搜索与 `search_id` 喜欢（`api/client.ts`, `components/CatalogSearchBar.tsx`, `App.tsx`）**：
+     - 移除 `PrismApiClient.canLikeFromSearch` 的 `mock`-only 限制；`search()` 默认 `limit` 控制在 `1–20`，`explanations()` 仅发送 `{ snapshot_id, item_key }`。
+     - 按服务端字段 **`release_year`** 展示同名电影年份（修复 Chromium 出现 `Year unknown` 的缺陷）；支持空结果 `search_id: null, expires_in: null`（无喜欢按钮）、有效期检查与 `next_cursor` 分页（**每页保留独立 `search_id` 与过期时间**）。
+     - 仅明确点击「喜欢」写入 `{ event_id, state_version, action: 'like', item_key, search_id }`（省略 `snapshot_id`）；同步防抖与重试复用同一 `event_id`；`404 SEARCH_NOT_FOUND` 提示重搜、`404 ITEM_UNAVAILABLE` 提示作品不可用、`409 STALE_STATE` 刷新且不自动重放。
+  3. **推荐解释契约与防过期守卫（`presentation/explanationFormatter.ts`, `components/ItemDetailDrawer.tsx`, `App.tsx`）**：
+     - 严格只传 `{ snapshot_id, item_key }`（不传 `locale`，避免 `422 INVALID_REQUEST`）。
+     - 新增 `formatExplanationResponse` 按 `category`（`preference | filters | exploration | none`）和 `reasons[].{ kind, reference, evidence }` 渲染；`creators` 严格写为「有共同的主创 / shares credited creators」（绝不推断「同一导演」）；`release_year`（差 ≤ 3 年）与 `minutes`（差 ≤ 10 分钟）仅在与实质依据并存时展示；无有效证据返回「依据不足，暂不提供个人化理由」。
+     - 响应抵达时核对 `aborted`、`explanationSeqRef`、`detailItemRef.item_key`、`sessionRef.snapshot_id` 及响应自身的 `snapshot_id`/`item_key`；快照变更、撤销、切语言、关闭或切换作品立即清除并中止旧解释请求；`409` / `404` 分别展示过期/不可用提示。
+  4. **未获批远端图片拦截（`presentation/mediaMetadata.ts`）**：
+     - `sanitizePosterUrl` 新增空默认白名单 `APPROVED_POSTER_HOSTS`，**拒绝一切未获批远端图片 URL（包括任意 `https://`）**，同时拦截 `/\`、`//`、`http://`、`javascript:` 与 `data:`；仅放行安全同源相对路径 `/...`，其余保持确定性 `TypographicPoster`。
+     - 完整保留深色电影 `#0088af` / `#6dfaff`、动漫 `#31e5ff` / `#ffc2ee` 及 HTTP 空动漫「动漫片库还在准备中 / 返回电影频道」。
+- **因本次评审规则更新的测试断言（逐条记录）**：
+  1. `frontend/src/test/phase23d.test.tsx`：`sanitizePosterUrl('https://cdn.example.com/posters/movie1.jpg')` 改为 `toBeNull()`（评审第 4 条：未获批远端图片一律不加载，不能只凭 HTTPS 放行）。
+  2. `frontend/src/test/phase4.test.tsx`：原 HTTP `canLikeFromSearch === false` 改为 `true` 并验证真实 `release_year` 与省略 `snapshot_id` 写入；原 `explanations` 404 测试改为 200 `exploration` 校验（对齐 `72299b4`）。
+  3. `frontend/src/test/phase26b.test.tsx`：切换语言改为校验重新请求 `POST /recommend`（带新 `locale` 且 `lookup` 零增加）；`drops omitted` 用例将 `withdrawn = true` 移入 `themes.includes('犯罪')` 分支避免被一次性升级刷新误触发。
+  4. `crossDomainLibrary.test.tsx`、`httpIntegration.test.tsx`、`phase23c.test.tsx`、`phase23d.test.tsx`、`phase24b.test.tsx`、`phase24d.test.tsx`：在已有模拟 Phase 4 电影会话中补齐 `display: { locale: 'zh-CN', policy: 'movie-title-1' }`，避免触发旧会话升级刷新干扰既有用例请求计数。
+- **新增测试**：[phase4HttpFixture.test.tsx](../../frontend/src/test/phase4HttpFixture.test.tsx)（4 项），完整回放 `Prism-Phase4-HTTP.json` 的 14 步链路（`en` 初始推荐、`exploration` 仅传两字段、同名 `Echo Bay` 2001/2002 区分、`search_id` 喜欢后首位变为 `Orbit 9`、引用 `Echo Bay` 的个性化解释、切中文重推荐并丢弃旧理由、恢复英文并撤销还原顺序、空搜索返回 `null` 凭据）、分页独立 `search_id` + `503` 原 `event_id` 重试 + `404 SEARCH_NOT_FOUND`、以及旧会话缺少 `display` 单次刷新 + 不支持 `policy` 不循环提示。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**21 个测试文件 / 127 项测试全部通过**（`28.36s`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-B1Onhu7U.js` `445.18 kB` / `131.99 kB` gzip，`index-DDjdfFO7.css` `85.88 kB` / `15.38 kB` gzip，`RecommendationLab-D5ErwTAS.js` `582.36 kB` / `162.83 kB` gzip）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **待复验 / 限制**：
+  - 本轮为前端分支独立验证（基于 `Prism-Phase4-HTTP.json` 合成 HTTP 桩）；真实 FastAPI + PostgreSQL 跨分支联合 Chromium 验收（含 `1440×900` / `390×844` / 键盘）与性能压测待集成负责人复跑。
+  - `phase4.test.tsx` 运行中存在 1 条 React `act(...)` stderr 警告（来自搜索防抖异步更新，测试本身全绿，可在后续整理时收紧 `act`）。
+  - 未提交、未推送、未合并、未部署。

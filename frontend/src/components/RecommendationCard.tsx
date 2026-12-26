@@ -5,6 +5,7 @@ import {
   Clock,
   FastForward,
   Heart,
+  HelpCircle,
   Layers,
   Play,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import type { MediaPresentationMetadata } from '../types/presentation';
 import {
   displaySecondaryTitle,
   displayTitle,
+  isPendingLocalizedTitle,
   type DisplayItem,
 } from '../presentation/bilingualTitles';
 import {
@@ -30,6 +32,7 @@ interface RecommendationCardProps {
   domain: Domain;
   metadata: MediaPresentationMetadata | null;
   displayEntry?: DisplayItem;
+  displayLookupPending?: boolean;
   snapshotId: string | null;
   busy: boolean;
   isSaved: boolean;
@@ -37,6 +40,7 @@ interface RecommendationCardProps {
   isChosen?: boolean;
   onFeedback: (action: DirectFeedbackAction, item: Item) => void;
   onOpenDetail: (item: Item) => void;
+  onWhyThis?: (item: Item) => void;
   onChooseItem?: (item: Item) => void;
 }
 
@@ -46,6 +50,7 @@ export function RecommendationCard({
   domain,
   metadata,
   displayEntry,
+  displayLookupPending = false,
   snapshotId,
   busy,
   isSaved,
@@ -53,6 +58,7 @@ export function RecommendationCard({
   isChosen = false,
   onFeedback,
   onOpenDetail,
+  onWhyThis,
   onChooseItem,
 }: RecommendationCardProps) {
   const { locale, t } = useI18n();
@@ -66,12 +72,24 @@ export function RecommendationCard({
       !displayEntry.title_zh_cn?.trim() &&
       !displayEntry.title_en?.trim(),
   );
-  const primaryTitle = hasMatchingDisplayEntry
-    ? displayTitle(item, locale, displayEntry)
-    : fallbackTitles.primaryTitle;
-  const originalTitle = hasMatchingDisplayEntry
-    ? displaySecondaryTitle(item, locale, displayEntry)
-    : fallbackTitles.originalTitle;
+  const titlePending = isPendingLocalizedTitle(
+    item,
+    locale,
+    displayEntry,
+    displayLookupPending,
+  );
+  const primaryTitle = titlePending
+    ? t.card.loadingTitle
+    : hasMatchingDisplayEntry
+      ? displayTitle(item, locale, displayEntry)
+      : fallbackTitles.primaryTitle;
+  const originalTitle = titlePending
+    ? null
+    : hasMatchingDisplayEntry
+      ? displaySecondaryTitle(item, locale, displayEntry)
+      : locale === 'en'
+        ? null
+        : fallbackTitles.originalTitle;
   const effectivePosterUrl =
     (hasMatchingDisplayEntry ? displayEntry.poster_url : null) ?? metadata?.poster_url ?? null;
 
@@ -124,23 +142,11 @@ export function RecommendationCard({
                 {t.card.likedBadge}
               </span>
             )}
-            {isAnime && item.episodes != null && (
-              <span className="rec-metric-badge mono-num">
-                <Layers size={11} />
-                {formatEpisodes(item.episodes, locale)}
-              </span>
-            )}
-            {!isAnime && runtimeMinutes != null && (
-              <span className="rec-metric-badge mono-num">
-                <Clock size={11} />
-                {formatMinutes(runtimeMinutes, locale)}
-              </span>
-            )}
           </div>
 
           <ItemArtwork
             itemKey={item.item_key}
-            isMissingTitle={isMissingTitle}
+            isMissingTitle={isMissingTitle || titlePending}
             posterUrl={effectivePosterUrl}
             posterAlt={metadata?.poster_alt}
             posterKind={effectivePosterUrl ? undefined : metadata?.poster_kind}
@@ -148,7 +154,6 @@ export function RecommendationCard({
             title={primaryTitle}
             tags={uniqueTags(isAnime ? metadata?.themes : metadata?.genres, evidenceTags)}
             releaseYear={metadata?.release_year ?? null}
-            runtimeMinutes={!isAnime ? runtimeMinutes : null}
           />
         </div>
       </button>
@@ -161,8 +166,14 @@ export function RecommendationCard({
               className="rec-title-btn"
               onClick={() => onOpenDetail(item)}
             >
-              <h3 className="rec-title">{primaryTitle}</h3>
+              <h3 className={`rec-title ${titlePending ? 'rec-title--pending' : ''}`}>
+                {primaryTitle}
+              </h3>
             </button>
+
+            <p className="rec-item-key mono-num" data-testid="card-item-key">
+              {item.item_key}
+            </p>
 
             {originalTitle && (
               <div className="rec-original-title" title={originalTitle}>
@@ -177,7 +188,10 @@ export function RecommendationCard({
                   {item.episodes != null && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="mono-num">{formatEpisodes(item.episodes, locale, true)}</span>
+                      <span className="mono-num">
+                        <Layers size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} aria-hidden="true" />
+                        {formatEpisodes(item.episodes, locale, true)}
+                      </span>
                     </>
                   )}
                   {metadata?.release_year && (
@@ -191,7 +205,7 @@ export function RecommendationCard({
                 <>
                   {metadata?.release_year ? (
                     <span className="rec-meta-inline mono-num">
-                      <Calendar size={11} />
+                      <Calendar size={11} aria-hidden="true" />
                       {metadata.release_year}
                     </span>
                   ) : (
@@ -200,7 +214,10 @@ export function RecommendationCard({
                   {runtimeMinutes != null && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="mono-num">{formatMinutes(runtimeMinutes, locale)}</span>
+                      <span className="rec-meta-inline mono-num" data-testid="card-runtime">
+                        <Clock size={11} aria-hidden="true" />
+                        {formatMinutes(runtimeMinutes, locale)}
+                      </span>
                     </>
                   )}
                 </>
@@ -268,7 +285,7 @@ export function RecommendationCard({
           </button>
           <button
             type="button"
-            className={`card-action-btn ${isLiked ? 'is-active' : ''}`}
+            className={`card-action-btn card-action-btn--like ${isLiked ? 'is-active' : ''}`}
             disabled={actionsDisabled}
             aria-pressed={isLiked}
             onClick={() => onFeedback('like', item)}
@@ -289,18 +306,31 @@ export function RecommendationCard({
           </button>
         </div>
 
-        {onChooseItem && (
+        <div className="rec-secondary-row">
           <button
             type="button"
-            className={`choose-cta-btn ${isChosen ? 'is-chosen' : ''}`}
-            data-testid={`choose-btn-${item.item_key}`}
-            aria-pressed={isChosen}
-            onClick={() => onChooseItem(item)}
+            className="why-btn"
+            data-testid={`why-btn-${item.item_key}`}
+            onClick={() => (onWhyThis ? onWhyThis(item) : onOpenDetail(item))}
           >
-            <Play size={13} fill="currentColor" aria-hidden="true" />
-            <span>{isChosen ? t.card.chosen : t.card.choose}</span>
+            <HelpCircle size={12} aria-hidden="true" />
+            <span>{t.card.whyBtn}</span>
           </button>
-        )}
+
+          {onChooseItem && (
+            <button
+              type="button"
+              className={`choose-cta-btn ${isChosen ? 'is-chosen' : ''}`}
+              style={{ flex: 1 }}
+              data-testid={`choose-btn-${item.item_key}`}
+              aria-pressed={isChosen}
+              onClick={() => onChooseItem(item)}
+            >
+              <Play size={13} fill="currentColor" aria-hidden="true" />
+              <span>{isChosen ? t.card.chosen : t.card.choose}</span>
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

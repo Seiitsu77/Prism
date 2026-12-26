@@ -677,6 +677,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
           state_version: 5,
           snapshot_id: 'snap-fresh',
           filters: { domain: 'movie', themes: [] },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: [
             { item_key: 'movie:ext:31', title: '新同步电影', score: 0.9, evidence: ['悬疑'], minutes: 105 },
           ],

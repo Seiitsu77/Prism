@@ -56,19 +56,30 @@ const SYNTHETIC_PRESENTATION_METADATA: Readonly<Record<string, MediaPresentation
 };
 
 /**
- * Only permit safe image URLs for future approved metadata adapters.
- * Allows same-origin relative paths ("/...") and https:// URLs only.
+ * Explicit allowlist of approved remote poster hosts.
+ * Empty by default: unapproved remote images MUST NOT load, even over HTTPS.
+ */
+export const APPROVED_POSTER_HOSTS: readonly string[] = [];
+
+/**
+ * Only permit safe same-origin relative image paths ("/...") or explicitly
+ * allowlisted approved HTTPS hosts. Rejects all unapproved remote URLs,
+ * protocol-relative URLs, insecure HTTP, javascript:, and data: URLs.
  */
 export function sanitizePosterUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
     return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? parsed.toString() : null;
+    if (parsed.protocol !== 'https:') return null;
+    if (APPROVED_POSTER_HOSTS.length === 0) return null;
+    return APPROVED_POSTER_HOSTS.includes(parsed.hostname.toLowerCase())
+      ? parsed.toString()
+      : null;
   } catch {
     return null;
   }
@@ -131,10 +142,10 @@ export function buildGroundedExplanations(
     const renderedEvidence = item.evidence.map((e) => translateTheme(e, locale)).join(sep);
     lines.push({
       id: 'evidence-match',
-      label: isEn ? 'Evidence' : '推荐依据',
+      label: isEn ? 'Related tags' : '相关标签',
       text: isEn
-        ? `Matched recommendation evidence: ${renderedEvidence}.`
-        : `与当前推荐证据匹配：${renderedEvidence}。`,
+        ? `Returned tags for this item: ${renderedEvidence} (may reflect active filters rather than personalized ranking).`
+        : `服务端返回的相关标签：${renderedEvidence}（可能仅来自当前筛选条件，不单独代表个性化因果）。`,
     });
   }
 
@@ -164,8 +175,8 @@ export function buildGroundedExplanations(
         id: 'genre-match',
         label: isEn ? 'Genre match' : '类型匹配',
         text: isEn
-          ? `Includes genre ${rendered}, matching current evidence or filters.`
-          : `作品类型包含「${rendered}」，与当前推荐依据或筛选主题一致。`,
+          ? `Includes genre ${rendered}, matching current related tags or active filters.`
+          : `作品类型包含「${rendered}」，与当前相关标签或筛选主题一致。`,
       });
     }
   }
@@ -215,8 +226,8 @@ export function buildGroundedExplanations(
       id: 'fallback',
       label: isEn ? 'Note' : '说明',
       text: isEn
-        ? 'No extra evidence fields were returned. Showing server order as provided.'
-        : '当前响应未包含额外的推荐依据字段，仅按服务端返回顺序展示。',
+        ? 'No extra evidence fields were returned. Showing server order as provided, not personal preference.'
+        : '当前响应未包含额外的证据字段，仅按服务端返回顺序展示，不代表个人偏好。',
     });
   }
 

@@ -13,15 +13,19 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import type { Domain, MockFaultMode, SessionState } from '../types/contract';
+import type { Domain, MockFaultMode, SearchResultItem, SessionState } from '../types/contract';
+import type { PrismApiClient } from '../api/client';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { useI18n } from '../i18n/I18nContext';
+import { CatalogSearchBar, type SearchLikeOutcome } from './CatalogSearchBar';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
+  client?: PrismApiClient;
   domain: Domain;
   session: SessionState;
+  likedKeys?: readonly string[];
   showDevTools: boolean;
   showRecommendationLab: boolean;
   labOpen: boolean;
@@ -32,12 +36,20 @@ interface HeaderBarProps {
   libraryOpen: boolean;
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
+  onSearchLike?: (params: {
+    item: SearchResultItem;
+    searchId: string;
+    eventId: string;
+    stateVersion: number;
+  }) => Promise<SearchLikeOutcome>;
+  onOpenSearchDetail?: (item: SearchResultItem) => void;
   onToggleAssistant: () => void;
   onToggleLab: () => void;
   onOpenLibrary: () => void;
   onSetFaultMode: (mode: MockFaultMode) => void;
   onRefreshSession: () => void;
   onResetSession: () => void;
+  onOpenAiPreview?: () => void;
   onRunDuplicateFeedbackTest: () => void;
   onSendSamplePrompt: (message: string) => void;
 }
@@ -53,8 +65,10 @@ const FAULT_OPTIONS: Array<{ value: MockFaultMode; zh: string; en: string }> = [
 ];
 
 export function HeaderBar({
+  client,
   domain,
   session,
+  likedKeys = [],
   showDevTools,
   showRecommendationLab,
   labOpen,
@@ -65,12 +79,15 @@ export function HeaderBar({
   libraryOpen,
   canDuplicateTest,
   onDomainSwitch,
+  onSearchLike,
+  onOpenSearchDetail,
   onToggleAssistant,
   onToggleLab,
   onOpenLibrary,
   onSetFaultMode,
   onRefreshSession,
   onResetSession,
+  onOpenAiPreview,
   onRunDuplicateFeedbackTest,
   onSendSamplePrompt,
 }: HeaderBarProps) {
@@ -119,6 +136,19 @@ export function HeaderBar({
           </button>
         ))}
       </nav>
+
+      {client && onSearchLike && onOpenSearchDetail && (
+        <CatalogSearchBar
+          client={client}
+          domain={domain}
+          stateVersion={session.state_version}
+          likedKeys={likedKeys}
+          busy={busy}
+          onSearchLike={onSearchLike}
+          onOpenSearchDetail={onOpenSearchDetail}
+          onRefreshSession={onRefreshSession}
+        />
+      )}
 
       <div className="prism-header-actions">
         <button
@@ -272,6 +302,21 @@ export function HeaderBar({
                     <RotateCcw size={13} />
                     <span>{t.header.devReset}</span>
                   </button>
+                  {onOpenAiPreview && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ flex: '1 1 100%', justifyContent: 'center' }}
+                      data-testid="open-ai-preview-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAiPreview();
+                      }}
+                    >
+                      <FlaskConical size={13} />
+                      <span>{t.header.devAiPreview}</span>
+                    </button>
+                  )}
                 </div>
 
                 <pre className="code-preview" style={{ maxHeight: 130, fontSize: 10 }}>

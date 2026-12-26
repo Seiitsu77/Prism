@@ -45,7 +45,8 @@ describe('Prism HTTP-mode integration regressions', () => {
     expect(screen.queryByTestId('dev-tools-toggle')).not.toBeInTheDocument();
     expect(screen.queryByText(/flow\.json/i)).not.toBeInTheDocument();
     expect(screen.queryByText('snap-server-42')).not.toBeInTheDocument();
-    expect(screen.queryByText('movie:ext:101')).not.toBeInTheDocument();
+    // Phase 4 policy: cards retain item_key subtly to distinguish homonymous films.
+    expect(screen.getByTestId('card-item-key')).toHaveTextContent('movie:ext:101');
     expect(screen.queryByText(/\/api\/v2/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\/recommend/)).not.toBeInTheDocument();
     expect(screen.queryByText(/SessionState/)).not.toBeInTheDocument();
@@ -57,6 +58,7 @@ describe('Prism HTTP-mode integration regressions', () => {
         state_version: 7,
         snapshot_id: 'snap-reload',
         filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 110 },
+        display: { locale: 'zh-CN', policy: 'movie-title-1' },
         items: [
           {
             item_key: 'movie:ext:77',
@@ -357,6 +359,7 @@ describe('Prism HTTP-mode integration regressions', () => {
           state_version: 1,
           snapshot_id: 's-http-1',
           filters: { domain: 'movie', themes: ['心理博弈'], max_minutes: 120 },
+          display: { locale: 'zh-CN', policy: 'movie-title-1' },
           items: [baseItem],
         });
       }

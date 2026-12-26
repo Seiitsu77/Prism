@@ -39,11 +39,21 @@ export interface ServerFeedbackState {
   active_events: ActiveFeedbackEvent[];
 }
 
+export const SUPPORTED_DISPLAY_POLICY = 'movie-title-1';
+
+export type DisplayLocale = 'zh-CN' | 'en';
+
+export interface DisplayState {
+  locale: DisplayLocale;
+  policy: string;
+}
+
 export interface SessionState {
   state_version: number;
   snapshot_id: string | null;
   filters: Filters;
   items: Item[];
+  display?: DisplayState;
   feedback?: ServerFeedbackState;
 }
 
@@ -53,6 +63,7 @@ export interface ChatRequest {
   domain: Domain;
   message: string;
   snapshot_id: string | null;
+  locale?: DisplayLocale;
 }
 
 export interface ChatResponse extends SessionState {
@@ -65,6 +76,7 @@ export interface RecommendRequest {
   state_version: number;
   filters: Filters;
   limit: number;
+  locale?: DisplayLocale;
 }
 
 export interface DirectFeedbackRequest {
@@ -82,7 +94,82 @@ export interface UndoFeedbackRequest {
   target_event_id: string;
 }
 
-export type FeedbackRequest = DirectFeedbackRequest | UndoFeedbackRequest;
+/**
+ * Proposed Phase 4 search-originated feedback variant (pending backend contract review).
+ * Strictly permits `action: 'like'` with `search_id` and forbids `snapshot_id`.
+ * Never sent in HTTP mode until backend support is officially negotiated.
+ */
+export interface SearchLikeFeedbackRequest {
+  event_id: string;
+  state_version: number;
+  action: 'like';
+  item_key: string;
+  search_id: string;
+}
+
+export type FeedbackRequest =
+  | DirectFeedbackRequest
+  | UndoFeedbackRequest
+  | SearchLikeFeedbackRequest;
+
+/** Phase 4 full-catalog search contract types (aligned with 72299b4 phase4-api-proposal.md). */
+export interface SearchRequest {
+  query: string;
+  domain: Domain;
+  locale: DisplayLocale;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface SearchResultItem {
+  item_key: string;
+  title: string;
+  release_year?: number | null;
+  minutes?: number | null;
+  episodes?: number | null;
+  genres?: string[];
+  evidence?: string[];
+  poster_url?: string | null;
+}
+
+export interface SearchResponse {
+  search_id: string | null;
+  expires_in: number | null;
+  items: SearchResultItem[];
+  next_cursor: string | null;
+}
+
+/** Phase 4 on-demand explanation contract types (strictly NO locale in request). */
+export interface ExplanationRequest {
+  snapshot_id: string;
+  item_key: string;
+}
+
+export type ExplanationCategory = 'preference' | 'filters' | 'exploration' | 'none';
+export type ExplanationKind = 'preference' | 'filters' | 'exploration' | 'diversity';
+
+export interface ExplanationReference {
+  item_key: string;
+  title: string;
+}
+
+export interface ExplanationEvidenceField {
+  field: string;
+  values: Array<string | number>;
+}
+
+export interface ExplanationReason {
+  kind: ExplanationKind;
+  reference: ExplanationReference | null;
+  evidence: ExplanationEvidenceField[];
+}
+
+export interface ExplanationResponse {
+  snapshot_id: string;
+  item_key: string;
+  category: ExplanationCategory;
+  reasons: ExplanationReason[];
+}
 
 export interface FeedbackResponse extends SessionState {
   event_id: string;
@@ -99,7 +186,10 @@ export type ApiErrorCode =
   | 'STALE_STATE'
   | 'IDEMPOTENCY_CONFLICT'
   | 'SNAPSHOT_NOT_FOUND'
+  | 'SEARCH_NOT_FOUND'
+  | 'ITEM_UNAVAILABLE'
   | 'INVALID_PARAMS'
+  | 'INVALID_REQUEST'
   | 'SERVICE_UNAVAILABLE'
   | 'EVENT_NOT_FOUND'
   | 'NETWORK_ERROR'

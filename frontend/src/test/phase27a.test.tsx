@@ -155,8 +155,10 @@ describe('Phase 2.7A — Typographic Poster Card System', () => {
     expect(within(untitledCard).getByTestId('poster-placeholder')).toHaveClass('tp-card--untitled');
     expect(within(untitledCard).getByTestId('poster-placeholder')).not.toHaveTextContent(/^[片TU]$/);
 
-    // No raw Wikidata item_key leaked into visible UI text
-    expect(grid).not.toHaveTextContent(/movie:wikidata:Q910/);
+    // Phase 4 policy: cards retain item_key subtly to distinguish homonymous films.
+    expect(within(untitledCard).getByTestId('card-item-key')).toHaveTextContent(
+      'movie:wikidata:Q910004',
+    );
 
     // Record exact layouts before switching locale & changing rank
     const layoutBefore = within(grid)
