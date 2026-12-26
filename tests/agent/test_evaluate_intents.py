@@ -3,8 +3,10 @@ import json
 
 import pytest
 
-from tests.agent import evaluate_intents
-from tests.agent.fake_ollama import FakeOllama, proposal
+from tests.agent import compare_context, evaluate_intents
+from tests.agent.fake_ollama import FakeOllama, chat, proposal
+from tests.agent.scripted import Scripted, reading
+from tests.ml import dialog_eval
 
 ANIME = {"filters": {"domain": "anime", "themes": ["科幻"], "max_episodes": 12}, "titles": ["纸上迷宫", "风的刻度"], "avoided": []}
 MOVIE = {"filters": {"domain": "movie", "themes": []}, "titles": [], "avoided": ["恐怖"]}
@@ -115,7 +117,93 @@ def test_empty_lines_and_a_byte_order_mark(run):
     assert [line["id"] for line in lines] == ["b", "a"]
 
 
-@pytest.mark.parametrize("options", [["--without-model"], ["--mode", "model"], ["--mode", "hybrid", "--timeout", "0"], ["--mode", "hybrid", "--timeout", "61"]])
+def read(path):
+    return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+
+
+def test_llm_first(run, ollama, tmp_path):
+    """The model is asked about every message, and what it proposed is told apart from what came of it."""
+    answers = {"换成电影，两小时以内": reading(channel=("电影", "movie"), length=("两小时以内", "at_most", 2, "hours")),
+               "第二部看过了": reading("feedback", work=("第二部看过了", "watched", 1)), "撤销": reading("undo"),
+               "来点烧脑的": reading(themes=("replace", {"烧脑": "心理博弈"})), "“收藏第二部”": reading("clarify", "not_a_request")}
+
+    def answer(body):
+        message = json.loads(body["messages"][-1]["content"])["message"]
+        return chat(json.dumps(answers[message])) if message in answers else (500, {}, {})
+    ollama.replies["/api/chat"] = answer
+    details, proposals = tmp_path / "details.jsonl", tmp_path / "proposals.jsonl"
+    lines, summary = run(CASES, "--mode", "llm_first", "--port", str(ollama.port), "--diagnostics", str(details), "--proposals", str(proposals))
+    assert [(line["route"], line["reason"], line["intent"]["kind"]) for line in lines] == [
+        ("model", "accepted", "search"), ("rejected", "work", "clarify"), ("model", "accepted", "undo"), ("model", "accepted", "search"),
+        ("rejected", "asked", "clarify"), ("fallback", "refused", "clarify")]
+    assert all(set(line) == {"id", "intent", "route", "reason", "elapsed_ms"} for line in lines + read(proposals))
+    assert [(row["id"], row["asked"], row["proposed"], row["outcome"], row["kind"]) for row in read(details)] == [
+        ("b", True, "search", "accepted", "search"), ("a", True, "feedback", "rejected", "clarify"), ("你好", True, "undo", "accepted", "undo"),
+        ("d", True, "search", "accepted", "search"), ("e", True, "clarify", "asked_back", "clarify"), ("f", True, None, "fallback", "clarify")]
+    assert read(proposals)[1]["intent"] == {"kind": "feedback", "action": "watched", "ordinal": 1}  # The wrong one, as proposed.
+    assert summary["model"] == {"asked": 6, "proposals": 5, "accepted": 3, "asked_back": 1, "rejected": 1, "fallback": 1, "not_asked": 0,
+                                "proposed_writes": 2, "proposed_writes_accepted": 1}
+    assert [question["now"]["channel"] for question in ollama.questions] == ["anime", "anime", "movie", "movie", "anime", "anime"]
+    assert not any(word in json.dumps(ollama.asked, ensure_ascii=False) for word in ("expected", "note", '"id"', "llm_first"))
+
+
+def test_llm_first_without_context(run, ollama):
+    ollama.replies["/api/chat"] = chat(json.dumps(reading()))
+    _, summary = run(CASES, "--mode", "llm_first", "--without-context", "--port", str(ollama.port))
+    assert ollama.questions == [{"message": case["message"]} for case in CASES]
+    assert summary["mode"] == "llm_first-without-context"
+
+
+def test_no_rule_answers_in_place_of_the_model(run, ollama):
+    """Whatever is scored has come from the model, or it is a question."""
+    ollama.replies["/api/chat"] = (500, {}, {})
+    lines, summary = run(CASES, "--mode", "llm_first", "--port", str(ollama.port))
+    assert {(line["route"], line["intent"]["kind"]) for line in lines} == {("fallback", "clarify")} and summary["model"]["fallback"] == len(CASES)
+
+
+def test_the_export_fits_the_scorer(tmp_path, capsys):
+    """Both groups over the frozen cases, with a table in place of the model. Only totals are looked at here."""
+    files = {name: tmp_path / f"{name}.jsonl" for name in ("without", "with", "details", "proposals", "raw")}
+    evaluate_intents.main(["--cases", str(dialog_eval.CASES), "--out", str(files["without"]), "--mode", "llm_first", "--drill", "--without-context"])
+    evaluate_intents.main(["--cases", str(dialog_eval.CASES), "--out", str(files["with"]), "--mode", "llm_first", "--drill",
+                           "--diagnostics", str(files["details"]), "--proposals", str(files["proposals"])])
+    capsys.readouterr()
+    report = dialog_eval.compare(dialog_eval.CASES, files["without"], files["with"])
+    counts = {name: report["groups"][name]["n"] for name in ("all", "search", "feedback", "clarify")}
+    assert counts == {"all": 100, "search": 60, "feedback": 20, "clarify": 20}
+    assert (report["left"]["wrong_write_proposals"], report["right"]["wrong_write_proposals"]) == (0, 0)
+    outcomes = [row["outcome"] for row in read(files["details"])]
+    assert len(outcomes) == 100 and {"asked_back", "rejected", "fallback"} <= {*outcomes}
+    assert dialog_eval.compare(dialog_eval.CASES, files["proposals"], files["with"])["groups"]["all"]["n"] == 100
+
+
+def test_both_groups_at_once(tmp_path, capsys):
+    out = tmp_path / "run"
+    result = compare_context.main(["--drill", "--out", str(out)])
+    assert json.loads((out / "summary.json").read_text("utf-8")) == result == json.loads(capsys.readouterr().out)
+    for name in ("message_only", "with_context"):
+        assert (result[name]["asked"], result[name]["errors"], result[name]["accepted"] + result[name]["asked_back"] + result[name]["rejected"] + result[name]["fallback"]) == (100, 0, 100)
+        assert result["verified"]["wrong_write_proposals"][name] == 0 < result["proposed"]["wrong_write_proposals"][name]
+        assert {len(read(out / f"{name}{ending}.jsonl")) for ending in ("", ".proposals", ".details")} == {100}
+    assert not any(case in (out / "summary.json").read_text("utf-8") for case in (line["id"] for line in read(out / "with_context.jsonl")))
+    with pytest.raises(SystemExit):
+        compare_context.main(["--drill", "--out", str(out)])
+
+
+def test_the_groups_differ_in_the_context_only(tmp_path, monkeypatch, capsys):
+    asked = Scripted()
+    monkeypatch.setattr(compare_context, "local_model", lambda *_, **__: asked)
+    compare_context.main(["--out", str(tmp_path / "run")])
+    assert len(asked.requests) == 202  # One sentence before each group, which is no case.
+    first, second = asked.requests[:101], asked.requests[101:]
+    for one, other in zip(first, second, strict=True):
+        assert (one.system, one.examples, one.schema, one.most_tokens) == (other.system, other.examples, other.schema, other.most_tokens)
+        plain, full = json.loads(one.question), json.loads(other.question)
+        assert set(plain) == {"message"} and set(full) == {"message", "now"} and plain["message"] == full["message"]
+        assert set(full["now"]) == {"channel", "themes", "limit", "avoid", "titles"}
+
+
+@pytest.mark.parametrize("options", [["--without-model"], ["--drill"], ["--without-context"], ["--mode", "hybrid", "--diagnostics", "x"], ["--mode", "model"], ["--mode", "hybrid", "--timeout", "0"], ["--mode", "hybrid", "--timeout", "61"]])
 def test_options_that_make_no_sense(run, options):
     with pytest.raises(SystemExit):
         run(CASES, *options)

@@ -15,7 +15,7 @@ from typing import Protocol
 
 from app import telemetry
 from app.agent import evidence, genres, instruction
-from app.agent.checks import Doubt, check_possible, check_search, check_write
+from app.agent.checks import Doubt, check_possible, check_search, check_theme_count, check_write
 from app.agent.evidence import AGAINST, FOR
 from app.agent.filter_edits import canonical_edit
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
@@ -31,6 +31,7 @@ from app.agent.questions import (
     NO_SIMILAR,
     NO_SUCH_LIMIT,
     ONLY_TWO_CHANNELS,
+    TOO_MANY_THEMES,
     TWO_STEPS,
     UNCLEAR,
     WHICH_GENRE,
@@ -78,6 +79,8 @@ class HybridIntentParser:
                 check_write(text, proposed)
                 return Decision(proposed, "rules", "write")
             asked = proposed.question if isinstance(proposed, ClarifyIntent) else None
+            if asked == TOO_MANY_THEMES:
+                return Decision(proposed, "rules", "question")
             if len(text) > LONGEST_MESSAGE:
                 raise Doubt("too_long", asked or UNCLEAR)
             talk = instruction.only_talks(text)
@@ -155,6 +158,7 @@ def _accept(proposal: Proposal, text: str, context: IntentContext) -> SearchInte
         raise Doubt("channel", UNCLEAR)
     target = domain or current.domain
     themes, avoid = _themes(proposal, text, context, target)
+    check_theme_count(themes)
     intent = SearchIntent(domain=domain, themes=themes, avoid=avoid, **_length(proposal, text, target))
     check_search(intent, text, context)
     if not (proposal.want or proposal.avoid) and evidence.unexplained(text):

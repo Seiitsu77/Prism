@@ -1,7 +1,7 @@
-"""The names of films in simplified Chinese (mainland China) and in English.
+"""The names of films in simplified Chinese (mainland China) and in English: import, removal and lookup by key.
 
-They are looked up by key, and only to be shown. No list, score, text or vector is made from them, and
-nothing here guesses or translates a name. docs/agent/bilingual-titles.md describes the format and the rules.
+No score, text or vector is made from them, and nothing here guesses or translates a name. Which of them a list or
+a search shows is decided in display.py. docs/agent/bilingual-titles.md describes the format and the rules.
 """
 from __future__ import annotations
 
@@ -12,17 +12,15 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from psycopg.errors import UndefinedTable
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
-from sqlalchemy import ARRAY, Connection, Engine, Text, any_, delete, func, inspect, literal, select, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy import ARRAY, Connection, Engine, Text, any_, delete, func, insert, literal, select, text, update
 
-from app.catalog.importer import upsert
 from app.catalog.jsonfiles import explain
 from app.catalog.permissions import NEEDS, Permissions
+from app.catalog.records import not_a_name
 from app.catalog.serving import served
 from app.db.connection import available
-from app.db.tables import catalog_entries, localized_titles
+from app.db.tables import catalog_entries, localized_titles, title_revisions
 from app.errors import StorageUnavailable
 from app.schemas import MovieKey
 
@@ -44,6 +42,13 @@ class LocalizedTitle(BaseModel):
     item_key: MovieKey
     title_zh_cn: Name | None
     title_en: Name | None
+
+    @field_validator("title_zh_cn", "title_en")
+    @classmethod
+    def _is_a_name(cls, name: str | None) -> str | None:
+        if name is not None and (problem := not_a_name(name)):
+            raise ValueError(f"not a name, but {problem}")
+        return name
 
 
 class TitleFile(BaseModel):
@@ -103,16 +108,35 @@ def import_titles(engine: Engine, content: bytes) -> TitleReport:
     # One order for everybody, so that two imports at once wait for each other instead of deadlocking.
     rows = [{"source": file.source, "snapshot": file.snapshot, **item.model_dump()}
             for item in sorted(file.items, key=lambda item: item.item_key)]
+    table = localized_titles.c
     with engine.begin() as db:
         Permissions(db).require(file.source, *NEEDS["titles"])
         _same_films({row["item_key"] for row in rows}, _approved(db, file.source, file.snapshot), file)
-        table = localized_titles.c
-        changed = upsert(db, localized_titles, rows, (table.created_at == table.updated_at).label("is_new"),
-                         updated_at=func.now())
-    inserted = sum(row.is_new for row in changed)
-    return TitleReport(file.source, file.snapshot, len(rows), inserted, len(changed) - inserted,
+        latest = _lock(db)
+        known = {row.item_key: row._asdict() for row in db.execute(
+            select(*(table[name] for name in rows[0])).where(table.to_revision.is_(None)))}
+        changed = [row for row in rows if known.get(row["item_key"]) != row]
+        replaced = [row["item_key"] for row in changed if row["item_key"] in known]
+        if changed:
+            revision = _new_revision(db, latest + 1, "import", file.source)
+            db.execute(update(localized_titles).where(
+                table.to_revision.is_(None), table.item_key == any_(literal(replaced, ARRAY(Text)))
+            ).values(to_revision=revision))
+            db.execute(insert(localized_titles), [row | {"from_revision": revision} for row in changed])
+    return TitleReport(file.source, file.snapshot, len(rows), len(changed) - len(replaced), len(replaced),
                        len(rows) - len(changed), names[True, True], names[True, False], names[False, True],
                        names[False, False])
+
+
+def _lock(db: Connection) -> int:
+    """Lets one change through at a time, so that revisions are committed in order. Readers never wait."""
+    db.execute(text("LOCK TABLE title_revisions IN SHARE ROW EXCLUSIVE MODE"))
+    return db.execute(select(func.max(title_revisions.c.revision))).scalar_one()
+
+
+def _new_revision(db: Connection, revision: int, action: str, source: str) -> int:
+    db.execute(insert(title_revisions).values(revision=revision, action=action, source=source))
+    return revision
 
 
 def _approved(db: Connection, source: str, snapshot: str) -> set[str]:
@@ -138,9 +162,17 @@ def _some(keys: Collection[str]) -> str:
 
 
 def remove_titles(engine: Engine, source: str) -> int:
-    """Deletes all names that came from this source. Needs no permission. Backups are not touched."""
+    """Deletes all names that came from this source, earlier versions as well, and says of how many films.
+
+    Needs no permission. Backups are not touched, and neither is what sessions were shown: a list keeps its titles.
+    """
     with engine.begin() as db:
-        return db.execute(delete(localized_titles).where(localized_titles.c.source == source)).rowcount
+        latest = _lock(db)
+        films = set(db.scalars(delete(localized_titles).where(localized_titles.c.source == source)
+                               .returning(localized_titles.c.item_key)))
+        if films:
+            _new_revision(db, latest + 1, "remove", source)
+        return len(films)
 
 
 class Titles:
@@ -169,20 +201,21 @@ class Titles:
         title = localized_titles.c
         rows = select(title.source, title.item_key, title.title_zh_cn, title.title_en).join(
             catalog_entries, catalog_entries.c.item_key == title.item_key).where(
-            title.item_key == any_(literal(wanted, ARRAY(Text))), *served())
+            title.item_key == any_(literal(wanted, ARRAY(Text))), title.to_revision.is_(None), *served())
         # One moment for both reads: a name is never shown on the strength of a decision that it came after.
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
-        try:
-            with available(), moment.begin() as db:
-                db.execute(text(f"SET LOCAL statement_timeout = '{LOOKUP_SECONDS}s'"))
-                permissions = Permissions(db, hold=False)
-                return [row for row in db.execute(rows) if not permissions.problem(row.source, *NEEDS["titles"])]
-        except ProgrammingError as exc:
-            if not isinstance(exc.orig, UndefinedTable):
-                raise
-            raise StorageUnavailable() from None  # SERVABLE in app/db/connection.py says why this can happen.
+        with available(), moment.begin() as db:
+            db.execute(text(f"SET LOCAL statement_timeout = '{LOOKUP_SECONDS}s'"))
+            permissions = Permissions(db, hold=False)
+            return [row for row in db.execute(rows) if not permissions.problem(row.source, *NEEDS["titles"])]
 
     def warn_if_missing(self) -> None:
-        if not inspect(self._engine).has_table(localized_titles.name):
-            logger.warning("The database is from before localized titles, so looking them up answers 503. "
-                           "Run: python -m alembic -c app/alembic.ini upgrade head")
+        """Films without a row in localized_titles are left out as soon as somebody names a language."""
+        entry, title = catalog_entries.c, localized_titles.c
+        with self._engine.begin() as db:
+            films, named = db.execute(select(func.count(), func.count(title.item_key)).select_from(
+                catalog_entries.outerjoin(localized_titles, (title.item_key == entry.item_key)
+                                          & title.to_revision.is_(None))).where(*served(), entry.domain == "movie")).one()
+        if named < films:
+            logger.warning("%s of %s approved films have no names, so nobody who chose a language can find them. "
+                           "Run: python -m app.db import-titles --help", films - named, films)

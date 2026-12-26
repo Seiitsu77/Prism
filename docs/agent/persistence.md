@@ -59,7 +59,8 @@ commit  短事务：锁住会话行 → 查重放 → 查版本 → 写快照、
 
 - 数据库只存 Cookie 的 SHA-256，泄露的表无法用来冒充会话。
 - 用户说的话不入库，只存请求内容的哈希，用于识别重复请求。助手的回复作为响应的一部分保存。接入 Gemini 后，回复里可能复述用户的话，需要重新评估。
-- 日志不含用户说的话、筛选主题、作品键、Cookie 和密码。未预期的 SQL 错误会记录语句，但参数已隐藏。推荐请求的计时日志见 [model-serving.md](model-serving.md#观测)。
+- 搜索词不入库，只存找到的作品和当时的片名，供之后的喜欢引用。
+- 日志不含用户说的话、搜索词、筛选主题、作品键、Cookie 和密码。未预期的 SQL 错误会记录语句，但参数已隐藏。推荐请求的计时日志见 [model-serving.md](model-serving.md#观测)。
 
 ## 保留与删除
 
@@ -75,6 +76,7 @@ SET LOCAL prism.allow_purge = 'on';
 DELETE FROM idempotency_records WHERE session_id = :id;
 DELETE FROM impressions WHERE session_id = :id;
 DELETE FROM interaction_events WHERE session_id = :id;
+DELETE FROM searches WHERE session_id = :id;
 DELETE FROM snapshot_items WHERE session_id = :id;
 DELETE FROM recommendation_snapshots WHERE session_id = :id;
 DELETE FROM sessions WHERE id = :id;

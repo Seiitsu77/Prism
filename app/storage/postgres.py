@@ -10,31 +10,45 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, fields
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Connection, Engine, exists, func, insert, select, update
+from sqlalchemy import Connection, Engine, delete, exists, func, insert, null, select, update
 
 from app.db.connection import available, check_ready
 from app.db.tables import (
     idempotency_records,
     interaction_events,
     recommendation_snapshots,
+    search_hits,
+    searches,
     sessions,
     snapshot_items,
 )
 from app.errors import IdempotencyConflict, StaleState
 from app.schemas import ITEM_MODEL, parse_filters
-from app.session import Answer, FeedbackEvent, ServingIdentity, SessionState, Snapshot, item_to_wire
+from app.session import (
+    Answer,
+    Display,
+    FeedbackEvent,
+    Search,
+    ServingIdentity,
+    SessionState,
+    Snapshot,
+    item_to_wire,
+)
 from app.storage.base import Loaded, RequestKey, Write, new_token
 
 # How precisely `last_seen_at` is kept, so that reading does not mean writing every time.
 _TOUCH_EVERY = timedelta(minutes=5)
+# A search stays this much longer than it can be used, so that none disappears under a like that has just been checked.
+_SEARCH_KEPT = timedelta(hours=1)
 _ITEM_COLUMNS = ("item_key", "title", "score", "evidence")
 _IDENTITY_COLUMNS = tuple(f.name for f in fields(ServingIdentity))
 _EVENT_COLUMNS = [interaction_events.c[name] for name in (
-    "event_id", "action", "item_key", "title", "snapshot_id", "target_event_id", "state_version", "created_at")]
+    "event_id", "action", "item_key", "title", "snapshot_id", "search_id", "target_event_id", "state_version",
+    "created_at")]
 
 
 class PostgreSQLSessionStore:
@@ -47,8 +61,8 @@ class PostgreSQLSessionStore:
             token, _ = _new_session(db, version=0)
             return token
 
-    def load(self, token: str | None, key: RequestKey | None = None,
-             snapshot_id: str | None = None) -> Loaded | None:
+    def load(self, token: str | None, key: RequestKey | None = None, snapshot_id: str | None = None,
+             search_id: str | None = None) -> Loaded | None:
         if not token:
             return None
         with available():
@@ -58,15 +72,16 @@ class PostgreSQLSessionStore:
             with snapshot.begin() as db:
                 idle = func.now() - sessions.c.last_seen_at
                 row = db.execute(select(
-                    sessions.c.id, sessions.c.state_version, (idle > _TOUCH_EVERY).label("touch"),
+                    sessions.c.id, sessions.c.state_version, sessions.c.offer, (idle > _TOUCH_EVERY).label("touch"),
                 ).where(*self._owned_by(token))).one_or_none()
                 if row is None:
                     return None
                 loaded = Loaded(
-                    _state(db, row.id, row.state_version),
+                    _state(db, row.id, row.state_version, row.offer),
                     _original(db, row.id, key) if key else None,
                     _snapshot(db, row.id, recommendation_snapshots.c.snapshot_id == snapshot_id)
                     if snapshot_id else None,
+                    _search(db, row.id, search_id) if search_id else None,
                 )
             if row.touch:
                 with self._engine.begin() as db:
@@ -76,7 +91,7 @@ class PostgreSQLSessionStore:
     def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
         with available(), self._engine.begin() as db:
             if token is None:
-                token, session_id = _new_session(db, write.state.version)
+                token, session_id = _new_session(db, write.state.version, write.state.offer)
             else:
                 row = db.execute(select(sessions.c.id, sessions.c.state_version)
                                  .where(*self._owned_by(token)).with_for_update()).one_or_none()
@@ -87,8 +102,11 @@ class PostgreSQLSessionStore:
                     return token, original
                 if row.state_version != write.base_version:
                     raise StaleState()
+                if write.still:
+                    write.still(db)
                 db.execute(update(sessions).where(sessions.c.id == session_id)
-                           .values(state_version=write.state.version, last_seen_at=func.now()))
+                           .values(state_version=write.state.version, offer=_json(write.state.offer),
+                                   last_seen_at=func.now()))
             if write.state.version != write.base_version:
                 _insert_snapshot(db, session_id, write.state)
                 if write.event:
@@ -99,6 +117,23 @@ class PostgreSQLSessionStore:
                 state_version=write.state.version, response=write.answer.body))
         return token, write.answer
 
+    def remember(self, token: str | None, search: Search, now: datetime) -> str:
+        with available(), self._engine.begin() as db:
+            session_id = db.scalar(select(sessions.c.id).where(*self._owned_by(token))) if token else None
+            if session_id is None:
+                token, session_id = _new_session(db, version=0)
+            used = exists().where(interaction_events.c.session_id == session_id,
+                                  interaction_events.c.search_id == searches.c.search_id)
+            db.execute(delete(searches).where(
+                searches.c.session_id == session_id, searches.c.expires_at < now - _SEARCH_KEPT, ~used))
+            ids = {"session_id": session_id, "search_id": search.search_id}
+            db.execute(insert(searches).values(
+                **ids, **_display_columns(search.display), catalog_revision=search.catalog_revision,
+                expires_at=search.expires_at))
+            db.execute(insert(search_hits), [ids | {"item_key": key, "title": title}
+                                             for key, title in search.titles.items()])
+        return token
+
     def history(self, token: str) -> list[FeedbackEvent]:
         with available(), self._engine.begin() as db:
             rows = db.execute(select(*_EVENT_COLUMNS).join(sessions).where(*self._owned_by(token))
@@ -106,7 +141,7 @@ class PostgreSQLSessionStore:
             return [FeedbackEvent(**row._mapping) for row in rows]
 
     def check(self) -> None:
-        check_ready(self._engine, serving=True)
+        check_ready(self._engine)
 
     def close(self) -> None:
         self._engine.dispose()
@@ -120,17 +155,33 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _new_session(db: Connection, version: int) -> tuple[str, UUID]:
+def _json(offer: Any) -> Any:
+    return null() if offer is None else dict(offer)  # Not the JSON value null, which is something.
+
+
+def _new_session(db: Connection, version: int, offer: Any = None) -> tuple[str, UUID]:
     token = new_token()
-    return token, db.execute(insert(sessions).values(token_hash=_hash(token), state_version=version)
+    return token, db.execute(insert(sessions).values(token_hash=_hash(token), state_version=version, offer=_json(offer))
                              .returning(sessions.c.id)).scalar_one()
 
 
-def _state(db: Connection, session_id: UUID, version: int) -> SessionState:
+def _state(db: Connection, session_id: UUID, version: int, offer: Any) -> SessionState:
     if version == 0:
-        return SessionState()
+        return SessionState(offer=offer)
     current = _snapshot(db, session_id, recommendation_snapshots.c.state_version == version)
-    return SessionState(version, current, active_feedback(db, session_id, version))
+    return SessionState(version, current, active_feedback(db, session_id, version), offer)
+
+
+def _search(db: Connection, session_id: UUID, search_id: str) -> Search | None:
+    row = db.execute(select(searches).where(
+        searches.c.session_id == session_id, searches.c.search_id == search_id)).one_or_none()
+    if row is None:
+        return None
+    hits = db.execute(select(search_hits.c.item_key, search_hits.c.title).where(
+        search_hits.c.session_id == session_id, search_hits.c.search_id == search_id))
+    return Search(search_id, {hit.item_key: hit.title for hit in hits},
+                  Display(row.display_locale, row.display_policy, row.title_revision), row.catalog_revision,
+                  row.expires_at)
 
 
 def active_feedback(db: Connection, session_id: UUID, version: int) -> tuple[FeedbackEvent, ...]:
@@ -173,7 +224,12 @@ def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
             {name: getattr(item, name) for name in _ITEM_COLUMNS} | item.details) for item in items),
         row.item_limit, ServingIdentity(**{name: getattr(row, name) for name in _IDENTITY_COLUMNS}), row.ranked_at,
         tuple(row.avoided),
+        Display(row.display_locale, row.display_policy, row.title_revision) if row.display_locale else None,
     )
+
+
+def _display_columns(display: Display) -> dict[str, Any]:
+    return {"display_locale": display.locale, "display_policy": display.policy, "title_revision": display.title_revision}
 
 
 def _insert_snapshot(db: Connection, session_id: UUID, state: SessionState) -> None:
@@ -181,7 +237,8 @@ def _insert_snapshot(db: Connection, session_id: UUID, state: SessionState) -> N
     ids = {"session_id": session_id, "snapshot_id": snapshot.snapshot_id}
     db.execute(insert(recommendation_snapshots).values(
         **ids, state_version=state.version, filters=snapshot.filters.to_wire(), item_limit=snapshot.limit,
-        ranked_at=snapshot.ranked_at, avoided=list(snapshot.avoided), **asdict(snapshot.identity)))
+        ranked_at=snapshot.ranked_at, avoided=list(snapshot.avoided), **asdict(snapshot.identity),
+        **(_display_columns(snapshot.display) if snapshot.display else {})))
     rows = []
     for position, item in enumerate(snapshot.items, start=1):
         wire = item_to_wire(item)

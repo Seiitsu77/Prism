@@ -6,13 +6,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
+from time import perf_counter
+from typing import Any
 
+import psycopg
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Engine, create_engine, make_url, text
+from sqlalchemy import URL, Connection, Engine, create_engine, event, make_url, text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.pool import PoolProxiedConnection, QueuePool
 
 from app import telemetry
 from app.errors import StorageUnavailable
@@ -20,10 +24,6 @@ from app.errors import StorageUnavailable
 logger = logging.getLogger("prism.database")
 
 ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
-
-# Older schemas that the service still runs on, because all they lack is optional: 0006 has no localized
-# titles, so looking them up is unavailable. Everything that changes the catalogue needs the current one.
-SERVABLE = frozenset({"0006"})
 
 # Server-side limits. The last one ends any transaction left open while something else is awaited.
 _LIMITS = {"lock_timeout": "5s", "statement_timeout": "10s", "idle_in_transaction_session_timeout": "15s"}
@@ -41,13 +41,43 @@ def database_url(url: str | URL) -> URL:
     return parsed.set(drivername="postgresql+psycopg")
 
 
+class _Pool(QueuePool):
+    """`pool_ms` is how long a request waits for a connection, including to open or to check it."""
+
+    def connect(self) -> PoolProxiedConnection:
+        with telemetry.timed("pool_ms"):
+            return super().connect()
+
+
+class _Connection(psycopg.Connection):
+    def commit(self) -> None:
+        with telemetry.timed("commit_ms"):
+            super().commit()
+
+
 def make_engine(url: str | URL) -> Engine:
     """Connects lazily, so creating an engine never fails because the database is down."""
-    return create_engine(
-        database_url(url), pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
+    engine = create_engine(
+        database_url(url), poolclass=_Pool, pool_size=10, max_overflow=10, pool_timeout=5, pool_pre_ping=True,
         hide_parameters=True,  # Errors end up in logs, and parameters say what somebody watched.
         connect_args={"connect_timeout": 5, "options": " ".join(f"-c {k}={v}" for k, v in _LIMITS.items())},
     )
+
+    # `db_ms` and `commit_ms` last until the request goes on after it has asked the database: the time that the database
+    # needs, the way there and back, and then the time until this thread has its turn to compute again.
+    @event.listens_for(engine, "do_connect")
+    def connect(_dialect: Any, _record: Any, args: list[Any], options: dict[str, Any]) -> _Connection:
+        return _Connection.connect(*args, **options)
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def asked(db: Connection, *_: Any) -> None:
+        db.info["asked"] = perf_counter()
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def answered(db: Connection, *_: Any) -> None:
+        telemetry.took("db_ms", db.info["asked"])
+
+    return engine
 
 
 @contextmanager
@@ -82,14 +112,14 @@ def _expected_revision() -> str | None:
     return ScriptDirectory.from_config(Config(ALEMBIC_INI)).get_current_head()
 
 
-def check_ready(engine: Engine, *, serving: bool = False) -> None:
-    """Never migrates by itself: changing a schema is a deliberate step. `serving` also accepts SERVABLE."""
+def check_ready(engine: Engine) -> None:
+    """Never migrates by itself: changing a schema is a deliberate step."""
     expected = _expected_revision()
     try:
         with engine.connect() as connection:
             actual = MigrationContext.configure(connection).get_current_revision()
     except SQLAlchemyError as exc:
         raise DatabaseNotReady(f"PostgreSQL is unreachable ({type(exc).__name__})") from None
-    if actual != expected and not (serving and actual in SERVABLE):
+    if actual != expected:
         raise DatabaseNotReady(f"Database schema is at {actual}, expected {expected}. "
                                "Run: python -m alembic -c app/alembic.ini upgrade head")

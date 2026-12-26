@@ -1,6 +1,8 @@
 """One line per recommendation request, with numbers and versions only."""
+import asyncio
 import json
 import logging
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -118,3 +120,36 @@ def test_an_outage_is_counted_and_logged_without_its_details(caplog):
     assert telemetry.totals()["database_failures"] == before["database_failures"] + 1
     assert "TimeoutError" in caplog.text
     assert "watched" not in caplog.text and "movie:demo" not in caplog.text
+
+
+def test_waiting_and_storing_are_told_apart(lines, post, monkeypatch):
+    """What somebody waits for before and after the ranking looks the same to them, but not to whoever repairs it."""
+    from app.storage import InMemorySessionStore
+    slow = InMemorySessionStore.commit
+
+    def commit(*args):
+        time.sleep(0.03)
+        return slow(*args)
+
+    monkeypatch.setattr(InMemorySessionStore, "commit", commit)
+    post("recommend", filters=FILTERS, limit=10)
+    [line] = lines()
+    assert line["save_ms"] > 25 > line["load_ms"] >= 0 and line["queued_ms"] >= 0
+    assert line["load_ms"] + line["engine_ms"] + line["save_ms"] <= line["total_ms"]
+
+
+def test_the_queue_is_what_comes_before_the_handler(lines, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(telemetry, "perf_counter", lambda: now[0])
+
+    async def app(scope, receive, send):
+        now[0] += 0.25
+        with telemetry.measured("search"):
+            now[0] += 0.5
+
+    asyncio.run(telemetry.Arrival(app)({}, None, None))
+    [line] = lines()
+    assert (line["queued_ms"], line["total_ms"]) == (250, 500)
+    with telemetry.measured("search"):  # Not from the network, so nobody waited.
+        pass
+    assert "queued_ms" not in lines()[0]

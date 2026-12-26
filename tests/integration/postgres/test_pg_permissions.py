@@ -237,6 +237,14 @@ def test_a_decision_has_to_be_complete(shop, change, problem):
     assert found(shop) is None
 
 
+@pytest.mark.parametrize("source", ["tmdb", "tmdb-2026", "themoviedb"])
+def test_what_is_not_used_can_only_be_denied(shop, allow, deny, source):
+    with pytest.raises(ValueError, match="is not used"):
+        allow("store", source=source)
+    assert found(shop, source=source) is None
+    assert deny("store", source=source)["recorded"] == ["store"]
+
+
 @pytest.mark.parametrize("source", ["movielens", "movielens-32m", "mal", "mal-2020", "myanimelist", "anime_compass"])
 def test_research_sources_can_only_be_denied(shop, allow, deny, source):
     with pytest.raises(ValueError, match="research only"):

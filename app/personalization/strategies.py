@@ -16,9 +16,10 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, ClassVar, Protocol
 
+from backend.domains import structured
 from backend.domains.cold_start import ColdStart
 from backend.domains.media import Media
-from backend.domains.ranking import RerankingStrategy, ScoringStrategy, distinct_families
+from backend.domains.ranking import RerankingStrategy, ScoringStrategy, distinct_families, features
 from backend.domains.structured import MMR_VERSION, StructuredTaste, mmr
 from backend.domains.structured import VERSION as STRUCTURED
 
@@ -43,6 +44,16 @@ class Context:
 
 
 @dataclass(frozen=True)
+class Because:
+    """What put an item on a personal list: one thing that somebody liked, and what the two have in common."""
+
+    liked: Media
+    # Fields of EvidenceField in app/schemas.py with what can be said about them, the weightiest first. Only what added
+    # to the score, and only if it is worth mentioning.
+    evidence: tuple[tuple[str, tuple[str | int, ...]], ...]
+
+
+@dataclass(frozen=True)
 class Plan:
     """How to rank for one request."""
 
@@ -55,6 +66,12 @@ class Plan:
     # What this list is meant to rest on, if that is not what the strategy is named after. For example,
     # in a domain that it leaves to another one on purpose.
     meant: str | None = None
+    # Explains the score of an item, or says that there is nothing worth telling.
+    because: Callable[[Media], Because | None] | None = None
+    rescored: bool = False  # Whether `rerank` replaces the scores, so that a list does not show those of `score`.
+    # Whether nothing but the filters and the candidates has a part in it, so that others can get the same list
+    # without computing it again.
+    for_everybody: bool = False
 
 
 class Strategy(Protocol):
@@ -82,7 +99,21 @@ class Labels:
         if not context.taste.support:
             return None
         score = TasteScore(context.taste, context.near)
-        return Plan(score, partial(_effect, score))
+        return Plan(score, partial(_effect, score), because=partial(_shared_labels, score, context))
+
+
+def _shared_labels(score: TasteScore, context: Context, item: Media) -> Because | None:
+    """Several likes add to such a score. The one to name has most of the labels, or is the latest of those."""
+    match = score.match(item)
+    if match.by_meaning or not match.labels:
+        return None
+    # Of what comes from another domain only the themes count.
+    common = [(len(labels), media, labels) for media in context.liked if (labels := {*match.labels}.intersection(
+        media.themes, item.themes) if media.domain != item.domain else features(media).intersection(match.labels))]
+    if not common:
+        return None
+    _, liked, labels = max(common, key=lambda one: one[0])
+    return Because(liked, (("labels", tuple(sorted(labels))),))
 
 
 def _effect(score: TasteScore, shown: Sequence[Media]) -> str | None:
@@ -102,7 +133,7 @@ def _explore(context: Context) -> Plan:
     # The salt stands for what was asked and not for who asked, as the recommendation module does it.
     # The filters are stored with every list, so it can be computed again.
     explore = ColdStart(salt=json.dumps(context.filters, sort_keys=True))
-    return Plan(explore.score, lambda shown: "cold_start", explore.rerank)
+    return Plan(explore.score, lambda shown: "cold_start", explore.rerank, for_everybody=True)
 
 
 @dataclass(frozen=True)
@@ -121,7 +152,8 @@ class LabelsWithColdStart:
         if context.taste.support:
             score = TasteScore(context.taste, context.near)
             if any(score.match(media).value for media in context.candidates):
-                return Plan(score, lambda shown: self.name if _effect(score, shown) else None)
+                return Plan(score, lambda shown: self.name if _effect(score, shown) else None,
+                            because=partial(_shared_labels, score, context))
         if any(media.quality_prior is not None for media in context.candidates):
             return None  # ColdStart knows nothing of quality, and would throw away what is known about it.
         return _explore(context)
@@ -151,8 +183,47 @@ class Structured:
         taste = StructuredTaste(context.liked)  # Only looks at the films among them.
         if taste.interests and any(taste.score(media).value for media in context.candidates):
             # The best ones come first, also after reranking, so there is always something personal in it.
-            return Plan(taste.score, lambda shown: self.name, self.rerank)
+            return Plan(taste.score, lambda shown: self.name, self.rerank,
+                        because=partial(_closest, taste, context.liked), rescored=self.rerank is mmr)
         return _explore(context)
+
+
+# Every two films are some years and minutes apart, and that always adds a little. It is only worth mentioning
+# next to something else, and if they really are close.
+NEAR_YEARS, NEAR_MINUTES = 3, 10
+# What the recommendation module can say about its own scores. In all of these versions explain() names the film that
+# a score rests on, and splits the score in the way that _closest expects. A new version is only added here after
+# somebody has compared the two again, which tests/agent/test_structured_strategy.py helps with.
+KNOWN_EVIDENCE = ("structured-evidence-1", "structured-evidence-2")
+
+
+def names_its_reference() -> bool:
+    return getattr(structured, "EVIDENCE_VERSION", None) in KNOWN_EVIDENCE
+
+
+def _closest(taste: StructuredTaste, liked: Sequence[Media], item: Media) -> Because | None:
+    """The one film that the score rests on, and what of it added to the score.
+
+    Which film that is only the recommendation module knows. From a version that does not say so, or says it in a way
+    that nobody has looked at yet, there is no reason rather than a guess.
+    """
+    if not names_its_reference():
+        return None
+    found = taste.explain(item)
+    media = next((media for media in liked if media.item_key == found.reference_key), None)
+    if media is None:
+        return None
+    parts = found.parts
+    main = [(parts.genres + parts.repetition, "genres", found.evidence), (parts.creators, "creators", ()),
+            (parts.studios, "studios", ()), (parts.family, "series", ())]
+    if not any(weight > 0 for weight, *_ in main):
+        return None
+    if parts.year > 0 and abs(item.release_year - media.release_year) <= NEAR_YEARS:
+        main.append((parts.year, "release_year", (item.release_year, media.release_year)))
+    if parts.minutes > 0 and abs(item.minutes - media.minutes) <= NEAR_MINUTES:
+        main.append((parts.minutes, "minutes", (item.minutes, media.minutes)))
+    return Because(media, tuple((field, values) for weight, field, values in
+                                sorted(main, key=lambda one: -one[0]) if weight > 0))
 
 
 # By the value of PRISM_PERSONALIZATION.

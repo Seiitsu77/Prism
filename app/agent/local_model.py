@@ -1,8 +1,9 @@
 """Asks the model in the local Ollama what a message is looking for. docs/agent/hybrid-intents.md
 
-It gets the message and nothing else, not even the filters in force. It answers with a Proposal, which may hold
-a search or a wish to ask back, and which hybrid.py checks before anything happens. There is no field for
-feedback, for a work or for text to show.
+`propose` is for the hybrid mode. The model gets the message and nothing else, not even the filters in force. It
+answers with a Proposal, which may hold a search or a wish to ask back, and which hybrid.py checks before anything
+happens. There is no field for feedback, for a work or for text to show. `complete` puts any other question
+(see providers.py) under the same conditions.
 
 The address and the model are fixed. A model that Ollama would run on another computer is refused, a missing one
 is not downloaded, and redirects and proxies are not followed.
@@ -19,6 +20,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.evidence import ALL_THEMES
+from app.agent.providers import Request, Unavailable
 
 HOST, PORT, MODEL = "127.0.0.1", 11434, "qwen3.5:9b"
 LONGEST_MESSAGE = 300
@@ -27,10 +29,6 @@ _CONTEXT = 4096
 _KEEP = "30m"  # How long Ollama keeps the model in memory after the last question.
 _LOADING_SECONDS = 120.0
 _CONNECTING_SECONDS = 0.5  # Windows tries for two seconds before it says that nobody listens.
-
-
-class Unavailable(Exception):
-    """No usable answer. The message is one of a few fixed words, never anything that was sent or received."""
 
 
 class _Strict(BaseModel):
@@ -111,14 +109,27 @@ EXAMPLES = [turn for example in (
 class LocalModel:
     """Never waits for more than `timeout` seconds in all, and never has more than `concurrency` questions open."""
 
-    def __init__(self, timeout: float = 8.0, concurrency: int = 1, *, port: int = PORT) -> None:
+    def __init__(self, timeout: float = 8.0, concurrency: int = 1, *, context: int = _CONTEXT, port: int = PORT) -> None:
         self._timeout = timeout
+        self._context = context  # In tokens. Ollama loads the model again for another size.
         self._port = port  # For tests. There is no setting for it.
         self._slots = threading.BoundedSemaphore(concurrency)
         self._loading = threading.Lock()
         self._local: str | None = None  # The digest that was found to be a local model.
 
     def propose(self, message: str) -> Proposal:
+        answer = self._ask([{"role": "system", "content": PROMPT}, *EXAMPLES, {"role": "user", "content": question(message)}], SCHEMA, 320)
+        try:
+            return Proposal.model_validate(from_json(answer))
+        except (ValueError, TypeError):  # Validation errors quote the message, so nothing of them is kept.
+            raise Unavailable("invalid", sent=True) from None
+
+    def complete(self, request: Request) -> str:
+        turns = [{"role": role, "content": text} for turn in request.examples for role, text in zip(("user", "assistant"), turn)]
+        return self._ask([{"role": "system", "content": request.system}, *turns, {"role": "user", "content": request.question}],
+                         request.schema, request.most_tokens)
+
+    def _ask(self, messages: list[dict[str, str]], schema: dict[str, Any], most_tokens: int) -> str:
         """Whoever finds all slots taken gets no answer at once. A queue would only use up everybody's time."""
         deadline = monotonic() + self._timeout
         if not self._slots.acquire(blocking=False):
@@ -130,19 +141,20 @@ class LocalModel:
                 # end. This question gets no answer, and a later one finds the model ready.
                 self._load_in_background()
                 raise Unavailable("loading")
-            answer = self._request("/api/chat", deadline, {
-                "model": MODEL, "stream": False, "think": False, "format": SCHEMA, "keep_alive": _KEEP,
-                "messages": [{"role": "system", "content": PROMPT}, *EXAMPLES, {"role": "user", "content": question(message)}],
-                "options": {"temperature": 0, "seed": 0, "num_ctx": _CONTEXT, "num_predict": 320}})
+            try:
+                return _said(self._request("/api/chat", deadline, {
+                    "model": MODEL, "stream": False, "think": False, "format": schema, "keep_alive": _KEEP, "messages": messages,
+                    "options": {"temperature": 0, "seed": 0, "num_ctx": self._context, "num_predict": most_tokens}}))
+            except Unavailable as problem:
+                raise Unavailable(str(problem), sent=True) from None
         finally:
             self._slots.release()
-        return _read(answer)
 
     def load(self) -> None:
         """Loads the model and waits for it. Asks nothing, and never downloads."""
         deadline = monotonic() + _LOADING_SECONDS
         self._check_model(deadline)
-        self._request("/api/generate", deadline, {"model": MODEL, "keep_alive": _KEEP, "options": {"num_ctx": _CONTEXT}})
+        self._request("/api/generate", deadline, {"model": MODEL, "keep_alive": _KEEP, "options": {"num_ctx": self._context}})
 
     def _load_in_background(self) -> None:
         if not self._loading.acquire(blocking=False):
@@ -174,7 +186,7 @@ class LocalModel:
     def _is_loaded(self, deadline: float) -> bool:
         entry = _entry(self._request("/api/ps", deadline))
         # Somebody else may have loaded it with another context. Ollama would load it again for us.
-        return entry is not None and entry.get("context_length", _CONTEXT) == _CONTEXT
+        return entry is not None and entry.get("context_length", self._context) == self._context
 
     def _request(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> dict[str, Any]:
         connection = _Connection(self._port, deadline)
@@ -202,16 +214,18 @@ class LocalModel:
         return answer
 
 
-def _read(answer: dict[str, Any]) -> Proposal:
+def _said(answer: dict[str, Any]) -> str:
     message = answer.get("message")
     if (answer.get("model") != MODEL or _is_remote(answer) or answer.get("done") is not True
-            or answer.get("done_reason") != "stop" or not isinstance(message, dict) or message.get("tool_calls")):
+            or answer.get("done_reason") != "stop" or not isinstance(message, dict) or message.get("tool_calls")
+            or not isinstance(message.get("content"), str)):
         raise Unavailable("invalid")
-    try:
-        # From JSON, so that a repeated field cannot hide the first one.
-        return Proposal.model_validate(json.loads(message.get("content"), object_pairs_hook=_distinct))
-    except (ValueError, TypeError):  # Validation errors quote the message, so nothing of them is kept.
-        raise Unavailable("invalid") from None
+    return message["content"]
+
+
+def from_json(text: str) -> Any:
+    """A repeated field is an error, so that it cannot hide the first one."""
+    return json.loads(text, object_pairs_hook=_distinct)
 
 
 def _distinct(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

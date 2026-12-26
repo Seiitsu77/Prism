@@ -12,8 +12,8 @@ from typing import Any, NamedTuple, Protocol
 
 from app.engine.fake import FakeEngine
 from app.errors import EngineUnavailable, ServiceUnavailable
-from app.schemas import ITEM_MODEL, LENGTH_FIELD, AnimeFilters, Item, MovieFilters
-from app.session import ServingIdentity, Signals
+from app.schemas import ITEM_MODEL, LENGTH_FIELD, AnimeFilters, Item, Locale, MovieFilters
+from app.session import Display, ServingIdentity, Signals
 from app.telemetry import note, timed
 
 logger = logging.getLogger("prism.engine")
@@ -31,16 +31,18 @@ class Ranking(NamedTuple):
     items: list[dict[str, Any]]
     catalog_revision: int
     variant: str = ""  # Added to the engine's version if something else than its default ranked the list.
+    display: Display | None = None  # If a language was asked for: how the titles were chosen.
 
 
 class CatalogRecommendFn(Protocol):
     """An engine over a catalogue that changes, so every list says which revision it came from.
 
-    `avoided` are labels that no item may have, and it is only passed if there are any.
+    `avoided` are labels that no item may have, and it is only passed if there are any. The same goes for `locale`,
+    the language in which every item has to have a title.
     """
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str],
-                 avoided: tuple[str, ...] = ()) -> Ranking: ...
+                 avoided: tuple[str, ...] = (), locale: Locale | None = None) -> Ranking: ...
 
 
 class PersonalRecommendFn(Protocol):
@@ -50,13 +52,14 @@ class PersonalRecommendFn(Protocol):
     """
 
     def __call__(self, *, filters: dict[str, Any], limit: int, excluded: list[str], signals: Signals,
-                 avoided: tuple[str, ...] = ()) -> Ranking: ...
+                 avoided: tuple[str, ...] = (), locale: Locale | None = None) -> Ranking: ...
 
 
 @dataclass(frozen=True)
 class Ranked:
     items: tuple[Item, ...]
     identity: ServingIdentity
+    display: Display | None = None
 
 
 def load_engine(name: str) -> RecommendFn:
@@ -86,13 +89,16 @@ class EngineAdapter:
         self._recommend = recommend
         self._identity = identity
         self._personal = personal  # Whether the engine is a PersonalRecommendFn. Others never learn of any taste.
-        self._over_catalog = over_catalog  # Whether it knows `avoided`. The contract does not.
+        self._over_catalog = over_catalog  # Whether it knows `avoided` and `locale`. The contract does not.
 
     def recommend(self, filters: AnimeFilters | MovieFilters, limit: int, excluded: Sequence[str],
-                  signals: Signals = Signals(), avoided: tuple[str, ...] = ()) -> Ranked:
+                  signals: Signals = Signals(), avoided: tuple[str, ...] = (), locale: Locale | None = None) -> Ranked:
+        """An engine with its own catalogue has no names in other languages. Then the answer says nothing about any."""
         note(domain=filters.domain, **vars(self._identity))
-        identity = self._identity
+        identity, display = self._identity, None
         extra: dict[str, Any] = {"signals": signals} if self._personal else {}
+        if locale and self._over_catalog:
+            extra["locale"] = locale
         try:
             with timed("engine_ms"):
                 if avoided and self._over_catalog:
@@ -101,7 +107,7 @@ class EngineAdapter:
                     excluded = [*excluded, *self._with_any_of(avoided, filters, excluded)]
                 raw = self._recommend(filters=filters.to_wire(), limit=limit, excluded=list(excluded), **extra)
             if isinstance(raw, Ranking):
-                identity = replace(identity, catalog_revision=raw.catalog_revision)
+                identity, display = replace(identity, catalog_revision=raw.catalog_revision), raw.display
                 if raw.variant:
                     identity = replace(identity, model_version=(identity.model_version or "") + raw.variant)
                 raw = raw.items
@@ -115,7 +121,9 @@ class EngineAdapter:
             logger.exception("Recommendation engine failed for domain %s", filters.domain)
             raise EngineUnavailable() from exc
         note(returned=len(items), catalog_revision=identity.catalog_revision, model_version=identity.model_version)
-        return Ranked(items, identity)
+        if display:
+            note(locale=display.locale, display_policy=display.policy, title_revision=display.title_revision)
+        return Ranked(items, identity, display)
 
     def _with_any_of(self, themes: tuple[str, ...], filters: AnimeFilters | MovieFilters,
                      excluded: Sequence[str]) -> list[str]:

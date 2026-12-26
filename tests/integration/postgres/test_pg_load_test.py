@@ -33,6 +33,7 @@ def test_visitors_are_measured_on_both_sides(prepared, kind, monkeypatch):
     # The same requests on both sides, give or take those that were on their way when counting began.
     assert abs(seen["requests"] - found["requests"]) <= 3
     assert 0 < seen["total_ms"]["p50"] < found["p50_ms"]
+    assert all(seen[wait]["p50"] <= seen["total_ms"]["p50"] for wait in ("pool_ms", "db_ms", "commit_ms"))
     assert ("profile_ms" in seen, "semantic_ms" in seen) == (kind != "default", kind == "semantic")
     if kind == "default":
         assert seen["fallback_rate"] is None
@@ -53,6 +54,14 @@ def test_several_workers_answer_and_none_of_them_stays_behind(prepared):
     from app.load_test import under_load
     found = under_load(prepared, KINDS["labels"], visitors=3, seconds=1, warm_up=0.2, workers=2)
     assert (found["workers"], found["errors"]) == (2, {}) and found["requests"] > 20
+
+
+def test_nothing_is_measured_while_a_worker_is_still_starting(prepared, monkeypatch):
+    from app.load_test import Server
+    early, really = iter([1, 2]), Server._started  # Of three, whatever the log says, the first two times.
+    monkeypatch.setattr(Server, "_started", lambda self: next(early, None) or really(self))
+    with Server(prepared, KINDS["labels"], workers=3) as server:
+        assert next(early, None) is None and really(server) == 3
 
 
 def test_a_server_that_does_not_start_is_reported(prepared):

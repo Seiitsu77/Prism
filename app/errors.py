@@ -37,6 +37,16 @@ class EventNotFound(PrismError):
     status, code, message = 404, "EVENT_NOT_FOUND", "该反馈不存在或已撤销"
 
 
+class SearchNotFound(PrismError):
+    """Unknown, expired and somebody else's are the same answer, so nothing leaks."""
+    status, code, message = 404, "SEARCH_NOT_FOUND", "搜索结果已失效，请重新搜索"
+
+
+class ItemUnavailable(PrismError):
+    """Withdrawn, no longer permitted, or without a name in this language, since it was shown."""
+    status, code, message = 404, "ITEM_UNAVAILABLE", "这部作品现在不能展示，请刷新后再看"
+
+
 class InvalidRequest(PrismError):
     status, code, message = 422, "INVALID_REQUEST", "参数不合法"
 

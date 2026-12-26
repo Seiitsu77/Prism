@@ -10,12 +10,14 @@ from app.catalog.serving import Candidates
 from app.engine.adapter import EngineAdapter, ServingIdentity
 from app.personalization.engine import PersonalizedEngine
 from app.personalization.profile import VERSION as TASTE
-from app.personalization.strategies import STRATEGIES, Labels
+from app.personalization.strategies import STRATEGIES, Labels, _closest, names_its_reference
 from app.schemas import parse_filters
 from app.session import Signals
 from backend.domains.media import Media, Provenance
+from backend.domains import structured
 from backend.domains.structured import MMR_VERSION, VERSION, StructuredTaste, recommend_movies
 from tests.agent.test_strategies import MOVIES, UNRATED, lines, numbers  # noqa: F401
+from tests.integration.evidence import ANSWERS, winner
 
 BOTH = pytest.mark.parametrize("name", ["structured", "structured_mmr"])
 RECORDED = {"structured": "prior-1+structured-movie-2", "structured_mmr": "prior-1+structured-movie-2+mmr-1"}
@@ -167,3 +169,61 @@ def test_neither_is_what_somebody_gets_without_asking_for_it():
     from app.config import Settings
     assert Settings().personalization == "off" and Settings.from_env({}).personalization == "off"
     assert isinstance(STRATEGIES["labels"](), Labels)
+
+
+def test_the_installed_module_is_not_too_new_to_be_understood():
+    """If this fails, compare what explain() says now with what _closest makes of it. Then add it to KNOWN_EVIDENCE."""
+    assert ANSWERS == hasattr(structured, "EVIDENCE_VERSION") == names_its_reference()
+
+
+answers = pytest.mark.skipif(not ANSWERS, reason="this recommendation module is so old that it names no reference")
+
+
+def some_films(rng):
+    """With ties, series, repeated genres and films about which hardly anything is known."""
+    def some(values, most):
+        return tuple(rng.sample(values, rng.randint(0, most)))
+
+    return [Media(item_key=f"movie:synthetic:{n}", title=f"合成电影 {n}", genres=some(["科幻", "悬疑", "喜剧", "爱情"], 3),
+                  creators=some(["甲", "乙", "丙"], 2), studios=some(["子", "丑"], 1), provenance=Provenance("some"),
+                  release_year=rng.choice([None, 1990, 1993, 1994, 2000]), minutes=rng.choice([None, 90, 100, 101]),
+                  family_id=rng.choice([None, None, "s1", "s2"])) for n in range(120)]
+
+
+@answers
+def test_the_module_names_the_film_that_another_way_finds_too():
+    rng, checked = random.Random(4), 0
+    films = some_films(rng)
+    for _ in range(60):
+        liked = rng.sample(films, rng.randint(1, 6))
+        taste = StructuredTaste(liked)
+        for item in rng.sample(films, 20):
+            found = taste.explain(item).reference_key
+            assert found == winner(taste, liked, item)
+            checked += found is not None
+    assert checked > 500
+
+
+@answers
+def test_what_is_told_is_what_the_module_would_tell():
+    """It has rules of its own for what to show, for others that use it. They must not come to another result."""
+    rng, told, kept_back = random.Random(5), 0, 0
+    films = some_films(rng)
+    for _ in range(60):
+        liked = rng.sample(films, rng.randint(1, 6))
+        taste, shown = StructuredTaste(liked), rng.sample([media for media in films if media not in liked], 20)
+        theirs = taste.explain_shown(shown, filters={"domain": "movie", "themes": []}, version=VERSION)
+        for item in shown:
+            ours, other = _closest(taste, liked, item), theirs[item.item_key].preference
+            assert (ours and ours.liked.item_key) == (other and other.reference_key)
+            if not ours:
+                kept_back += 1
+                continue
+            told += 1
+            fields = dict(ours.evidence)
+            assert fields.get("genres", ()) == other.genres
+            assert [name in fields for name in ("creators", "studios", "series")] == [
+                bool(other.creators), bool(other.studios), other.same_family]
+            for name, gap in (("release_year", other.year_gap), ("minutes", other.minute_gap)):
+                assert (abs(fields[name][0] - fields[name][1]) if name in fields else None) == gap
+    assert told > 500 and kept_back > 20

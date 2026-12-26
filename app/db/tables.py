@@ -64,6 +64,8 @@ sessions = Table(
     # SHA-256 of the cookie, so a leaked table cannot be used to take over sessions.
     Column("token_hash", Text, nullable=False, unique=True),
     Column("state_version", Integer, nullable=False),
+    # What the last answer in the conversation offered to look for. A plain yes accepts it, and anything else ends it.
+    Column("offer", JSONB),
     _now("created_at"),
     _now("last_seen_at"),
     CheckConstraint("state_version >= 0", name="state_version"),
@@ -86,10 +88,16 @@ recommendation_snapshots = Table(
     Column("config_revision", Text),
     # The application's time, which decides whether a skip still counts. created_at is the database's.
     Column("ranked_at", DateTime(timezone=True)),
+    # The language that was asked for, the rules that chose the titles, and the names they chose from. Null if the
+    # client did not ask for a language: then the titles are those of the catalogue.
+    Column("display_locale", Text),
+    Column("display_policy", Text),
+    Column("title_revision", BigInteger, ForeignKey("title_revisions.revision")),
     _now("created_at"),
     PrimaryKeyConstraint("session_id", "snapshot_id"),
     UniqueConstraint("session_id", "state_version"),
     CheckConstraint("state_version > 0", name="state_version"),
+    CheckConstraint("num_nonnulls(display_locale, display_policy, title_revision) IN (0, 3)", name="display"),
 )
 
 # What the server returned. This says nothing about whether anyone saw it: see impressions.
@@ -114,6 +122,35 @@ snapshot_items = Table(
     CheckConstraint("score > '-Infinity' AND score < 'Infinity'", name="score"),
 )
 
+# What somebody found by title. What they typed is not in here. A like can refer to it until it expires, and as long
+# as one does it stays. The rest is deleted by the session's next searches.
+searches = Table(
+    "searches", metadata,
+    _session(),
+    Column("search_id", Text, nullable=False),
+    Column("display_locale", Text, nullable=False),
+    Column("display_policy", Text, nullable=False),
+    Column("title_revision", BigInteger, ForeignKey("title_revisions.revision"), nullable=False),
+    Column("catalog_revision", BigInteger, ForeignKey("catalog_revisions.revision"), nullable=False),
+    _now("created_at"),
+    # By the application's clock, like ranked_at.
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("session_id", "search_id"),
+)
+
+search_hits = Table(
+    "search_hits", metadata,
+    Column("session_id", UUID(as_uuid=True), nullable=False),
+    Column("search_id", Text, nullable=False),
+    Column("item_key", Text, nullable=False),
+    # As it was shown.
+    Column("title", Text, nullable=False),
+    PrimaryKeyConstraint("session_id", "search_id", "item_key"),
+    ForeignKeyConstraint(["session_id", "search_id"], ["searches.session_id", "searches.search_id"], ondelete="CASCADE"),
+    CheckConstraint(f"item_key ~ {ITEM_KEY}", name="item_key"),
+    CheckConstraint(r"title ~ '\S'", name="title"),
+)
+
 interaction_events = Table(
     "interaction_events", metadata,
     _session(),
@@ -123,7 +160,9 @@ interaction_events = Table(
     Column("action", Text, nullable=False),
     Column("item_key", Text),
     Column("title", Text),
+    # Where the item was: in a list, or, only for a like, among what a search had found.
     Column("snapshot_id", Text),
+    Column("search_id", Text),
     Column("target_event_id", Text),
     _now("created_at"),
     PrimaryKeyConstraint("session_id", "event_id"),
@@ -135,11 +174,14 @@ interaction_events = Table(
     # Feedback is about an item that this session was actually given.
     ForeignKeyConstraint(["session_id", "snapshot_id", "item_key"],
                          ["snapshot_items.session_id", "snapshot_items.snapshot_id", "snapshot_items.item_key"]),
+    ForeignKeyConstraint(["session_id", "search_id", "item_key"],
+                         ["search_hits.session_id", "search_hits.search_id", "search_hits.item_key"]),
     CheckConstraint(
         "CASE WHEN action = 'undo' "
-        "THEN target_event_id IS NOT NULL AND num_nonnulls(item_key, title, snapshot_id) = 0 "
-        "ELSE action IN ('watched', 'like', 'save', 'skip') "
-        "AND target_event_id IS NULL AND num_nonnulls(item_key, title, snapshot_id) = 3 END",
+        "THEN target_event_id IS NOT NULL AND num_nonnulls(item_key, title, snapshot_id, search_id) = 0 "
+        "ELSE action IN ('watched', 'like', 'save', 'skip') AND target_event_id IS NULL "
+        "AND num_nonnulls(item_key, title) = 2 AND num_nonnulls(snapshot_id, search_id) = 1 "
+        "AND (search_id IS NULL OR action = 'like') END",
         name="shape"),
 )
 
@@ -269,10 +311,26 @@ media_presentations = Table(
     Index(None, "source"),
 )
 
-# The names of films in simplified Chinese (mainland China) and in English. Nothing but showing them uses these.
+# Every change to the names below, in order. The highest revision is the current one.
+title_revisions = Table(
+    "title_revisions", metadata,
+    Column("revision", BigInteger, primary_key=True, autoincrement=False),
+    Column("action", Text, nullable=False),
+    Column("source", Text),
+    _now("created_at"),
+    CheckConstraint("action IN ('create', 'import', 'remove')", name="action"),
+    CheckConstraint("(action = 'create') = (source IS NULL)", name="source"),
+)
+
+# The names of films in simplified Chinese (mainland China) and in English. They are searched and shown, and nothing is
+# computed from them. One row per version, in use from from_revision until before to_revision. Unlike the catalogue,
+# this forgets: removing the names of a source deletes every version.
 localized_titles = Table(
     "localized_titles", metadata,
-    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), primary_key=True),
+    Column("item_key", Text, ForeignKey("media_items.item_key", ondelete="CASCADE"), nullable=False),
+    Column("from_revision", BigInteger, ForeignKey("title_revisions.revision", name="fk_localized_titles_from"),
+           nullable=False),
+    Column("to_revision", BigInteger, ForeignKey("title_revisions.revision", name="fk_localized_titles_to")),
     Column("source", Text, nullable=False),
     # Of the catalogue that the names were checked against.
     Column("snapshot", Text, nullable=False),
@@ -280,12 +338,14 @@ localized_titles = Table(
     Column("title_zh_cn", Text),
     Column("title_en", Text),
     _now("created_at"),
-    _now("updated_at"),
+    PrimaryKeyConstraint("item_key", "from_revision"),
+    CheckConstraint("to_revision > from_revision", name="to_revision"),
     CheckConstraint("source ~ '^[a-z0-9_-]+$'", name="source"),
     CheckConstraint(r"snapshot ~ '\S'", name="snapshot"),
     CheckConstraint(r"title_zh_cn ~ '\S' AND char_length(title_zh_cn) <= 300", name="title_zh_cn"),
     CheckConstraint(r"title_en ~ '\S' AND char_length(title_en) <= 300", name="title_en"),
     CheckConstraint(f"source !~* {RESEARCH}", name="research"),
+    Index("uq_localized_titles_current", "item_key", unique=True, postgresql_where=text("to_revision IS NULL")),
 )
 
 # What each source may be used for. The latest decision about a use counts, and none means no.

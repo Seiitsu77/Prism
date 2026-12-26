@@ -9,6 +9,7 @@ import pytest
 
 from app.agent import local_model
 from app.agent.local_model import MODEL, LocalModel, Unavailable
+from app.agent.providers import Request
 from tests.agent.fake_ollama import NOTHING, FakeOllama, chat, proposal
 
 
@@ -45,6 +46,29 @@ def test_only_the_message_is_sent(ollama):
     assert (second["model"], second["stream"], second["think"]) == (MODEL, False, False)
     assert second["options"]["temperature"] == 0
     assert first["messages"][:-1] == second["messages"][:-1]
+
+
+def test_any_other_question_under_the_same_conditions(ollama):
+    """`complete` is what llm_first uses. It hands back the text as it came."""
+    request = Request("Rules.", (("one", "1"), ("two", "2")), "three", {"type": "object"}, 7)
+    ollama.replies["/api/chat"] = chat("anything at all")
+    ollama.loaded = {"name": MODEL, "context_length": 8192}
+    assert ollama.model(context=8192).complete(request) == "anything at all"
+    [body] = [body for path, body in ollama.asked if path == "/api/chat"]
+    assert [(m["role"], m["content"]) for m in body["messages"]] == [
+        ("system", "Rules."), ("user", "one"), ("assistant", "1"), ("user", "two"), ("assistant", "2"), ("user", "three")]
+    assert (body["format"], body["think"], body["stream"], body["model"]) == ({"type": "object"}, False, False, MODEL)
+    assert body["options"] == {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 7}
+
+
+@pytest.mark.parametrize(("path", "reply", "reason", "sent"), [
+    ("/api/tags", {"models": []}, "missing", False), ("/api/chat", (500, {}, {}), "refused", True), ("/api/chat", chat("x") | {"done_reason": "length"}, "invalid", True)])
+def test_whether_the_question_was_sent(ollama, path, reply, reason, sent):
+    ollama.replies[path] = reply
+    with pytest.raises(Unavailable) as problem:
+        ollama.model().complete(Request("", (), "x", {}, 5))
+    assert (problem.value.sent, "/api/chat" in ollama.paths()) == (sent, sent)
+    assert str(problem.value) == reason
 
 
 def test_the_address_and_the_model_are_fixed():

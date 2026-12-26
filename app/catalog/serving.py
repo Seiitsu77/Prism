@@ -8,17 +8,21 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
+from typing import Any
 
 from backend.domains.media import Media, clean
-from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, not_, or_, select
+from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, not_, null, or_, select
 
+from app.catalog.display import POLICY, NameBook, Names
 from app.catalog.media import to_media
+from app.catalog.permissions import NEEDS, Permissions
 from app.db.connection import available, check_ready
-from app.db.tables import catalog_entries, catalog_revisions
-from app.schemas import LENGTH_FIELD
+from app.db.tables import catalog_entries, catalog_revisions, title_revisions
+from app.schemas import LENGTH_FIELD, Locale
+from app.session import Display
 
 logger = logging.getLogger("prism.catalog")
 
@@ -31,6 +35,22 @@ class Candidates:
     revision: int  # Of the catalogue they were read from.
     items: list[Media]
     named: list[Media] = field(default_factory=list)  # The ones asked for by name, whatever their domain.
+    # Only if a language was asked for: what that was, and for films all titles in it by item key.
+    display: Display | None = None
+    titles: Mapping[str, str] | None = None
+    names: Names | None = None
+
+    def titled(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A finished list with the titles that people see. Its order does not depend on them."""
+        return items if self.titles is None else [item | {"title": self.titles[item["item_key"]]} for item in items]
+
+
+@dataclass(frozen=True)
+class Known:
+    """A few items, as they were approved at some revision, and what may be said about them now."""
+    records: dict[str, Media]
+    # The title by item key, for what is still approved and permitted. None if it has no name in this language.
+    shown: dict[str, str | None]
 
 
 # "3 movie:synthetic:7" is what revision 3 approved for that item. Neither part contains a space.
@@ -39,6 +59,16 @@ VERSION = cast(catalog_entries.c.from_revision, Text) + " " + catalog_entries.c.
 
 def _item_key(version: str) -> str:
     return version.partition(" ")[2]
+
+
+def _versions(keys: Collection[str], revision: int | None = None) -> Any:
+    """An array of the versions of these items that are approved now, or were at `revision`."""
+    return select(func.array_agg(VERSION)).where(
+        catalog_entries.c.item_key == any_(literal(list(keys), ARRAY(Text))), *served(revision)).scalar_subquery()
+
+
+_REVISION = select(func.max(catalog_revisions.c.revision)).scalar_subquery()
+_TITLES = select(func.max(title_revisions.c.revision)).scalar_subquery()
 
 
 def served(revision: int | None = None) -> list[ColumnElement[bool]]:
@@ -72,6 +102,10 @@ def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None =
     return conditions
 
 
+def _permitted(names: Names, permissions: Permissions) -> list[str]:
+    return [source for source in names.sources if not permissions.problem(source, *NEEDS["titles"])]
+
+
 class PostgresCatalog:
     def __init__(self, engine: Engine, *, max_kept: int = MAX_KEPT) -> None:
         if max_kept < 0:
@@ -81,40 +115,87 @@ class PostgresCatalog:
         # By version, written as in VERSION. Read without the lock and changed only while holding it.
         self._kept: dict[str, Media] = {}
         self._loading = threading.Lock()
+        self._book = NameBook(engine)
 
     def candidates(self, domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
                    excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None,
-                   named: Collection[str] = ()) -> Candidates:
+                   named: Collection[str] = (), locale: Locale | None = None,
+                   title_revision: int | None = None) -> Candidates:
         """Every item that can pass the engine's own checks, in no particular order.
 
         Nothing is cut off here, because that would mean ranking before the engine does. `named` are
         read in addition, as far as they are approved, and need not qualify.
+
+        With a `locale`, films that cannot be shown in it are no candidates: app/catalog/display.py decides, and
+        their source has to be permitted now. `title_revision` looks at the names as they were then.
         """
         # A single array, because a row for each candidate would be thousands of objects per request.
         wanted = select(func.array_agg(VERSION)).where(
             *qualifying(domain, themes=themes, maximum=maximum, excluded=excluded, avoided=avoided, revision=revision))
-        columns = [select(func.max(catalog_revisions.c.revision)).scalar_subquery()]
-        if named:
-            columns.append(select(func.array_agg(VERSION)).where(
-                catalog_entries.c.item_key == any_(literal(list(named), ARRAY(Text))), *served(revision)
-            ).scalar_subquery())
-        # Both reads see the same moment, so the revision is the one that the items belong to.
+        columns = [_REVISION, _versions(named, revision) if named else null(), _TITLES if locale else null()]
+        # All reads see the same moment, so the revisions are the ones that the items belong to.
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
         with available():
             with moment.begin() as db:
-                current, *extra = db.execute(select(*columns)).one()
+                current, also, titles_now = db.execute(select(*columns)).one()
                 versions = db.execute(wanted).scalar_one() or []  # Null if there are none.
-            also = self.records(extra[0] or []) if named else []
-            return Candidates(current if revision is None else revision, self.records(versions), also)
+                permissions = Permissions(db, hold=False) if locale else None
+            shown: dict[str, Any] = {}
+            if locale:
+                names = self._book.at(titles_now if title_revision is None else title_revision)
+                shown = {"display": Display(locale, POLICY, names.revision)}
+                if domain == "movie":
+                    titles = names.titles(locale, _permitted(names, permissions))
+                    versions = [version for version in versions if _item_key(version) in titles]
+                    shown |= {"titles": titles, "names": names}
+            return Candidates(current if revision is None else revision, self.records(versions),
+                              self.records(also or []), **shown)
+
+    def known(self, keys: Collection[str], revision: int, locale: Locale | None = None) -> Known:
+        """These items as they were approved at `revision`, and which of them may still be shown."""
+        moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
+        with available():
+            with moment.begin() as db:
+                then, now, titles_now = db.execute(select(
+                    _versions(keys, revision), _versions(keys), _TITLES if locale else null())).one()
+                permissions = Permissions(db, hold=False)
+            records = {media.item_key: media for media in self.records(then or [])}
+            titles = None
+            if locale:
+                names = self._book.at(titles_now)
+                titles = names.titles(locale, _permitted(names, permissions))
+            shown = {media.item_key: titles.get(media.item_key) if titles is not None and media.domain == "movie"
+                     else media.title for media in self.records(now or [])
+                     if not permissions.problem(media.source, *NEEDS["served"])}
+            return Known(records, shown)
 
     def check(self) -> None:
-        check_ready(self._engine, serving=True)
+        check_ready(self._engine)
 
     def warn_if_empty(self) -> None:
         """An empty catalogue is valid, but usually somebody imported records and did not approve them."""
         with self._engine.begin() as db:
             if not db.scalar(select(select(catalog_entries).where(catalog_entries.c.to_revision.is_(None)).exists())):
                 logger.warning("No approved records in the catalogue. Run: python -m app.db approve --help")
+
+    def preload(self) -> None:
+        """Reads what is approved now and its names, so that nobody's first request has to wait for it.
+
+        This only saves time. Every request still asks which versions to serve, and reads what is missing
+        here. So a failure stops nothing: whoever needs these records gets them, or an error, as before.
+        """
+        for domain in LENGTH_FIELD:
+            try:
+                self.candidates(domain)
+            except Exception as exc:
+                # Type only: the message may quote a record.
+                logger.warning("Could not read the %s catalogue in advance (%s)", domain, type(exc).__name__)
+        try:
+            with self._engine.begin() as db:
+                current = db.scalar(select(_TITLES))
+            self._book.at(current)
+        except Exception as exc:
+            logger.warning("Could not read the names of films in advance (%s)", type(exc).__name__)
 
     def records(self, wanted: list[str]) -> list[Media]:
         """What was approved, for versions written as in VERSION. In no particular order."""

@@ -326,7 +326,7 @@ def test_hybrid_has_to_be_chosen(monkeypatch):
 
 
 @pytest.mark.parametrize(("env", "problem"), [
-    ({"PRISM_INTENT_MODE": "model"}, "^Unknown PRISM_INTENT_MODE: 'model'. Use rules or hybrid$"),
+    ({"PRISM_INTENT_MODE": "model"}, "^Unknown PRISM_INTENT_MODE: 'model'. Use rules or hybrid or llm_first$"),
     ({"PRISM_INTENT_MODE": ""}, "^Unknown PRISM_INTENT_MODE"),
     *(({"PRISM_INTENT_TIMEOUT_SECONDS": value}, "^PRISM_INTENT_TIMEOUT_SECONDS must be a whole number from 1 to 60$") for value in ("0", "61", "", "1.5", "-1", "inf")),
     *(({"PRISM_INTENT_CONCURRENCY": value}, "^PRISM_INTENT_CONCURRENCY must be a whole number from 1 to 8$") for value in ("0", "9", "", "two")),

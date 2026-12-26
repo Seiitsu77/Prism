@@ -75,7 +75,7 @@ _AFTER_CUES = [(kind, re.compile(rf"\s*(?:的|long|in length|total)?\s*(?:{cues}
 class Length:
     unit: str  # max_episodes or max_minutes.
     value: float | None  # None if the number cannot be read, such as "二三十".
-    bound: str | None  # max, below, min, about, or None if the message does not say.
+    bound: str | None  # max, below, min, about, range or each (episode). None if the message does not say.
 
     @property
     def limit(self) -> int | None:
@@ -92,8 +92,10 @@ def lengths(text: str) -> list[Length]:
     for match in _LENGTH.finditer(text):
         before, after = text[:match.start()], text[match.end():]
         unit, value = _amount(match)
-        if _RANGE.search(before) or _PER_EPISODE.search(before[-12:]) or _EACH.match(after):
-            bound = None
+        if _RANGE.search(before):
+            bound = "range"
+        elif _PER_EPISODE.search(before[-12:]) or _EACH.match(after):
+            bound = "each"
         else:
             bound = _bound(before, after)
         found.append(Length(unit, value, bound))

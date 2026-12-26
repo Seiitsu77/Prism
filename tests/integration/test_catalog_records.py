@@ -1,5 +1,6 @@
 """The import format. Needs no database. Every record here is invented."""
 import json
+import re
 
 import pytest
 
@@ -83,6 +84,63 @@ def test_research_records_are_refused_as_such(changes):
 
 def test_names_that_only_begin_alike_are_not_research_data():
     assert parse_one(item_key="movie:malmo:1", provenance={"snapshot": "Malta 2026"}).media.source == "malmo"
+
+
+PICTURE, PAGE = "https://pictures.example.invalid/a.jpg", "https://www.wikidata.org/wiki/Q1"
+
+
+@pytest.mark.parametrize("changes, where", [
+    *(({"provenance": {"snapshot": "s", **more}}, "provenance") for more in (
+        {"page": PAGE}, {"url": PICTURE}, {"url": PICTURE + "?w=1"}, {"url": f"{PAGE}?of=cover.png&w=5"},
+        {"url": f"{PAGE} {PAGE}"}, {"url": "//www.wikidata.org/wiki/Q1"}, {"url": "ftp://example.invalid/a"},
+        {"url": "https://www.themoviedb.org/movie/1"}, {"license": "https://www.themoviedb.org/terms"},
+        {"url": "https://example.invalid/?to=https%3A%2F%2Fimage.tmdb.org%2Fa"}, {"license": "TMDB"},
+        {"more": {"url": PAGE}}, {"more": [[{"a": {"b": PICTURE}}]]}, {"more": {"posterUrl": None}},
+        {"more": {"Image": "a"}}, {"more": {"tmdb": 1}}, {"more": "The Movie DB"}, {"more": "from MAL"},
+        {"more": "covers/a.WEBP"}, {"more": "data:image/png;base64,AAAA"}, {"more": "https:\\/\\/example.invalid"},
+        {"untyped_relations": ["movie:tmdb:1"]},
+        # What looks like one harmless link, and is something else as well.
+        {"url": "https://example.invalid/%74mdb/1"}, {"url": "https://example.invalid/%2574mdb/1"},
+        {"url": "https://example.invalid/a%2Ejpg"}, {"url": "https://example.invalid/a.jpg/x"},
+        {"url": f"https://example.invalid/?of={PAGE}"}, {"url": "https://somebody@example.invalid/"},
+        {"url": "https://example.invalid\\a"}, {"url": "https:///a"}, {"url": "https://[a"},
+        {PAGE: 1}, {"more": {"//example.invalid/a": 1}}, {"more": [{"data:image/png;base64,AAAA": None}]},
+        {"covers/a.jpg": 1})),
+    *(({"metadata_json": more}, "metadata_json") for more in (
+        {"a": PAGE}, {"url": PAGE}, {PAGE: {}}, {"thumbnail": "x"}, {"backdrop_path": "/x"}, {"a": [{"source": "anime-compass"}]}, {"a": "b.jpg"})),
+    *(({name: text}, name) for name in ("title", "original_title", "description")
+      for text in (PICTURE, f"见 {PAGE}", "//example.invalid/a", "来自 TMDB", "看 //example.invalid", "A // B",
+                   "www.example.invalid/a", "/covers/a.jpg")),
+    *(({name: ["好", PICTURE]}, name)
+      for name in ("alternative_titles", "genres", "themes", "tags", "studios", "platforms", "creators")),
+    ({"creators": [{"name": "乙", "photo": "a"}]}, "creators"), ({"family_id": "tmdb-1"}, "family_id"),
+    ({"item_key": "anime:tmdb:1"}, "item_key"), ({"item_key": "anime:themoviedb:1"}, "item_key"),
+    ({"relations": ["movie:tmdb:1"]}, "relations"), ({"relations": [{"relation": "x", "item_key": "movie:mal:1"}]},
+                                                     "relations"),
+])
+def test_what_nobody_has_cleared_is_refused_wherever_it_is(changes, where):
+    result = parse_one(**changes)
+    assert result.reason == "not_cleared"
+    [problem] = result.problems
+    assert problem.startswith(f"{where}: ") and not re.search("example|wikidata|tmdb|jpg|//", problem)
+
+
+@pytest.mark.parametrize("changes", [
+    *({"title": title, "original_title": title, "description": title} for title in (
+        "Mal", "Le Mal de pierres", "MAL：起源", ".hack//SIGN", "Fate//Zero", "WWW: What a Wonderful World",
+        "Image", "Data: 1", "9:30", "海报 Poster", "Malcolm X", "The Movie", "a.k.a. jpg", "S.W.A.T.", "x.com")),
+    {"creators": ["Mal Young", {"name": "Mal", "role": "导演"}]}, {"genres": ["image"], "studios": ["Mal"]},
+    {"provenance": {"snapshot": "wikidata-1", "retrieved_at": "2027-01-15T03:00:00Z", "url": PAGE, "revision": "12",
+                    "license": "CC0-1.0", "adapter": "wikidata-movie-3+v4+0a1b", "dataset": "wikidata",
+                    "semantic_fields": [], "source_revision": "wikidata-1", "review": ["P921 Q900601 suicide"],
+                    "untyped_relations": []}},
+    {"provenance": {"snapshot": "s", "license": "https://creativecommons.org/publicdomain/zero/1.0/"}},
+    {"provenance": {"snapshot": "s", "url": "https://www.wikidata.org/wiki/%E7%81%AF%E5%A1%94_(film)?a=b&c=d//e"}},
+    {"provenance": {"snapshot": "s", "url": "http://www.wikidata.org/wiki/Q1?a=b#c", "more": {"else": [1, None, True]}}},
+    {"metadata_json": {"animal": "minimal", "normal": 1.5}}, {"item_key": "anime:malta:1"},
+])
+def test_what_only_looks_alike_is_kept(changes):
+    assert hasattr(parse_one(**changes), "media"), parse_one(**changes)
 
 
 def test_unreadable_lines_do_not_stop_the_others():

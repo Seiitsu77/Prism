@@ -173,6 +173,8 @@
 | `fallback` | 没有按配置排序的原因，取值见[退路](#退路) |
 | `profile_ms` | 算出偏好的耗时，包括策略为这个人做的准备 |
 | `rerank_ms` | 重排的耗时，包含在 `rank_ms` 里。冷启动和两种结构化排序才有 |
+| `turn_ms` | 等别的请求排完的时间。[每个进程一次只排一份](ranking-strategies.md#并发与共用) |
+| `reused` | 只有对所有人都相同的列表才有：是否沿用了刚算过的一份。沿用时没有 `rerank_ms` |
 | `semantic_ms` `semantic_candidates` | 查找相近作品的耗时和找到的数量。只有真正查询时才有 |
 | `totals.as_configured` `totals.fallbacks` `totals.fallback_rate` | 按配置排序的次数、退回的次数和比例 |
 

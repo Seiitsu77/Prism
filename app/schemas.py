@@ -1,12 +1,14 @@
-"""Pydantic models for the v2 contract (contracts/README.md), and for looking up what is only shown."""
+"""Pydantic models for the v2 contract (contracts/README.md), and for what docs/agent/phase4-api-proposal.md adds."""
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, StringConstraints, Tag, TypeAdapter, field_validator
 
 Domain = Literal["anime", "movie"]
+Locale = Literal["zh-CN", "en"]
 FeedbackAction = Literal["watched", "save", "like", "skip"]
+MAX_THEMES = 20
 
 # The only places that know which length field belongs to which domain.
 LIMIT_FIELD: dict[str, str] = {"anime": "max_episodes", "movie": "max_minutes"}
@@ -28,7 +30,7 @@ class _Filters(BaseModel):
     # extra="forbid" is what keeps max_episodes out of movie filters and vice versa.
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    themes: Annotated[tuple[Theme, ...], Field(max_length=20)] = ()
+    themes: Annotated[tuple[Theme, ...], Field(max_length=MAX_THEMES)] = ()
 
     @field_validator("themes")
     @classmethod
@@ -103,17 +105,24 @@ class _Request(BaseModel):
     state_version: Version
 
 
+# Titles in the language of the page. A session keeps it, so leaving it out changes nothing. A session that never
+# named one is served as before.
+ChosenLocale = Annotated[Locale | None, Field(description="可选。展示语言，之后的列表沿用；响应带 display 才表示生效")]
+
+
 class ChatRequest(_Request):
     request_id: Identifier
     domain: Domain
     message: Message
     snapshot_id: Identifier | None
+    locale: ChosenLocale = None
 
 
 class RecommendRequest(_Request):
     request_id: Identifier
     filters: Filters
     limit: Limit
+    locale: ChosenLocale = None
 
 
 class ItemFeedbackRequest(_Request):
@@ -123,14 +132,34 @@ class ItemFeedbackRequest(_Request):
     snapshot_id: Identifier
 
 
+class SearchLikeRequest(_Request):
+    """A like for something that a search found and no list has shown. No other feedback can be given that way."""
+
+    event_id: Identifier
+    action: Literal["like"]
+    item_key: Identifier
+    search_id: Identifier
+
+
 class UndoFeedbackRequest(_Request):
     event_id: Identifier
     action: Literal["undo"]
     target_event_id: Identifier
 
 
+def _variant(body: Any) -> str | None:
+    """By the action, except that `search_id` says where a like comes from. Naming a list as well is refused then."""
+    if isinstance(body, SearchLikeRequest) or isinstance(body, dict) and "search_id" in body:
+        return "search"
+    action = body.get("action") if isinstance(body, dict) else getattr(body, "action", None)
+    return action if isinstance(action, str) else None
+
+
 FeedbackRequest = Annotated[
-    Union[ItemFeedbackRequest, UndoFeedbackRequest], Field(discriminator="action")
+    Union[Annotated[ItemFeedbackRequest, Tag("watched")], Annotated[ItemFeedbackRequest, Tag("save")],
+          Annotated[ItemFeedbackRequest, Tag("like")], Annotated[ItemFeedbackRequest, Tag("skip")],
+          Annotated[SearchLikeRequest, Tag("search")], Annotated[UndoFeedbackRequest, Tag("undo")]],
+    Discriminator(_variant),
 ]
 
 
@@ -154,11 +183,19 @@ class FeedbackState(BaseModel):
     active_events: list[ActiveEvent] = Field(description="仍有效的反馈，从旧到新")
 
 
+class DisplayState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locale: Locale
+    policy: str = Field(description="片名和可展示范围的规则版本")
+
+
 class StateResponse(BaseModel):
     state_version: int
     snapshot_id: str | None
     filters: Filters
     items: list[Item]
+    display: DisplayState | None = Field(default=None, description="仅在这份列表按展示语言生成时出现")
     feedback: FeedbackState | None = Field(default=None, description="仅在 include=feedback 时出现")
 
 
@@ -186,6 +223,65 @@ class DisplayItem(BaseModel):
 
 class LookupResponse(BaseModel):
     items: list[DisplayItem] = Field(description="按首次请求的顺序；不能展示的作品不在其中")
+
+
+Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=NO_NUL)]
+
+
+class SearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    query: Query
+    domain: Domain
+    locale: Locale
+    limit: Annotated[int, Field(strict=True, ge=1, le=20)]
+    cursor: Annotated[str, StringConstraints(min_length=1, max_length=300, pattern=r"^[A-Za-z0-9_-]+$")] | None = None
+
+
+class SearchItem(BaseModel):
+    item_key: str
+    title: str
+    release_year: int | None
+    episodes: int | None = Field(default=None, description="仅动漫")
+    minutes: int | None = Field(default=None, description="仅电影")
+
+
+class SearchResponse(BaseModel):
+    search_id: str | None = Field(description="喜欢其中一部时要带上的凭据；没有结果时为 null")
+    expires_in: int | None = Field(description="凭据的有效秒数")
+    items: list[SearchItem] = Field(description="完全匹配在前，其次是开头匹配，再次是包含")
+    next_cursor: str | None = Field(description="还有更多结果时用它取下一页")
+
+
+class ExplanationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    snapshot_id: Identifier
+    item_key: Identifier
+
+
+class Reference(BaseModel):
+    item_key: str
+    title: str
+
+
+class EvidenceField(BaseModel):
+    field: Literal["genres", "labels", "creators", "studios", "series", "release_year", "minutes", "decade", "themes",
+                   "max_minutes", "max_episodes", "avoided"]
+    values: list[str | int] = Field(description="可以展示的内容；只知道有共同点而没有可展示的内容时为空")
+
+
+class Reason(BaseModel):
+    kind: Literal["preference", "filters", "exploration", "diversity"]
+    reference: Reference | None = Field(description="仅 preference：用户喜欢的那一部。没有可展示的片名时为 null")
+    evidence: list[EvidenceField]
+
+
+class ExplanationResponse(BaseModel):
+    snapshot_id: str
+    item_key: str
+    category: Literal["preference", "exploration", "filters", "none"] = Field(description="最主要的一类；none 表示依据不足")
+    reasons: list[Reason]
 
 
 class ErrorBody(BaseModel):

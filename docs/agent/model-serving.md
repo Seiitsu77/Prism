@@ -14,7 +14,7 @@
 | `PRISM_CATALOG` | `bundled`：引擎自带的作品；`postgres`：审核过的目录 | `bundled` |
 | `PRISM_STORAGE` | `memory`、`postgres` | `memory` |
 | `PRISM_PERSONALIZATION` | `off`、`labels`、`labels_cold_start`、`structured`、`structured_mmr`、`semantic`，除 `off` 以外都要求数据库目录。见 [personalization.md](personalization.md#开启) | `off` |
-| `PRISM_INTENT_MODE` | `rules`、`hybrid`：规则没有完全读懂的搜索再问本机的 Ollama。超时和并发的设置见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) | `rules` |
+| `PRISM_INTENT_MODE` | `rules`、`hybrid`：规则没有完全读懂的搜索再问本机的 Ollama、`llm_first`：[模型先读，程序核对](llm-first.md)。超时和并发的设置见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) | `rules` |
 
 | 引擎 | 目录 | 会话 | 结果 |
 |---|---|---|---|
@@ -34,7 +34,7 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 
 **导入不等于可用。** 只有审核过的内容会进入 `catalog_entries`，推荐只读这张表，从不读 `media_items`。
 
-- **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。
+- **资格由服务器一侧的操作决定。** 记录自称 `approved`、`eligible` 或在 `provenance` 里写任何授权，都不起作用。写在顶层会因字段未知而被拒绝，写在 `provenance` 或 `metadata_json` 里只会原样保存。夹带网址、图片或不使用的来源时整条拒绝，见[没有获准的内容](catalog-import.md#没有获准的内容)。
 - **审核的是当时的内容。** 之后重新导入了新版本，推荐仍用审核过的旧版本，直到再次审核。
 - **来源要先登记许可。** 审核需要 `store` 和 `display`，放行语义字段还需要 `embed`，允许导出还需要 `redistribute`。缺一项就整批拒绝，见 [source-permissions.md](source-permissions.md)。
 - **每次审核都要写明依据**（`--basis`），与时间一起保存在 `catalog_revisions`。
@@ -120,6 +120,8 @@ SQL 筛选频道、长度上限、排除项和主题。这些条件只是为了�
 
 进程内只缓存转换好的记录。每次请求由 PostgreSQL 决定哪些作品的哪个版本入选，缓存只在版本完全一致时使用，而审核过的版本不会改变，所以不会读到旧内容。多个进程各自缓存，互不影响结果。
 
+**启动时先读入一遍**：两个频道审核过的作品读完，服务才接受请求，所以第 1 个用户不用等。读不出来时照常启动，并记一条警告，由之后的请求再读。
+
 **缓存容量**：任何时刻都不超过 `PostgresCatalog(max_kept=…)`，默认 20 万条，每条约 2 KB。
 
 - 放不下时先清掉本次请求用不到的，最早读入的优先。新版本读入后，同一作品的旧版本随即清掉。
@@ -172,18 +174,25 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 
 | 字段 | 含义 |
 |---|---|
-| `event` | `recommendation`，或数据库故障时的 `database_failure` |
+| `event` | `recommendation`，数据库故障时的 `database_failure`，以及下面的 `search` 和 `explanation` |
 | `route` `outcome` `domain` | 接口、`OK` 或错误码、频道 |
-| `total_ms` | 从进入处理到生成响应，含会话读写。不含在队列里等工作线程的时间 |
+| `total_ms` | 从进入处理到生成响应，含会话读写。不含 `queued_ms` |
+| `queued_ms` | 从服务收到请求到开始处理，即等工作线程的时间。`search` 和 `explanation` 也有 |
+| `load_ms` `save_ms` | 读取会话、保存结果的耗时 |
+| `pool_ms` `db_ms` `commit_ms` | 取得连接、查询和提交的耗时，已包含在其他各段里。只有用到数据库时才有 |
+| `cpu_ms` `pid` | 占用处理器的时间，以及处理它的进程的编号 |
 | `engine_ms` | 引擎调用总耗时。自带目录时就是排序耗时 |
 | `catalog_ms` `rank_ms` `candidates` | 读取目录、排序的耗时和候选数。只有数据库目录才有 |
 | `returned` `empty` | 返回条数，是否为空 |
 | `engine` `model_version` `catalog_revision` `config_revision` | 版本 |
+| `locale` `display_policy` `title_revision` | 展示语言、规则版本和片名版本。只有指定过语言时才有 |
 | `totals` | 本进程启动以来的推荐次数、空结果数、失败数、数据库故障数，以及空结果率 `empty_rate` |
 
 开启个性化时还有 `strategy`、`fallback` 等字段，见 [personalization.md](personalization.md#观测)。每个耗时包含什么，见 [ranking-strategies.md](ranking-strategies.md#记录什么)。
 
-日志不含用户说的话、筛选主题、作品键、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
+[搜索和解释](phase4-api-proposal.md)各写一行，不计入 `totals`：`search` 有 `outcome`、`total_ms`、`domain`、`locale`、`returned`、`more`，`explanation` 有 `outcome`、`total_ms`、`category`。失败时只有前两项。
+
+日志不含用户说的话、搜索词、片名、筛选主题、作品键、搜索凭据、Cookie 和密码，有测试检查。SQL 错误里的参数也已隐藏，因为参数里有用户看过的作品。多进程部署时，`totals` 需要由日志系统相加。
 
 ## 以后接入训练好的模型
 

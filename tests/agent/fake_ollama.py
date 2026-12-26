@@ -81,8 +81,8 @@ class FakeOllama:
     def paths(self):
         return [path for path, _ in self.asked]
 
-    def model(self, timeout=5.0, concurrency=1):
-        return LocalModel(timeout, concurrency, port=self.port)
+    def model(self, timeout=5.0, concurrency=1, **options):
+        return LocalModel(timeout, concurrency, port=self.port, **options)
 
     def close(self):
         self._server.shutdown()

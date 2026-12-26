@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.catalog.approval import approve, withdraw
 from app.catalog.permissions import NotPermitted, Terms, decide, overview
@@ -64,7 +64,7 @@ def listed(response):
 
 def rows(shop):
     return {row.item_key.rpartition(":")[2]: (row.title_zh_cn, row.title_en) for row in shop.sql(
-        "SELECT * FROM localized_titles")}
+        "SELECT * FROM localized_titles WHERE to_revision IS NULL")}
 
 
 def counts(report):
@@ -83,13 +83,20 @@ def test_import_counts_and_stores_exactly_what_the_file_says(films):
 
 def test_repeating_it_writes_nothing_and_a_corrected_file_replaces(named):
     stored = "SELECT xmin::text, * FROM localized_titles ORDER BY item_key"
+    revisions = "SELECT revision, action, source FROM title_revisions ORDER BY 1"
+    assert named.sql(revisions) == [(0, "create", None), (1, "import", "wikidata")]
     before = named.sql(stored)
     assert counts(import_titles(named.engine, bundle())) == (0, 0, 4)
-    assert named.sql(stored) == before
+    assert named.sql(stored) == before and len(named.sql(revisions)) == 2
     corrected = {**NAMES, "Q900002": ("安静的轨道", "Quiet Orbit"), "Q900001": ("回声之城", None)}
     assert counts(import_titles(named.engine, bundle(corrected))) == (0, 2, 2)
     assert rows(named) == corrected
-    assert named.sql("SELECT count(*) FROM localized_titles WHERE updated_at > created_at") == [(2,)]
+    # What was there before is kept, so that an earlier list can be computed again.
+    assert named.sql("SELECT item_key, title_zh_cn, title_en, from_revision, to_revision FROM localized_titles "
+                     "WHERE item_key < 'movie:wikidata:Q900003' ORDER BY 1, 4") == [
+        (key("Q900001"), "回声之城", "City of Echoes", 1, 2), (key("Q900001"), "回声之城", None, 2, None),
+        (key("Q900002"), None, "Quiet Orbit", 1, 2), (key("Q900002"), "安静的轨道", "Quiet Orbit", 2, None)]
+    assert named.sql(revisions)[2:] == [(2, "import", "wikidata")]
 
 
 @pytest.mark.parametrize("names, message", [
@@ -169,13 +176,26 @@ def test_two_imports_at_once_both_finish(films):
 ])
 def test_the_database_has_the_same_rules(films, values, rule):
     with pytest.raises(IntegrityError, match=f"ck_localized_titles_{rule}"):
-        films.sql("INSERT INTO localized_titles (item_key, source, snapshot, title_zh_cn, title_en) "
-                  f"VALUES ('movie:wikidata:Q900001', {values})")
+        films.sql("INSERT INTO localized_titles (item_key, from_revision, source, snapshot, title_zh_cn, title_en) "
+                  f"VALUES ('movie:wikidata:Q900001', 0, {values})")
+
+
+def test_a_film_has_one_current_name_and_revisions_are_not_rewritten(named):
+    with pytest.raises(IntegrityError, match="uq_localized_titles_current"):
+        named.sql("INSERT INTO localized_titles (item_key, from_revision, source, snapshot) "
+                  "VALUES ('movie:wikidata:Q900001', 0, 'wikidata', 's')")
+    with pytest.raises(IntegrityError, match="ck_localized_titles_to_revision"):
+        named.sql("UPDATE localized_titles SET to_revision = from_revision")
+    for statement in ("UPDATE title_revisions SET source = 'x' WHERE revision = 1", "DELETE FROM title_revisions",
+                      "TRUNCATE title_revisions CASCADE"):
+        with pytest.raises(DBAPIError, match=r"(UPDATE|DELETE|TRUNCATE) on title_revisions is not allowed"):
+            named.sql(statement)
 
 
 # Removal
 
 def test_removing_leaves_no_name_and_needs_no_permission(named):
+    import_titles(named.engine, bundle({**NAMES, "Q900001": ("回声城", "Echo City")}))  # Earlier names go as well.
     decide(named.engine, "wikidata", ["store", "display"], allowed=False, basis="b", decided_by="r")
     report = next(r for r in overview(named.engine) if r["source"] == "wikidata")
     assert report["in_use"]["titles"] == 4 and "titles" in report["not_permitted"]
@@ -183,7 +203,9 @@ def test_removing_leaves_no_name_and_needs_no_permission(named):
     assert remove_titles(named.engine, "wikidata") == 4
     for (table,) in named.sql("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"):
         assert named.sql(f"SELECT count(*) FROM {table} t WHERE t::text ~ '回声之城|City of Echoes'") == [(0,)], table
+    assert named.sql("SELECT action, source FROM title_revisions WHERE revision = 3") == [("remove", "wikidata")]
     assert remove_titles(named.engine, "wikidata") == 0
+    assert named.sql("SELECT max(revision) FROM title_revisions") == [(3,)]
     assert next(r for r in overview(named.engine) if r["source"] == "wikidata")["in_use"]["titles"] == 0
 
 
@@ -278,7 +300,7 @@ def everything(shop):
     """All that is stored but the names, including which transaction wrote it."""
     return {table: shop.sql(f"SELECT xmin::text, t::text FROM {table} t ORDER BY 2") for (table,) in shop.sql(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' "
-        "AND table_name <> 'localized_titles' ORDER BY 1")}
+        "AND table_name NOT IN ('localized_titles', 'title_revisions') ORDER BY 1")}
 
 
 def test_a_session_is_the_same_before_and_after(films):
