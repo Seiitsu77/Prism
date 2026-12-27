@@ -314,19 +314,19 @@ def test_one_line_per_message_without_what_was_said(ollama, caplog):
 def test_the_rules_are_the_default():
     for settings in (Settings(), Settings.from_env({})):
         assert (settings.intent_mode, settings.intent_timeout, settings.intent_concurrency) == ("rules", 8, 1)
-        assert type(make_parser(settings)) is RuleIntentParser
+        assert type(make_parser(settings).parser) is RuleIntentParser
 
 
 def test_hybrid_has_to_be_chosen(monkeypatch):
     made = []
     monkeypatch.setattr(local_model, "LocalModel", lambda *args: made.append(args))
     settings = Settings.from_env({"PRISM_INTENT_MODE": "hybrid", "PRISM_INTENT_TIMEOUT_SECONDS": "5", "PRISM_INTENT_CONCURRENCY": "2"})
-    assert type(make_parser(settings)) is HybridIntentParser
+    assert type(make_parser(settings).parser) is HybridIntentParser
     assert made == [(5, 2)]
 
 
 @pytest.mark.parametrize(("env", "problem"), [
-    ({"PRISM_INTENT_MODE": "model"}, "^Unknown PRISM_INTENT_MODE: 'model'. Use rules or hybrid or llm_first$"),
+    ({"PRISM_INTENT_MODE": "model"}, "^Unknown PRISM_INTENT_MODE: 'model'. Use rules or hybrid or llm_first or agent$"),
     ({"PRISM_INTENT_MODE": ""}, "^Unknown PRISM_INTENT_MODE"),
     *(({"PRISM_INTENT_TIMEOUT_SECONDS": value}, "^PRISM_INTENT_TIMEOUT_SECONDS must be a whole number from 1 to 60$") for value in ("0", "61", "", "1.5", "-1", "inf")),
     *(({"PRISM_INTENT_CONCURRENCY": value}, "^PRISM_INTENT_CONCURRENCY must be a whole number from 1 to 8$") for value in ("0", "9", "", "two")),

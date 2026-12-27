@@ -1,21 +1,28 @@
-"""The only operations that can change a session. The HTTP routes and the agent share them.
+"""Everything that the agent can do. The HTTP routes and the agent share the tools that can change a session.
 
-A tool takes resolved, absolute arguments and returns a Proposal. It never writes, so a failure
-anywhere leaves the session untouched.
+A tool takes resolved, absolute arguments. `run` is for the ones that change something: they return a Proposal and
+never write, so a failure anywhere leaves the session untouched. `look` is for the ones that only read. They return
+Facts, which have no place for a change. There is no tool that takes SQL, an address or a script.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, ClassVar, Protocol
+from datetime import date, datetime
+from typing import Annotated, Any, ClassVar, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from app import knowledge
+from app.agent.intents import CompareTopic, Name, SeriesTopic, Topic
 from app.engine import EngineAdapter
-from app.errors import EventNotFound
-from app.schemas import AnimeFilters, FeedbackAction, Filters, Identifier, Limit, Locale, MovieFilters, Theme
+from app.errors import EventNotFound, ItemUnavailable
+from app.explanations import Explainer
+from app.knowledge import MOST, Facts, KnowledgeSource
+from app.library import Library, MediaLibrary
+from app.schemas import AnimeFilters, Domain, FeedbackAction, Filters, Identifier, Limit, Locale, MovieFilters, Theme
 from app.session import Exclusions, FeedbackEvent, Proposal, SessionState, Signals
+from app.telemetry import tool
 
 
 @dataclass(frozen=True)
@@ -110,13 +117,129 @@ class UndoFeedbackTool(_EngineTool):
         return self._refresh(context, event, remaining)
 
 
+# --- Tools that only read ----------------------------------------------------------------------------------------
+
+class SearchArgs(_Args):
+    name: Name
+    domain: Domain | None = None
+
+
+class DetailsArgs(_Args):
+    item_key: Identifier
+    topic: Topic
+
+
+class CompareArgs(_Args):
+    item_keys: Annotated[tuple[Identifier, ...], Field(min_length=2, max_length=MOST)]
+    topic: CompareTopic = "overview"
+
+
+class ExplainArgs(_Args):
+    item_key: Identifier
+
+
+class QuestionArgs(_Args):
+    topic: SeriesTopic
+    subject: Name | None = None
+    domain: Domain | None = None
+
+
+@dataclass(frozen=True)
+class Sources:
+    """Where the reading tools find what they say."""
+
+    library: Library = MediaLibrary(tuple)
+    explainer: Explainer = Explainer()
+    approved: Sequence[KnowledgeSource] = ()  # Outside of the catalogue. None has been approved so far.
+
+
+class _Reader:
+    def __init__(self, sources: Sources, clock: Callable[[], datetime]) -> None:
+        self._sources, self._clock = sources, clock
+
+    def _today(self) -> date:
+        return self._clock().date()
+
+
+class SearchCatalogTool(_Reader):
+    name = "search_catalog"
+    args = SearchArgs
+
+    def run(self, context: ToolContext, args: SearchArgs) -> Facts:
+        found = self._sources.library.find(args.name, args.domain, context.locale)
+        works = found.works[:MOST]
+        return Facts(self.name, "lookup", works, outcome="found" if works else "none", more={"total": len(found.works)})
+
+
+class GetItemDetailsTool(_Reader):
+    name = "get_item_details"
+    args = DetailsArgs
+
+    def run(self, context: ToolContext, args: DetailsArgs) -> Facts:
+        work = self._sources.library.get([args.item_key], context.locale).get(args.item_key)
+        if work is None:
+            return Facts(self.name, args.topic, scope=("unknown",), outcome="gone")
+        return knowledge.details(self.name, args.topic, work, self._today())
+
+
+class CompareItemsTool(_Reader):
+    name = "compare_items"
+    args = CompareArgs
+
+    def run(self, context: ToolContext, args: CompareArgs) -> Facts:
+        known = self._sources.library.get(args.item_keys, context.locale)
+        works = [known[key] for key in dict.fromkeys(args.item_keys) if key in known]
+        if len(works) < 2 or len(works) < len({*args.item_keys}):
+            return Facts(self.name, args.topic, scope=("unknown",), outcome="gone")
+        return knowledge.compare(args.topic, works)
+
+
+class ExplainRecommendationTool(_Reader):
+    """The arithmetic that put an item on the current list, and next to it what the catalogue says about the item."""
+
+    name = "explain_recommendation"
+    args = ExplainArgs
+
+    def run(self, context: ToolContext, args: ExplainArgs) -> Facts:
+        try:
+            found = self._sources.explainer.explain(context.state, args.item_key)
+        except ItemUnavailable:
+            return Facts(self.name, "explain", scope=("unknown",), outcome="gone")
+        references = {r["reference"]["item_key"] for r in found["reasons"] if r["reference"]}
+        known = self._sources.library.get([args.item_key, *references], context.locale)
+        works = tuple(known[key] for key in (args.item_key,) if key in known)
+        return Facts(self.name, "explain", works, outcome="found" if works else "gone", more={
+            "category": found["category"], "reasons": found["reasons"],
+            "references": tuple(known[key] for key in sorted(references) if key in known)})
+
+
+class AnswerQuestionTool(_Reader):
+    name = "answer_question"
+    args = QuestionArgs
+
+    def run(self, context: ToolContext, args: QuestionArgs) -> Facts:
+        return knowledge.about(self._sources.library, self._sources.approved, args.topic, args.subject, args.domain,
+                               context.locale, self._today())
+
+
 class Toolbox:
     """Looks tools up by name and validates their arguments, whoever proposed the call."""
 
-    def __init__(self, engine: EngineAdapter, exclusions: Exclusions = Exclusions()) -> None:
+    def __init__(self, engine: EngineAdapter, exclusions: Exclusions = Exclusions(), sources: Sources = Sources()) -> None:
         tools = (RecommendTool, RecordFeedbackTool, UndoFeedbackTool)
         self._tools: dict[str, Tool] = {tool.name: tool(engine, exclusions) for tool in tools}
+        readers = (SearchCatalogTool, GetItemDetailsTool, CompareItemsTool, ExplainRecommendationTool, AnswerQuestionTool)
+        self._readers = {reader.name: reader(sources, exclusions.clock) for reader in readers}
+        self.library = sources.library
 
-    def run(self, name: str, context: ToolContext, **args: Any) -> Proposal:
-        tool = self._tools[name]
-        return tool.run(context, tool.args.model_validate(args))
+    def run(self, name: str, context: ToolContext, /, **args: Any) -> Proposal:
+        wanted = self._tools[name]
+        with tool(name):
+            return wanted.run(context, wanted.args.model_validate(args))
+
+    def look(self, name: str, context: ToolContext, /, **args: Any) -> Facts:
+        wanted = self._readers[name]
+        with tool(name) as line:
+            facts = wanted.run(context, wanted.args.model_validate(args))
+            line.update(topic=facts.topic, found=facts.outcome, scope=list(facts.scope))
+            return facts

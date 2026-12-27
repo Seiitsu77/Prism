@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import threading
-import unicodedata
 from collections.abc import Collection, Iterable
 from typing import NamedTuple
 
@@ -16,6 +15,7 @@ from sqlalchemy import Engine, or_, select
 from app.db.connection import available
 from app.db.tables import localized_titles
 from app.schemas import Locale
+from app.text import folded
 
 # Names all of the rules below together, and is recorded with every list. Whatever changes a title, or who has one,
 # needs a new name. Only films have names so far, so lists of anime are the same in every language.
@@ -45,15 +45,6 @@ def title_of(name: Name, locale: Locale) -> str | None:
 
 def _real(name: str | None) -> str | None:
     return None if name is None or _PLACEHOLDER.fullmatch(name.strip()) else name
-
-
-def folded(text: str) -> str:
-    """What two spellings of a title have in common: neither case, accents, spaces nor punctuation count.
-
-    A title without a single letter or digit, such as "$", keeps its signs.
-    """
-    plain = "".join(c for c in unicodedata.normalize("NFKD", text).casefold() if not unicodedata.combining(c))
-    return "".join(filter(str.isalnum, plain)) or "".join(plain.split())
 
 
 class Names:

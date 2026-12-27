@@ -19,6 +19,7 @@ from collections import defaultdict
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agent.asking import WithQuestions
 from app.config import Settings
 from app.main import create_app
 from app.storage import InMemorySessionStore
@@ -138,11 +139,11 @@ def make_app(store, database):
     def build(**overrides):
         if INTENT_MODE == "hybrid":
             from app.agent.hybrid import HybridIntentParser
-            overrides.setdefault("parser", HybridIntentParser(NoModel()))
+            overrides.setdefault("parser", WithQuestions(HybridIntentParser(NoModel())))
         if INTENT_MODE == "llm_first":
             from app.agent.llm_first import LlmFirstIntentParser
             from tests.agent.scripted import Scripted, agrees
-            overrides.setdefault("parser", LlmFirstIntentParser(Scripted(agrees)))
+            overrides.setdefault("parser", WithQuestions(LlmFirstIntentParser(Scripted(agrees))))
         apps.append(create_app(settings, store=store, **overrides))
         return apps[-1]
 

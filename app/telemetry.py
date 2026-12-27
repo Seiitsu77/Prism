@@ -21,6 +21,9 @@ logger = logging.getLogger("prism.metrics")
 
 _request: ContextVar[dict[str, Any] | None] = ContextVar("prism_request", default=None)
 _arrived: ContextVar[float | None] = ContextVar("prism_arrived", default=None)
+_conversation: ContextVar[bool] = ContextVar("prism_conversation", default=False)
+_prices: tuple[float, float] | None = None
+_route: ContextVar[str] = ContextVar("prism_route", default="rules")
 
 
 class _Totals:
@@ -138,6 +141,37 @@ def measured(event: str) -> Iterator[dict[str, Any]]:
         _write(event, outcome=outcome, total_ms=milliseconds(start), **_queued(start), **fields)
 
 
+@contextmanager
+def tool(name: str) -> Iterator[dict[str, Any]]:
+    """One line for each tool that the conversation uses. What it was asked for and what it found are not in it."""
+    fields: dict[str, Any] = {}
+    start, outcome = perf_counter(), "OK"
+    try:
+        yield fields
+    except Exception as exc:
+        outcome = getattr(exc, "code", "INTERNAL_ERROR")
+        raise
+    finally:
+        if _conversation.get():
+            _write("tool_call", tool=name, outcome=outcome, total_ms=milliseconds(start), **fields)
+
+
+@contextmanager
+def conversation() -> Iterator[None]:
+    """Around one turn of a conversation. The same tools run for the buttons, and those have a line of their own."""
+    inside, route = _conversation.set(True), _route.set("rules")
+    try:
+        yield
+    finally:
+        _conversation.reset(inside)
+        _route.reset(route)
+
+
+def route() -> str:
+    """How the message of this turn was read, as `intent` has recorded it. Without a model it was the rules."""
+    return _route.get()
+
+
 def count_database_failure() -> None:
     _write("database_failure", totals=_totals.add("database_failures"))
 
@@ -149,8 +183,29 @@ def intent(route: str, reason: str, kind: str, total_ms: float, model_ms: float 
     of it. Both go to the line of the request as well. Its `outcome` tells whether anything was written.
     """
     _write("intent", route=route, reason=reason, kind=kind, **proposed, total_ms=total_ms, model_ms=model_ms, totals=_routes.count(route))
+    _route.set(route)
     if proposed:
         note(intent_proposed=proposed["proposed"], intent_kind=kind)
+
+
+def model_call(purpose: str, provider: str, model: str, outcome: str, total_ms: float, first_ms: float | None = None,
+               input_tokens: int | None = None, output_tokens: int | None = None) -> None:
+    """One line for each question to a model. `first_ms` is how long it took until the first piece of the answer.
+
+    `cost_usd` is worked out from the prices in the settings. It is 0 for a model on this computer, and null if a price
+    or a count is missing, because an estimate would look like a bill.
+    """
+    cost = 0.0 if provider == "ollama" else None
+    if cost is None and _prices and input_tokens is not None and output_tokens is not None:
+        cost = round((input_tokens * _prices[0] + output_tokens * _prices[1]) / 1_000_000, 8)
+    _write("model_call", purpose=purpose, provider=provider, model=model, outcome=outcome, total_ms=total_ms, first_ms=first_ms,
+           input_tokens=input_tokens, output_tokens=output_tokens, cost_usd=cost)
+
+
+def set_prices(prices: tuple[float, float] | None) -> None:
+    """In US dollars for a million tokens, first those that go in and then those that come out."""
+    global _prices
+    _prices = prices
 
 
 def milliseconds(start: float) -> float:

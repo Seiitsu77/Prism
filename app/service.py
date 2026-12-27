@@ -44,7 +44,7 @@ class Outcome:
 
     proposal: Proposal | None  # None if the session stays as it is.
     extra: dict[str, Any]  # What the answer has besides the state.
-    offer: dict[str, Any] | None = None  # What a question proposes, for the next message to accept.
+    offer: dict[str, Any] | None = None  # What the next message may refer to, without a change: app/agent/memory.py.
     still: Callable[[Any | None], None] | None = None  # See Write.
 
 
@@ -72,14 +72,30 @@ class PrismService:
 
     def chat(self, token: str | None, request: ChatRequest) -> Reply:
         def work(loaded: Loaded) -> Outcome:
-            turn = self._agent.respond(loaded.state, request.message, request.domain, loaded.seen, request.locale)
-            extra = {"reply": turn.reply}
+            turn = self._agent.respond(loaded.state, request.message, request.domain, loaded.seen, request.locale,
+                                       request.request_id)
+            extra = {"reply": turn.reply, "agent": turn.trace | ({"search": turn.search} if turn.search else {})}
             if turn.proposal and turn.proposal.event:
                 extra["event_id"] = turn.proposal.event.event_id
-            return Outcome(turn.proposal, extra, turn.offer)
+            return Outcome(turn.proposal, extra, turn.memory.stored())
 
-        return self._once(token, RequestKey.of("request", request.request_id, request), request, work,
-                          request.snapshot_id)
+        token, answer = self._once(token, RequestKey.of("request", request.request_id, request), request, work,
+                                   request.snapshot_id)
+        return token, self._with_search(answer, request.message)
+
+    def _with_search(self, answer: Answer, message: str) -> Answer:
+        """The title that the message asks for, so that the page can open its search with it.
+
+        What somebody typed is never kept. The record only has the place of the title in the message, and a copy of a
+        request always has the same message.
+        """
+        trace = dict(answer.body.get("agent") or {})
+        span = trace.pop("search", None)
+        body = {**answer.body, "agent": trace}
+        if span and self._search:
+            start, end, domain = span
+            body["catalog_search"] = {"query": message[start:end], "domain": domain}
+        return replace(answer, body=body)
 
     def recommend(self, token: str | None, request: RecommendRequest) -> Reply:
         def work(loaded: Loaded) -> Outcome:
@@ -140,7 +156,7 @@ class PrismService:
         """Changes nothing about the session. If it finds something, it keeps that for a while."""
         if not self._search:
             raise ServiceUnavailable("当前的片库不支持片名搜索")
-        page = self._search.find(request.query, request.domain, request.locale, request.limit, request.cursor)
+        page = self._search.find(request.query, request.domain, request.locale, request.limit, request.cursor, request.refine)
         search_id = expires_in = None
         if page.items:
             now, search_id, expires_in = self._clock(), self._new_id("q"), int(SEARCH_TTL.total_seconds())
@@ -148,10 +164,13 @@ class PrismService:
                 search_id, {item["item_key"]: item["title"] for item in page.items}, page.display,
                 page.catalog_revision, now + SEARCH_TTL), now)
         return token, {"search_id": search_id, "expires_in": expires_in, "items": page.items,
-                       "next_cursor": page.next_cursor}
+                       "next_cursor": page.next_cursor, **({"facets": page.facets} if page.facets else {})}
 
-    def explain(self, token: str | None, request: ExplanationRequest) -> dict[str, Any]:
-        """Only for the current list, because its feedback is that of now. Whoever sees an older one has to refresh."""
+    def explain(self, token: str | None, request: ExplanationRequest, *, compare: bool = False, prose: bool = False) -> dict[str, Any]:
+        """Only for the current list, because its feedback is that of now. Whoever sees an older one has to refresh.
+
+        With `prose` it is also put into words, which may take a model a while. Nothing else waits for that.
+        """
         loaded = self._store.load(token, snapshot_id=request.snapshot_id)
         if loaded is None or loaded.seen is None:
             raise SnapshotNotFound()
@@ -159,7 +178,8 @@ class PrismService:
             raise StaleState()
         if all(item.item_key != request.item_key for item in loaded.seen.items):
             raise InvalidRequest("该作品不在指定的列表中")
-        return self._explainer.explain(loaded.state, request.item_key)
+        found = self._explainer.explain(loaded.state, request.item_key, compare=compare)
+        return found | {"prose": self._agent.prose(loaded.state, request.item_key)} if prose else found
 
     def _once(self, token: str | None, key: RequestKey, request: Any, work: Callable[[Loaded], Outcome],
               snapshot_id: str | None = None, search_id: str | None = None) -> Reply:

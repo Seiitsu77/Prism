@@ -14,13 +14,15 @@ import http.client
 import json
 import socket
 import threading
-from time import monotonic
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from time import monotonic, perf_counter
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.evidence import ALL_THEMES
-from app.agent.providers import Request, Unavailable
+from app.agent.providers import Completion, Request, ToolSpec, Unavailable
 
 HOST, PORT, MODEL = "127.0.0.1", 11434, "qwen3.5:9b"
 LONGEST_MESSAGE = 300
@@ -109,6 +111,8 @@ EXAMPLES = [turn for example in (
 class LocalModel:
     """Never waits for more than `timeout` seconds in all, and never has more than `concurrency` questions open."""
 
+    name, model, external = "ollama", MODEL, False
+
     def __init__(self, timeout: float = 8.0, concurrency: int = 1, *, context: int = _CONTEXT, port: int = PORT) -> None:
         self._timeout = timeout
         self._context = context  # In tokens. Ollama loads the model again for another size.
@@ -125,12 +129,37 @@ class LocalModel:
             raise Unavailable("invalid", sent=True) from None
 
     def complete(self, request: Request) -> str:
-        turns = [{"role": role, "content": text} for turn in request.examples for role, text in zip(("user", "assistant"), turn)]
-        return self._ask([{"role": "system", "content": request.system}, *turns, {"role": "user", "content": request.question}],
-                         request.schema, request.most_tokens)
+        return self._ask(_messages(request), _grammar(request), request.most_tokens)
 
-    def _ask(self, messages: list[dict[str, str]], schema: dict[str, Any], most_tokens: int) -> str:
-        """Whoever finds all slots taken gets no answer at once. A queue would only use up everybody's time."""
+    def stream(self, request: Request, on_text: Callable[[str], None] = lambda _: None) -> Completion:
+        start = perf_counter()
+        first: list[float] = []
+
+        def take(piece: str) -> None:
+            if piece:
+                first or first.append((perf_counter() - start) * 1000)
+                on_text(piece)
+
+        with self._ready() as deadline:
+            text, last = self._listen(deadline, self._body(_messages(request), _grammar(request), request.most_tokens, stream=True, varied=request.varied), take)
+        return Completion(text, round(first[0], 3) if first else None, round((perf_counter() - start) * 1000, 3),
+                          _count(last, "prompt_eval_count"), _count(last, "eval_count"))
+
+    def _ask(self, messages: list[dict[str, str]], schema: dict[str, Any] | None, most_tokens: int) -> str:
+        with self._ready() as deadline:
+            return _said(self._request("/api/chat", deadline, self._body(messages, schema, most_tokens, stream=False)))
+
+    def _body(self, messages: list[dict[str, str]], schema: dict[str, Any] | None, most_tokens: int, *, stream: bool,
+              varied: bool = False) -> dict[str, Any]:
+        return {"model": MODEL, "stream": stream, "think": False, "keep_alive": _KEEP, "messages": messages, **({"format": schema} if schema else {}),
+                "options": {**({"temperature": 0.7} if varied else {"temperature": 0, "seed": 0}), "num_ctx": self._context, "num_predict": most_tokens}}
+
+    @contextmanager
+    def _ready(self) -> Iterator[float]:
+        """Around one question, with the time by which it has to be answered.
+
+        Whoever finds all slots taken gets no answer at once. A queue would only use up everybody's time.
+        """
         deadline = monotonic() + self._timeout
         if not self._slots.acquire(blocking=False):
             raise Unavailable("busy")
@@ -142,9 +171,7 @@ class LocalModel:
                 self._load_in_background()
                 raise Unavailable("loading")
             try:
-                return _said(self._request("/api/chat", deadline, {
-                    "model": MODEL, "stream": False, "think": False, "format": schema, "keep_alive": _KEEP, "messages": messages,
-                    "options": {"temperature": 0, "seed": 0, "num_ctx": self._context, "num_predict": most_tokens}}))
+                yield deadline
             except Unavailable as problem:
                 raise Unavailable(str(problem), sent=True) from None
         finally:
@@ -188,7 +215,8 @@ class LocalModel:
         # Somebody else may have loaded it with another context. Ollama would load it again for us.
         return entry is not None and entry.get("context_length", self._context) == self._context
 
-    def _request(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    @contextmanager
+    def _open(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> Iterator[http.client.HTTPResponse]:
         connection = _Connection(self._port, deadline)
         try:
             connection.request("POST" if body else "GET", path, json.dumps(body).encode() if body else None,
@@ -196,22 +224,80 @@ class LocalModel:
             response = connection.getresponse()
             if response.status != 200:  # Redirects too. http.client follows none.
                 raise Unavailable("refused")
-            content = response.read(_LARGEST_ANSWER + 1)
+            yield response
         except TimeoutError:
             raise Unavailable("timeout") from None
         except (OSError, http.client.HTTPException):
             raise Unavailable("unreachable") from None
         finally:
             connection.close()  # Makes Ollama stop writing, too.
+
+    def _request(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        with self._open(path, deadline, body) as response:
+            content = response.read(_LARGEST_ANSWER + 1)
         if len(content) > _LARGEST_ANSWER:
             raise Unavailable("invalid")
-        try:
-            answer = json.loads(content)
-        except ValueError:
-            raise Unavailable("invalid") from None
-        if not isinstance(answer, dict):
-            raise Unavailable("invalid")
-        return answer
+        return _object(content)
+
+    def _listen(self, deadline: float, body: dict[str, Any], take: Callable[[str], None]) -> tuple[str, dict[str, Any]]:
+        """The whole text, and the last line, which has the counts."""
+        text, size = [], 0
+        with self._open("/api/chat", deadline, body) as response:
+            while line := response.readline(_LARGEST_ANSWER + 1):
+                size += len(line)
+                if size > _LARGEST_ANSWER:
+                    raise Unavailable("invalid")
+                answer = _object(line)
+                piece = _piece(answer)
+                text.append(piece)
+                if answer.get("done") is True:
+                    if answer.get("done_reason") != "stop":
+                        raise Unavailable("invalid")  # Cut off. Half an answer is none.
+                    take(piece)
+                    return "".join(text), answer
+                take(piece)
+        raise Unavailable("invalid")
+
+
+def _messages(request: Request) -> list[dict[str, str]]:
+    system = f"{request.system}\n\n{_described(request.tools)}" if request.tools else request.system
+    turns = [{"role": role, "content": text} for turn in request.examples for role, text in zip(("user", "assistant"), turn)]
+    return [{"role": "system", "content": system}, *turns, {"role": "user", "content": request.question}]
+
+
+def _described(tools: tuple[ToolSpec, ...]) -> str:
+    return "Tools\n" + "\n".join(f"- {tool.name}: {tool.description}" for tool in tools)
+
+
+def _grammar(request: Request) -> dict[str, Any] | None:
+    """What Ollama lets the model write. The native tool calls of Ollama are not held to a schema, and this is."""
+    if not request.tools:
+        return request.schema
+    return {"anyOf": [{**tool.parameters, "properties": {"tool": {"const": tool.name}, **tool.parameters["properties"]},
+                       "required": ["tool", *tool.parameters.get("required", ())]} for tool in request.tools]}
+
+
+def _object(content: bytes) -> dict[str, Any]:
+    try:
+        answer = json.loads(content)
+    except ValueError:
+        raise Unavailable("invalid") from None
+    if not isinstance(answer, dict):
+        raise Unavailable("invalid")
+    return answer
+
+
+def _piece(answer: dict[str, Any]) -> str:
+    message = answer.get("message")
+    if (answer.get("model") != MODEL or _is_remote(answer) or not isinstance(message, dict) or message.get("tool_calls")
+            or not isinstance(message.get("content"), str)):
+        raise Unavailable("invalid")
+    return message["content"]
+
+
+def _count(answer: dict[str, Any], name: str) -> int | None:
+    value = answer.get(name)
+    return value if type(value) is int else None
 
 
 def _said(answer: dict[str, Any]) -> str:

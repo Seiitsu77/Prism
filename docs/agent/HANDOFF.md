@@ -9,7 +9,9 @@
 | 推荐与数据 | `C:\Study\Toy project\Prism\prism-codex` | 该工作区的 `docs/ml/HANDOFF.md` |
 | 前端 | `C:\Study\Toy project\Prism\prism-gemini` | 该工作区的 `docs/frontend/HANDOFF.md` |
 
-那两份写的 `PRISM_INTENT_MODE` 只有 `rules` 和 `hybrid`，本分支又加了 `llm_first`，以 `app/config.py` 为准。
+那两份写的 `PRISM_INTENT_MODE` 只有 `rules` 和 `hybrid`，本分支又加了 `llm_first` 和 `agent`，以 `app/config.py` 为准。
+
+> **2026-12-27：本文写在 Phase 4 和 Phase 5 之前。** `agent` 模式、提问、比较和成文的理由见 [phase5-agent.md](phase5-agent.md)，最新进度见 [progress.md](progress.md)。
 
 ## 1. 当前阶段与核心目标
 
@@ -69,7 +71,7 @@
   └ app/main.py          路由、Cookie、指标
      └ PrismService      app/service.py：读取 → 查重放 → 查版本 → 计算 → 一次提交
         ├ Agent          app/agent/orchestrator.py：解析意图、核对、选工具
-        │  └ IntentParser  rules / hybrid / llm_first，只能提议
+        │  └ IntentParser  rules / hybrid / llm_first / agent，只能提议
         ├ Toolbox        app/agent/tools.py：recommend、record_feedback、undo_feedback，只返回 Proposal
         │  └ EngineAdapter  app/engine/adapter.py：检查引擎的每一项输出
         │     └ backend.domains  推荐模块，排序和硬条件
@@ -107,7 +109,7 @@
 | 跳过的有效期 | `PRISM_SKIP_TTL_HOURS=24`，1 至 8760 | `app/config.py` |
 | 模型超时和并发 | `PRISM_INTENT_TIMEOUT_SECONDS=8`（1 至 60）、`PRISM_INTENT_CONCURRENCY=1`（1 至 8）。没有空位时立刻放弃，不排队 | `app/config.py`、`app/agent/local_model.py` |
 | 模型 | `qwen3.5:9b`，`127.0.0.1:11434`，temperature 0，seed 0，从不下载 | `app/agent/local_model.py` |
-| 模型上下文 | `hybrid` 4096，`llm_first` 8192。切换模式会重新加载模型 | `_CONTEXT`、`MODEL_CONTEXT` |
+| 模型上下文 | `hybrid` 4096，`llm_first` 和 `agent` 8192。切换模式会重新加载模型 | `_CONTEXT`、`MODEL_CONTEXT` |
 | 发给模型的内容 | 原话最长 300 字，标题最多 20 个、每个 40 字，不含作品键、会话和反馈 | `app/agent/reading.py` |
 | 电影排序 | `structured-movie-2`、`mmr-1`，冷启动 `cold-start-1`，标签 `taste-2` | `backend/domains/structured.py`、`app/personalization/` |
 | 会话有效期 | 内存 24 小时、最多 10,000 个。PostgreSQL 闲置 30 天 | `app/storage/` |

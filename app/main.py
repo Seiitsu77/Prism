@@ -15,14 +15,17 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from app import telemetry
+from app.agent.asking import WithQuestions
 from app.agent.intents import IntentParser
-from app.agent.orchestrator import Agent
+from app.agent.orchestrator import Agent, Composer
 from app.agent.rules import RuleIntentParser
-from app.agent.tools import Toolbox
+from app.agent.tools import Sources, Toolbox
+from app.agent.voice import PlainVoice, WarmVoice
 from app.config import Settings
 from app.engine import EngineAdapter, RecommendFn, describe_engine, load_engine
 from app.errors import ServiceUnavailable, install_error_handlers
 from app.explanations import Explainer
+from app.library import CatalogLibrary, Library, MediaLibrary, bundled
 from app.schemas import (
     ChatRequest,
     ChatResponse,
@@ -43,13 +46,16 @@ from app.session import Exclusions, ServingIdentity, utcnow
 from app.storage import InMemorySessionStore, SessionStore
 
 if TYPE_CHECKING:
+    from app.agent.providers import Breaker
+    from app.agent.telling import ModelComposer
     from app.personalization.strategies import Strategy
 
 PREFIX = "/api/v2"
 COOKIE = "prism_session"
 
 # Unknown values are ignored, so a newer client still works against this server.
-Include = Annotated[list[str] | None, Query(description="可选。feedback：附带收藏、喜欢与有效反馈")]
+Extras = Annotated[list[str] | None, Query(description="可选。comparison：和喜欢的那部对照。prose：附带成文的理由，用模型措辞时可能要几秒")]
+Include = Annotated[list[str] | None, Query(description="可选。feedback：附带收藏、喜欢与有效反馈。agent：仅 /chat，附带这句话的处理方式")]
 
 logger = logging.getLogger("prism")
 
@@ -59,6 +65,38 @@ def random_id(kind: str) -> str:
 
 
 def make_parser(settings: Settings) -> IntentParser:
+    """Whoever reads instructions, with the questions that can be told for certain answered before it."""
+    if settings.intent_mode == "agent":
+        from app.agent.advisor import AgentIntentParser
+        return AgentIntentParser(_model(settings, settings.intent_timeout))
+    return WithQuestions(_instructions(settings))
+
+
+def make_composer(settings: Settings) -> ModelComposer | None:
+    """Whoever words answers besides the templates. Only the model on this computer may see the catalogue."""
+    if settings.intent_mode != "agent" or settings.agent_replies != "model" or settings.model_provider != "ollama":
+        return None
+    from app.agent.telling import ModelComposer
+    return ModelComposer(_model(settings, settings.reply_timeout))
+
+
+def _model(settings: Settings, timeout: float) -> Breaker:
+    from app.agent import prompts
+    from app.agent.providers import Breaker
+    prompts.check()
+    telemetry.set_prices(settings.model_prices)
+    if settings.model_provider == "gemini":
+        from app.agent.gemini import GeminiModel
+        model = GeminiModel(settings.gemini_key, settings.gemini_model, timeout, settings.intent_concurrency)
+    else:
+        from app.agent.local_model import LocalModel
+        from app.agent.reading import MODEL_CONTEXT
+        model = LocalModel(timeout, settings.intent_concurrency, context=MODEL_CONTEXT)
+    logger.info("Prism agent: %s from %s, at most %s s and %s at once", model.model, model.name, timeout, settings.intent_concurrency)
+    return Breaker(model)
+
+
+def _instructions(settings: Settings) -> IntentParser:
     if settings.intent_mode == "rules":
         return RuleIntentParser()
     from app.agent.hybrid import HybridIntentParser
@@ -75,8 +113,10 @@ def make_parser(settings: Settings) -> IntentParser:
 def create_app(settings: Settings | None = None, *, engine: RecommendFn | None = None,
                parser: IntentParser | None = None, store: SessionStore | None = None,
                strategy: Strategy | None = None, new_id: Callable[[str], str] = random_id,
-               clock: Callable[[], datetime] = utcnow) -> FastAPI:
-    """Builds an isolated app. Tests inject the engine, parser, store, id factory and clock.
+               clock: Callable[[], datetime] = utcnow, library: Library | None = None,
+               composer: Composer | None = None) -> FastAPI:
+    """Builds an isolated app. Tests inject the engine, parser, store, id factory, clock, the works to ask about, and
+    whoever words the answers.
 
     `strategy` takes the place of the one that the settings name, for one that has no setting yet.
     """
@@ -118,10 +158,13 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     recommend_fn = engine or personal or (CatalogEngine(catalog) if catalog else load_engine(settings.engine))
     adapter = EngineAdapter(recommend_fn, replace(identity, config_revision=config), personal=personal is not None,
                             over_catalog=catalog is not None and not engine)
-    toolbox = Toolbox(adapter, exclusions)
-    parser = parser or make_parser(settings)
-    service = PrismService(sessions, Agent(parser, toolbox, new_id), toolbox, new_id, search,
-                           Explainer(catalog, personal), clock)
+    if library is None:
+        library = CatalogLibrary(catalog) if catalog else MediaLibrary(tuple) if engine else bundled(settings.engine)
+    explainer = Explainer(catalog, personal)
+    toolbox = Toolbox(adapter, exclusions, Sources(library, explainer))
+    parser, composer = parser or make_parser(settings), composer or make_composer(settings)
+    agent = Agent(parser, toolbox, new_id, manner=WarmVoice() if settings.intent_mode == "agent" else PlainVoice(), composer=composer)
+    service = PrismService(sessions, agent, toolbox, new_id, search, explainer, clock)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
                 settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
 
@@ -135,7 +178,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             # An unknown token is never adopted: the service answers with a new one instead.
             sent = request.cookies.get(COOKIE)
             token, answer = action(sent)
-            return reply(sent, token, answer.to_wire(include_feedback="feedback" in (include or ())))
+            return reply(sent, token, answer.to_wire(include_feedback="feedback" in (include or ()),
+                                                     include_agent="agent" in (include or ())))
 
     def reply(sent: str | None, token: str | None, body: dict[str, Any]) -> JSONResponse:
         response = JSONResponse(body, headers={"Cache-Control": "no-store"})
@@ -178,11 +222,15 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             return reply(sent, token, found)
 
     @router.post("/explanations", response_model=ExplanationResponse, responses=errors)
-    def explain(request: Request, body: ExplanationRequest):
+    def explain(request: Request, body: ExplanationRequest, include: Extras = None):
         with telemetry.measured("explanation") as line:
             sent = request.cookies.get(COOKIE)
-            found = service.explain(sent, body)
+            # The page of the 4.1 trial asks with a header.
+            compare = "comparison" in (include or ()) or request.headers.get("prefer") == "include-comparison"
+            found = service.explain(sent, body, compare=compare, prose="prose" in (include or ()))
             line.update(category=found["category"])
+            if said := found.get("prose"):
+                line.update(viewing=said["viewing"]["source"] if said["viewing"] else None)
             return reply(sent, sent, found)
 
     # It neither reads nor starts a session, and it fails on its own: the lists above do not need it. No other

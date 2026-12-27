@@ -51,10 +51,77 @@ class ClarifyIntent(_Intent):
     question: Annotated[str, Field(min_length=1, max_length=300)]
 
 
+# The rest only reads. Whatever comes of it, the list, the conditions and the feedback stay as they are.
+
+# What somebody can ask about one work. "same" goes on with what the last question was about: "那第三部呢".
+Topic = Literal["overview", "plot", "length", "year", "people", "rating", "where", "other", "same"]
+# And about works that go by a name, which may be a whole series.
+SeriesTopic = Literal["latest", "order", "overview", "plot", "length", "year", "people", "rating", "where", "other"]
+Name = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class WorkRef(_Intent):
+    """A work by its place in the list or by its name. With neither, the one that the conversation is about."""
+
+    ordinal: int | None = Field(default=None, description="一基序号；负数从末尾数起")
+    title: Name | None = None
+
+
+class LookupIntent(_Intent):
+    kind: Literal["lookup"] = "lookup"
+    query: Name = Field(description="片名或其中一部分，照抄用户的话")
+    domain: Domain | None = None
+
+
+class DetailsIntent(_Intent):
+    kind: Literal["details"] = "details"
+    work: WorkRef
+    topic: Topic = "overview"
+
+
+CompareTopic = Literal["overview", "length", "year", "better"]
+
+
+class CompareIntent(_Intent):
+    kind: Literal["compare"] = "compare"
+    works: Annotated[tuple[WorkRef, ...], Field(max_length=4)] = Field(
+        default=(), description="留空表示正在谈论的那几部")
+    topic: CompareTopic = "overview"
+
+
+class ExplainIntent(_Intent):
+    kind: Literal["explain"] = "explain"
+    work: WorkRef | None = Field(default=None, description="留空表示整份列表")
+
+
+class KnowledgeIntent(_Intent):
+    kind: Literal["knowledge"] = "knowledge"
+    topic: SeriesTopic
+    subject: Name | None = Field(default=None, description="系列或作品的名字，照抄用户的话")
+    work: WorkRef | None = Field(default=None, description="没有说名字，而是指着其中一部问，例如“第一部有续集吗”")
+    domain: Domain | None = None
+
+
+class TalkIntent(_Intent):
+    kind: Literal["talk"] = "talk"
+    about: Literal["greeting", "thanks", "ack", "identity", "abilities", "privacy", "praise", "bye", "feeling", "other"]
+
+
+class ConfirmIntent(_Intent):
+    """Feedback, or an undo, that only a model has read. Nothing is written before somebody says yes to it."""
+
+    kind: Literal["confirm"] = "confirm"
+    action: FeedbackAction | Literal["undo"]
+    work: WorkRef = WorkRef()
+
+
+Asked = LookupIntent | DetailsIntent | CompareIntent | ExplainIntent | KnowledgeIntent | TalkIntent
+AnyIntent = SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent | ConfirmIntent | Asked
 Intent = Annotated[
-    Union[SearchIntent, FeedbackIntent, UndoIntent, ClarifyIntent], Field(discriminator="kind")
+    Union[SearchIntent, FeedbackIntent, UndoIntent, ClarifyIntent, ConfirmIntent, LookupIntent, DetailsIntent, CompareIntent,
+          ExplainIntent, KnowledgeIntent, TalkIntent], Field(discriminator="kind")
 ]
-intent_adapter: TypeAdapter[SearchIntent | FeedbackIntent | UndoIntent | ClarifyIntent] = TypeAdapter(Intent)
+intent_adapter: TypeAdapter[AnyIntent] = TypeAdapter(Intent)
 
 
 @dataclass(frozen=True)
@@ -64,6 +131,7 @@ class IntentContext:
     filters: AnimeFilters | MovieFilters
     titles: tuple[str, ...] = ()
     avoided: tuple[str, ...] = ()  # Genres that movies are not to have.
+    focus: tuple[str, ...] = ()  # The titles that the last answers were about.
 
 
 class IntentParser(Protocol):

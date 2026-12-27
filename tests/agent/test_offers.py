@@ -66,3 +66,17 @@ def test_neither(message):
 @pytest.mark.parametrize("offer", [{"domain": "tv"}, {"kind": "undo"}, {"kind": "search", "themes": ["没有的主题"] * 30}, "x", 1])
 def test_an_offer_nobody_understands_any_more_is_not_carried_out(offer):
     assert offers.answer("好", offer) is None
+
+
+@pytest.mark.parametrize(("message", "more"), [
+    ("有没有类似的？", True), ("那有类似的吗", True), ("再来点类似的", True), ("来几部差不多的", True), ("还有跟它差不多的吗", True), ("有类似的动漫吗", True),
+    ("anything similar?", True), ("something like that", True), ("Do you have anything similar?", True),
+    # These agree with something, name what it is to be like, or say something else.
+    ("差不多吧", False), ("一样的", False), ("推荐类似第一部的", False), ("来点类似星门守卫的", False), ("没有类似的感觉", False), ("类似的不要", False), ("I like that", False)])
+def test_more_of_the_same_kind(message, more):
+    assert offers.similar(message) is more
+
+
+@pytest.mark.parametrize(("message", "channel"), [("推荐几部犯罪片", None), ("犯罪电影", "movie"), ("犯罪番", "anime"), ("crime films", "movie"), ("电影或动漫", None), ("anime", "anime")])
+def test_the_channel_that_a_message_names(message, channel):
+    assert offers.channel(message) == channel

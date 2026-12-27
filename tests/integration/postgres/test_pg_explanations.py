@@ -377,3 +377,68 @@ def test_it_changes_nothing_and_the_log_says_only_how_it_went(films, visit, capl
         {"event": "explanation", "outcome": "OK", "category": category} for category in ("preference", "none", "preference")]
     written = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("prism"))
     assert not any(secret in written for secret in ("wikidata", "雾港", "科幻", "导演", api.state["snapshot_id"]))
+
+
+# Side by side with the liked one, and in words. Both only for those who ask.
+
+def extras(api, number, *include, **headers):
+    response = api.http.post("/api/v2/explanations", params={"include": include}, headers=headers,
+                             json={"snapshot_id": api.state["snapshot_id"], "item_key": key(number)})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_side_by_side_only_for_those_who_ask(films, visit):
+    api = fan(visit)
+    plain = why(api, 2)
+    assert "comparison" not in plain["reasons"][0] and "prose" not in plain
+    first, *others = extras(api, 2, "comparison")["reasons"]
+    assert first.pop("comparison") == {"pick_only": [], "liked_only": ["悬疑"], "minutes_delta": 5}
+    assert [first, *others] == plain["reasons"]  # It is no evidence and changes none.
+    assert "comparison" in extras(api, 2, Prefer="include-comparison")["reasons"][0]
+    withdraw(films.engine, items=[key(1)], basis="test")
+    assert not any("comparison" in one for one in extras(api, 2, "comparison")["reasons"])
+
+
+class Words:
+    """In place of a model that words the advice."""
+    def __init__(self, text):
+        self.text, self.asked = text, []
+
+    def compose(self, facts, lang):
+        return None
+
+    def advice(self, work, liked, lang):
+        self.asked.append((work.title, liked and liked.title, lang))
+        return self.text
+
+    def chat(self, message, lang):
+        return None
+
+
+@pytest.mark.parametrize(("text", "number", "source"), [("想看科幻的晚上，放它正合适。", 2, "model"), (None, 6, "template")])
+def test_in_words_the_ranking_and_the_advice_stay_apart(films, browser, text, number, source):
+    words = Words(text)
+    app = films.boot(storage="memory", settings={"personalization": "structured"}, composer=words)
+    api = fan(lambda _: browser(app))
+    before = api.http.get("/api/v2/session?include=feedback").json()
+    prose = extras(api, number, "prose")["prose"]
+    assert "雾港" in prose["ranking"] and "科幻" in prose["ranking"] and prose["viewing"]["source"] == source
+    assert not text or text in prose["viewing"]["text"] and text not in prose["ranking"]
+    assert prose["version"].startswith("voice-1") and ("persona" in prose["version"]) == (source == "model")
+    assert words.asked == [(f"片{number}", "雾港", "zh")]
+    assert api.http.get("/api/v2/session?include=feedback").json() == before
+    withdraw(films.engine, items=[key(1)], basis="test")  # What must not be shown any more is not told, either.
+    assert "雾港" not in json.dumps(extras(api, number, "prose")["prose"], ensure_ascii=False)
+
+
+def test_without_anything_on_record_there_is_no_advice(visit):
+    assert extras(fan(visit), 2, "prose")["prose"]["viewing"] is None  # No synopsis, an ordinary length and nothing new.
+
+
+def test_the_list_never_waits_for_the_words(films, browser):
+    words = Words("想看科幻的晚上，放它正合适。")
+    app = films.boot(storage="memory", settings={"personalization": "structured"}, composer=words)
+    api = fan(lambda _: browser(app))
+    why(api, 2), extras(api, 2, "comparison")
+    assert words.asked == []

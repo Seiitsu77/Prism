@@ -162,8 +162,10 @@ class Answer:
     body: dict[str, Any]
     active: tuple[FeedbackEvent, ...]
 
-    def to_wire(self, *, include_feedback: bool) -> dict[str, Any]:
-        return self.body | {"feedback": feedback_to_wire(self.active)} if include_feedback else self.body
+    def to_wire(self, *, include_feedback: bool, include_agent: bool = False) -> dict[str, Any]:
+        """`agent` says how a message was answered. It is recorded with the body, and only shown on request."""
+        body = self.body if include_agent else {name: value for name, value in self.body.items() if name != "agent"}
+        return body | {"feedback": feedback_to_wire(self.active)} if include_feedback else body
 
 
 @dataclass(frozen=True)
@@ -173,7 +175,8 @@ class SessionState:
     version: int = 0
     current: Snapshot = Snapshot(None, make_filters("anime"), ())
     active: tuple[FeedbackEvent, ...] = ()  # Item feedback that has not been undone, oldest first.
-    # A search that the last answer in the conversation offered, as in app/agent/intents.py. Any change ends it.
+    # What the next message may refer to, as app/agent/memory.py writes it: an open question, and the works that the
+    # last answers were about. Any change ends it.
     offer: Mapping[str, Any] | None = None
 
     @property

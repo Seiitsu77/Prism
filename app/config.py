@@ -33,7 +33,20 @@ class Settings:
     # Who reads chat messages: only the fixed rules, or (`hybrid`) also the model in the Ollama on this computer
     # for searches that the rules do not fully understand. docs/agent/hybrid-intents.md
     # With `llm_first` that model reads all of them, and the rules check it. docs/agent/llm-first.md
+    # With `agent` a model picks a tool for whatever is not certain already. docs/agent/phase5-agent.md
     intent_mode: str = "rules"
+    # Which model the agent mode asks: `ollama` on this computer, or `gemini`, which is Google's service. That one gets
+    # to see what people type, so it also needs a key and `external_model_approved`. The other modes only know the first.
+    model_provider: str = "ollama"
+    gemini_model: str | None = None
+    gemini_key: str | None = field(default=None, repr=False)
+    external_model_approved: bool = False
+    # US dollars for a million tokens in and out, as "0.30,2.50". Only for the cost in the logs.
+    model_prices: tuple[float, float] | None = None
+    # Who words answers that change nothing in the agent mode: `model`, or `template` alone. And the most that this may
+    # take, in seconds. Without an answer by then it is the template.
+    agent_replies: str = "model"
+    reply_timeout: float = 6.0
     # The most that one message may wait for the model, in seconds, and how many may do so at once.
     intent_timeout: float = 8.0
     intent_concurrency: int = 1
@@ -55,6 +68,13 @@ class Settings:
             intent_mode=env.get("PRISM_INTENT_MODE", cls.intent_mode),
             intent_timeout=_whole("PRISM_INTENT_TIMEOUT_SECONDS", env.get("PRISM_INTENT_TIMEOUT_SECONDS", "8"), 60),
             intent_concurrency=_whole("PRISM_INTENT_CONCURRENCY", env.get("PRISM_INTENT_CONCURRENCY", "1"), 8),
+            model_provider=env.get("PRISM_MODEL_PROVIDER", cls.model_provider),
+            gemini_model=env.get("PRISM_GEMINI_MODEL"),
+            gemini_key=env.get("PRISM_GEMINI_API_KEY"),
+            external_model_approved=env.get("PRISM_EXTERNAL_MODEL_APPROVED", "0") == "1",
+            model_prices=_prices("PRISM_MODEL_PRICES", env.get("PRISM_MODEL_PRICES")),
+            agent_replies=env.get("PRISM_AGENT_REPLIES", cls.agent_replies),
+            reply_timeout=_whole("PRISM_REPLY_TIMEOUT_SECONDS", env.get("PRISM_REPLY_TIMEOUT_SECONDS", "6"), 60),
             cookie_secure=env.get("PRISM_COOKIE_SECURE", "0") == "1",
         )
 
@@ -68,9 +88,20 @@ class Settings:
                                      ("PRISM_STORAGE", self.storage, ("memory", "postgres")),
                                      ("PRISM_CATALOG", self.catalog, ("bundled", "postgres")),
                                      ("PRISM_PERSONALIZATION", self.personalization, PERSONALIZATION),
-                                     ("PRISM_INTENT_MODE", self.intent_mode, ("rules", "hybrid", "llm_first"))):
+                                     ("PRISM_INTENT_MODE", self.intent_mode, ("rules", "hybrid", "llm_first", "agent")),
+                                     ("PRISM_MODEL_PROVIDER", self.model_provider, ("ollama", "gemini")),
+                                     ("PRISM_AGENT_REPLIES", self.agent_replies, ("model", "template"))):
             if value not in allowed:
                 raise ValueError(f"Unknown {name}: {value!r}. Use {' or '.join(allowed)}")
+        if self.model_provider == "gemini":
+            if self.intent_mode != "agent":
+                raise ValueError("PRISM_MODEL_PROVIDER=gemini requires PRISM_INTENT_MODE=agent: the other modes only ask the "
+                                 "model on this computer")
+            if not self.external_model_approved:
+                raise ValueError("PRISM_MODEL_PROVIDER=gemini sends what people type to Google. "
+                                 "Set PRISM_EXTERNAL_MODEL_APPROVED=1 once that has been approved")
+            if not self.gemini_key or not self.gemini_model:
+                raise ValueError("PRISM_MODEL_PROVIDER=gemini requires PRISM_GEMINI_API_KEY and PRISM_GEMINI_MODEL")
         if self.catalog == "postgres" and self.engine != "domains":
             raise ValueError("PRISM_CATALOG=postgres requires PRISM_ENGINE=domains: "
                              "the fake engine only knows its own three works")
@@ -92,6 +123,14 @@ def _dimension(name: str, value: str | None) -> int | None:
     if not re.fullmatch(r"[1-9][0-9]{0,4}", value) or int(value) > 16000:
         raise ValueError(f"{name} must be a whole number from 1 to 16000")
     return int(value)
+
+
+def _prices(name: str, value: str | None) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    if not (found := re.fullmatch(r"(\d{1,4}(?:\.\d{1,6})?),(\d{1,4}(?:\.\d{1,6})?)", value.replace(" ", ""))):
+        raise ValueError(f"{name} must be two prices in US dollars for a million tokens, such as 0.30,2.50")
+    return float(found[1]), float(found[2])
 
 
 def _whole(name: str, value: str, most: int) -> int:

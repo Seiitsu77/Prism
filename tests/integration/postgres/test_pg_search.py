@@ -384,3 +384,66 @@ def test_approving_it_again_makes_it_findable(films, visit):
     assert found(ask(api, "潮汐")) == []
     approve(films.engine, basis="b", items=[key(5)])
     assert found(ask(api, "潮汐")) == [5]
+
+
+# Narrowing down, and finding by name in the conversation. The page of the 4.1 trial uses both.
+
+def test_what_the_name_has_found_can_be_narrowed_down(visit):
+    api = visit()
+    before = state(api)
+    first = ask(api, limit=1, refine={})
+    everything = {"themes": ["剧情", "喜剧", "科幻"], "years": [2014, 2001, 1987], "total": 5}
+    assert first.json()["facets"] == everything and found(first) == [1]
+    assert found(ask(api, limit=1, refine={"theme": "喜剧", "year": 2014})) == [2]  # Before paging, not after.
+    # Number 3 is science fiction, too, but nobody knows how long it is.
+    assert found(ask(api, refine={"theme": "科幻", "max_length": 90})) == [1]
+    narrowed = ask(api, refine={"theme": "喜剧"}).json()
+    assert narrowed["facets"] == everything | {"total": 2}  # The other choices stay.
+    nothing = ask(api, refine={"year": 1900}).json()
+    assert (nothing["items"], nothing["search_id"], nothing["facets"]["total"]) == ([], None, 0)
+    assert state(api) == before
+
+
+def test_without_it_nothing_is_different(visit):
+    assert "facets" not in ask(visit()).json()
+
+
+def test_a_cursor_fits_only_the_same_narrowing(visit):
+    api, pages, cursor = visit(), [], None
+    while True:
+        page = ask(api, limit=1, refine={"theme": "喜剧"}, **({"cursor": cursor} if cursor else {}))
+        pages += found(page)
+        first, cursor = cursor or page.json()["next_cursor"], page.json()["next_cursor"]
+        if not cursor:
+            break
+    assert sorted(pages) == [2, 4]
+    for other in ({"year": 2014}, {}, None):
+        assert ask(api, limit=1, cursor=first, **({} if other is None else {"refine": other})).status_code == 422
+
+
+@pytest.mark.parametrize("refine", [{"max_length": 0}, {"year": "2014"}, {"theme": ""}, {"title": "回声"}, [], "喜剧"])
+def test_a_strange_narrowing_is_refused(visit, refine):
+    assert ask(visit(), refine=refine).status_code == 422
+
+
+def test_asking_for_a_name_in_the_conversation_ignores_the_conditions_and_keeps_the_list(visit):
+    api = visit()
+    api.recommend({"domain": "movie", "themes": ["喜剧"]}, locale="zh-CN")
+    before = state(api)
+    answer = api.chat("帮我找找回声的电影", request_id="lookup").json()
+    assert answer["catalog_search"] == {"query": "回声", "domain": "movie"}
+    assert api.chat("帮我找找回声的电影", request_id="lookup").json() == answer
+    assert state(api) == before
+    assert found(ask(api, **{"query": answer["catalog_search"]["query"]})) == [1, 2, 10, 3, 4]
+    assert "catalog_search" not in api.chat("帮我找找科幻电影").json()
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_loosening_a_limit_asks_first(visit, limited):
+    api = visit()
+    filters = {"domain": "movie", "themes": ["喜剧"]} | ({"max_minutes": 200} if limited else {})
+    before = api.recommend(filters, locale="zh-CN").json()
+    answer = api.chat("放宽片长限制").json()
+    assert answer["state_version"] == before["state_version"] and answer["filters"] == before["filters"]
+    assert ("200" if limited else "喜剧") in answer["reply"]
+    assert api.chat("好").json()["filters"] == {"domain": "movie", "themes": ["喜剧"] if limited else []}

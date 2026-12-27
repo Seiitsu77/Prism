@@ -199,8 +199,14 @@ class StateResponse(BaseModel):
     feedback: FeedbackState | None = Field(default=None, description="仅在 include=feedback 时出现")
 
 
+class CatalogLookup(BaseModel):
+    query: str
+    domain: Domain
+
+
 class ChatResponse(StateResponse):
     reply: str
+    catalog_search: CatalogLookup | None = Field(default=None, description="仅在这句话是按片名找作品时出现，可以直接用来调用 /search")
     event_id: str | None = Field(default=None, description="仅在写入反馈时出现")
 
 
@@ -228,6 +234,14 @@ class LookupResponse(BaseModel):
 Query = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=NO_NUL)]
 
 
+class Refinement(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    theme: Theme | None = None
+    year: Annotated[int, Field(strict=True, ge=1, le=9999)] | None = None
+    max_length: PositiveInt | None = Field(default=None, description="电影按分钟，动漫按集。没有长度资料的作品不算符合")
+
+
 class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -236,6 +250,7 @@ class SearchRequest(BaseModel):
     locale: Locale
     limit: Annotated[int, Field(strict=True, ge=1, le=20)]
     cursor: Annotated[str, StringConstraints(min_length=1, max_length=300, pattern=r"^[A-Za-z0-9_-]+$")] | None = None
+    refine: Refinement | None = Field(default=None, description="可选。在片名匹配的结果里再筛选；给出时（哪怕为空对象）附带 facets")
 
 
 class SearchItem(BaseModel):
@@ -246,11 +261,18 @@ class SearchItem(BaseModel):
     minutes: int | None = Field(default=None, description="仅电影")
 
 
+class Facets(BaseModel):
+    themes: list[str] = Field(description="片名匹配的全部作品有哪些主题，不受 refine 影响")
+    years: list[int] = Field(description="同上，年份由新到旧")
+    total: int = Field(description="符合 refine 的作品总数，不只这一页")
+
+
 class SearchResponse(BaseModel):
     search_id: str | None = Field(description="喜欢其中一部时要带上的凭据；没有结果时为 null")
     expires_in: int | None = Field(description="凭据的有效秒数")
     items: list[SearchItem] = Field(description="完全匹配在前，其次是开头匹配，再次是包含")
     next_cursor: str | None = Field(description="还有更多结果时用它取下一页")
+    facets: Facets | None = Field(default=None, description="仅在请求带 refine 时出现")
 
 
 class ExplanationRequest(BaseModel):
@@ -271,10 +293,28 @@ class EvidenceField(BaseModel):
     values: list[str | int] = Field(description="可以展示的内容；只知道有共同点而没有可展示的内容时为空")
 
 
+class Comparison(BaseModel):
+    pick_only: list[str] = Field(description="只有推荐的这部才有的类型")
+    liked_only: list[str] = Field(description="只有喜欢的那部才有的类型")
+    minutes_delta: int | None = Field(description="推荐的这部比那部长多少分钟，短则为负")
+
+
 class Reason(BaseModel):
     kind: Literal["preference", "filters", "exploration", "diversity"]
     reference: Reference | None = Field(description="仅 preference：用户喜欢的那一部。没有可展示的片名时为 null")
     evidence: list[EvidenceField]
+    comparison: Comparison | None = Field(default=None, description="仅在 include=comparison 且是电影时出现。只作对照，没有参与排序")
+
+
+class Viewing(BaseModel):
+    text: str
+    source: Literal["model", "template"] = Field(description="剧情一律引用简介原文；model 表示后面的建议由模型措辞并通过了核对")
+
+
+class Prose(BaseModel):
+    ranking: str = Field(description="为什么在列表里。由模板按 reasons 写成，模型不参与")
+    viewing: Viewing | None = Field(description="观影建议。来自作品资料，没有参与排序，界面上要与 ranking 分开展示")
+    version: str = Field(description="措辞与提示词的版本")
 
 
 class ExplanationResponse(BaseModel):
@@ -282,6 +322,7 @@ class ExplanationResponse(BaseModel):
     item_key: str
     category: Literal["preference", "exploration", "filters", "none"] = Field(description="最主要的一类；none 表示依据不足")
     reasons: list[Reason]
+    prose: Prose | None = Field(default=None, description="仅在 include=prose 时出现。用模型措辞时可能要几秒，适合用户点开时再请求")
 
 
 class ErrorBody(BaseModel):

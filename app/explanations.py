@@ -13,7 +13,7 @@ from app.schemas import LIMIT_FIELD
 from app.session import SessionState, Signals, Snapshot
 
 if TYPE_CHECKING:
-    from app.catalog.serving import PostgresCatalog
+    from app.catalog.serving import Known, PostgresCatalog
     from app.personalization.engine import PersonalizedEngine
 
 # What somebody did counts before what they asked for, and both before what we thought of ourselves.
@@ -26,8 +26,11 @@ class Explainer:
     def __init__(self, catalog: PostgresCatalog | None = None, personal: PersonalizedEngine | None = None) -> None:
         self._catalog, self._personal = catalog, personal
 
-    def explain(self, state: SessionState, item_key: str) -> dict[str, Any]:
-        """`item_key` has to be on the current list. Raises ItemUnavailable if it cannot be shown any more."""
+    def explain(self, state: SessionState, item_key: str, *, compare: bool = False) -> dict[str, Any]:
+        """`item_key` has to be on the current list. Raises ItemUnavailable if it cannot be shown any more.
+
+        `compare` sets a film next to the liked one of a reason. That is no evidence, and it had no part in the ranking.
+        """
         shown, signals = state.current, Signals.of(state.active)
         reasons: list[dict[str, Any]] = []
         if self._catalog and shown.identity.catalog_revision is not None:
@@ -37,6 +40,8 @@ class Explainer:
                 raise ItemUnavailable()
             if self._personal:
                 reasons += self._personal.reasons(shown, item_key, signals, known)
+                if compare:
+                    reasons = [one | {"comparison": found} if (found := _compared(one, item_key, known)) else one for one in reasons]
         reasons += _asked_for(shown, item_key)
         kinds = {reason["kind"] for reason in reasons}
         return {"snapshot_id": shown.snapshot_id, "item_key": item_key,
@@ -46,6 +51,17 @@ class Explainer:
 def reason(kind: str, *evidence: tuple[str, Any], reference: dict[str, str] | None = None) -> dict[str, Any]:
     return {"kind": kind, "reference": reference,
             "evidence": [{"field": field, "values": list(values)} for field, values in evidence]}
+
+
+def _compared(one: dict[str, Any], item_key: str, known: Known) -> dict[str, Any] | None:
+    liked = one["reference"] and one["reference"]["item_key"]
+    if one["kind"] != "preference" or not liked or known.shown.get(liked) is None:
+        return None
+    pick, other = known.records.get(item_key), known.records.get(liked)
+    if not pick or not other or not pick.domain == other.domain == "movie":
+        return None
+    return {"pick_only": sorted({*pick.genres} - {*other.genres}), "liked_only": sorted({*other.genres} - {*pick.genres}),
+            "minutes_delta": pick.minutes - other.minutes if pick.minutes and other.minutes else None}
 
 
 def _asked_for(shown: Snapshot, item_key: str) -> list[dict[str, Any]]:

@@ -1,6 +1,6 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-25，分支 `feature/agent-backend`。
+更新于 2026-12-27，分支 `feature/agent-backend`。
 
 Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)和[首批 5,000 部](catalog-5000-plan.md#取数结果)。真实数据只在本机，没有提交到仓库，只在临时数据库里[演练过一次导入](#用真实的-5000-部演练)。[导入方案](wikidata-import-plan.md)已写好并演练过，正式导入尚未执行。
 
@@ -9,6 +9,62 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 **以上内容已于 2026-12-23 合并到 `main`（`4270ee5`）**，推荐模块的 Wikidata 转换程序、签核过的词表和前端的 13 个电影类型也都在里面。没有部署。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 5：对话助手
+
+2026-12-27，基线 `022991b`，远端 main 为 `a4171cb`。设计、接口提案、三种结果和限制都在 **[phase5-agent.md](phase5-agent.md)**，这里只记进度。
+
+`contracts/`、`backend/`、`ml/`、前端、部署设置、依赖和数据库结构都没有动，没有新迁移。没有推送、合并、部署，没有碰本机的数据库和真实的片目文件，**没有调用任何外部模型**。默认模式仍是 `rules`。
+
+### 完成了什么
+
+- **“复仇者联盟的最新电影是哪个”不再答非所问，默认的 `rules` 模式也一样。** 原因是所有模式都没有“提问”这种意图，只打开模型也不能解决。现在会说片库里有什么、哪些已上映哪些待上映，并说明不能代表全球最新。列表和偏好不变。
+- 新增 `agent` 模式：能确定的由规则直接处理，其余由模型从 10 个工具里选一个，后端核对后执行。模型不可用时退回规则。
+- 能回答作品资料、比较、推荐理由、按片名查找和“最新一部”，能听懂“它”“第二部”“刚才那部”。
+- 有版本的人格和提示词，中英文都有。剧情原文引用，模型只写观影建议，核对不过就用模板。
+- 没有结果时多给一条路：换到有结果的频道，或按上一部的类型去找。都先问再改。
+- `/search` 可在结果里筛选，`/explanations` 可附带对照和成文的理由。都是可选参数。
+- 分开记录模型、首字、工具和成本。
+- 审查了 `Prism-4.1.1` 试用补丁，吸收其中四项，没有直接套用，见[审查结果](phase5-agent.md#试用补丁的审查)。
+
+### 对话测试
+
+137 段多轮对话，三种方式分开报告，[完整表格和逐条说明](phase5-agent.md#测试结果)。**只有留出集的第一次运行能说明对新说法的表现。**
+
+| 留出集第一次运行 | 正确 | 只是反问 | 答错 | 改错 |
+|---|---|---|---|---|
+| 规则，199 轮 | 143 | 48 | 2 | 6 |
+| 真实的本机模型，194 轮 | 172 | 7 | 7 | 8 |
+
+模拟模型在全部对话上都正确，但那只证明模型周围的代码，不是模型的成绩。
+
+### 回归
+
+| 通过的测试 | 数量 |
+|---|---|
+| `tests/agent` | 2,731，跳过 2 |
+| `tests/api`，12 种存储、目录、个性化和解析设置各一遍 | 每遍 385 |
+| `tests/integration`，41 个文件，临时的 PostgreSQL 16 | 1,628 |
+| 换上 main 的 `backend/`、`ml/` 后的临时副本：`tests/agent` / `tests/api` | 2,733 / 385 |
+| 同一副本：`phase4 flow` 1 个进程，和评审附的 HTTP 测试 | 都通过 |
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/agent tests/api
+app\.venv\Scripts\python -B -m pytest -q tests/integration   # 需要 PRISM_TEST_DATABASE_URL
+python scripts/check_scope.py
+git diff --check
+```
+
+- 两项检查通过。Python 3.10 只检查了语法。`tests/ml` 需要 `numpy`，后端环境没有，没有运行；`ml/` 没有改动。
+- `tests/agent` 里的对话测试用的是模拟模型。真实模型要另外运行 `tests.agent.converse real`，不在回归里。
+- **推荐延迟**：改动前后各 5 轮，P95 的中位数是 178 和 180 毫秒，但改动后有一轮到了 349。数据库语句逐条相同，没有发现是代码造成的，[详情](phase5-agent.md#推荐延迟)。**仍要在 Linux 上重测。**
+
+### 需要配合
+
+- **产品负责人**：是否开放 `agent`，是否批准 Gemini 和外部知识来源，见[需要决定的事](phase5-agent.md#需要决定的事)。
+- **契约负责人**：评审[接口提案](phase5-agent.md#接口提案)。
+- **推荐模块**：[更丰富的资料字段](phase5-agent.md#希望推荐模块提供的证据)，没有它们就写不出节奏、氛围和人物关系。
+- **前端**：对话返回 `catalog_search` 时可直接打开搜索；`prose` 的两段要分开展示。
 
 ## Phase 4 第三轮评审：性能专项排查
 
@@ -897,7 +953,7 @@ python scripts\check_scope.py
 | `PRISM_CATALOG` | `bundled` | 设为 `postgres` 时使用审核过的数据库目录，要求引擎为 `domains`。组合见 [model-serving.md](model-serving.md#配置) |
 | `PRISM_STORAGE` | `memory` | 设为 `postgres` 时使用数据库，配置有误就拒绝启动 |
 | `PRISM_PERSONALIZATION` | `off` | 设为 `labels`、`labels_cold_start` 或 `semantic` 时，喜欢的作品影响排序。要求数据库目录，见 [personalization.md](personalization.md#开启) |
-| `PRISM_INTENT_MODE` | `rules` | 设为 `hybrid` 时，规则没有完全读懂的搜索再问本机的 Ollama。设为 `llm_first` 时模型先读每条消息，见 [llm-first.md](llm-first.md)。另有 `PRISM_INTENT_TIMEOUT_SECONDS` 和 `PRISM_INTENT_CONCURRENCY`，见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) |
+| `PRISM_INTENT_MODE` | `rules` | 设为 `agent` 时由模型选择工具，相关设置见 [phase5-agent.md](phase5-agent.md#启用)。设为 `hybrid` 时，规则没有完全读懂的搜索再问本机的 Ollama。设为 `llm_first` 时模型先读每条消息，见 [llm-first.md](llm-first.md)。另有 `PRISM_INTENT_TIMEOUT_SECONDS` 和 `PRISM_INTENT_CONCURRENCY`，见 [hybrid-intents.md](hybrid-intents.md#启用和关闭) |
 | `PRISM_EMBEDDING_MODEL`、`PRISM_EMBEDDING_VERSION`、`PRISM_EMBEDDING_DIMENSION` | 无 | 上一项为 `semantic` 时必填，指明使用哪一套向量 |
 | `PRISM_DATABASE_URL` | 无 | 存储或目录为 `postgres` 时必填。含密码，不要写入代码或日志 |
 | `PRISM_SKIP_TTL_HOURS` | `24` | 跳过后隐藏多少小时，1 至 8760 的整数，其他值拒绝启动 |
@@ -1123,5 +1179,5 @@ HTTP 路由 main.py
 3. 评审曝光上报提案。接受后由后端实现接口，前端接入上报。
 4. 第一批来源已定为 Wikidata，不需要联网的[第 1、2 步](movie-catalog-integration.md#六phase-24-的步骤)已完成，转换程序的[输入与输出](wikidata-adapter-handoff.md)和[取数命令](wikidata-acquisition.md)也已完成。推荐模块的转换程序也已完成，并已合并。500 部试运行也已完成。推荐模块已分析完试运行的数据，[首批 5,000 部](catalog-5000-plan.md#取数结果)也已取完并通过验收。类型词表已签核，Wikidata 的 `store` 和 `display` 已批准。接下来先定下导入方案里[还没有解决的几项](wikidata-import-plan.md#一开始之前)，再执行导入。待复核的 141 部继续隔离。同时评审[元数据契约和其余待决定的事](movie-catalog-integration.md#待决定)。
 5. 推荐模块读取导出的文本，用选定的模型生成向量，再导入并测量检索质量，同时评估个性化的权重，并判断[结构化排序的几处异常](structured-ranking.md#发现的异常)。新的排序方法按[排序策略的接口](ranking-strategies.md#接口)接入，用[同一条命令](ranking-strategies.md#比较新旧策略)与现有的策略比较。
-6. 决定 `llm_first` 是否只作为可选开关给少数人试用，并准备一批没有参与过开发的新说法再评测。[现有 100 条](llm-first.md#结果2026-12-24)已经用作多轮回归。Gemini 仍未批准，不接入。
+6. 决定是否把 `agent` 给少数人试用，见[需要决定的事](phase5-agent.md#需要决定的事)。它包含 `llm_first` 的能力，两者不必都开放。再次评测要用新的说法，[冻结的 100 条](llm-first.md#结果2026-12-24)和 [Phase 5 的对话](phase5-agent.md#测试结果)都已用作回归。Gemini 仍未批准，不接入。
 7. 公开部署前加上限流和过期数据清理。

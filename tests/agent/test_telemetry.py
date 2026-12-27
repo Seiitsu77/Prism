@@ -22,7 +22,7 @@ def lines(caplog):
     def read():
         found = [json.loads(r.getMessage()) for r in caplog.records if r.name == "prism.metrics"]
         caplog.clear()
-        return found
+        return [line for line in found if line["event"] != "tool_call"]  # test_agent_metrics.py is for those.
     return read
 
 

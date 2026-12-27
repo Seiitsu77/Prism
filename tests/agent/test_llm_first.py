@@ -468,8 +468,8 @@ def test_the_log_tells_the_proposal_from_the_result(caplog):
 
 
 def test_it_has_to_be_chosen():
-    assert type(make_parser(Settings())) is RuleIntentParser
-    chosen = make_parser(Settings(intent_mode="llm_first", intent_timeout=3))
+    assert type(make_parser(Settings()).parser) is RuleIntentParser
+    chosen = make_parser(Settings(intent_mode="llm_first", intent_timeout=3)).parser
     assert type(chosen) is LlmFirstIntentParser and chosen._with_context and chosen._rules
     assert Settings.from_env({"PRISM_INTENT_MODE": "llm_first"}).intent_mode == "llm_first"
 

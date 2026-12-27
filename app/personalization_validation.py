@@ -465,9 +465,10 @@ def latency(trials: Sequence[Trial], samples: int) -> dict[str, dict[str, Any]]:
 
 
 def nothing_private(trial: Trial) -> bool:
-    """The log of this strategy names no film, no genre and no session."""
+    """The log of this strategy names no film, no genre and no session. Neither do the lines about conversations, which
+    do not say which strategy they belong to."""
     written = "\n".join(json.dumps(line, ensure_ascii=False) for line in trial.lines.found
-                        if strategy_of(line["config_revision"]) == trial.site.name)
+                        if "config_revision" not in line or strategy_of(line["config_revision"]) == trial.site.name)
     films = trial.world.films.values()
     words = {genre for media in films for genre in media.genres} | {
         f'"{name}"' for media in films for name in (media.title, *media.creators, *media.studios)}
