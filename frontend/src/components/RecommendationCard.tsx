@@ -113,6 +113,7 @@ export function RecommendationCard({
         isLiked ? 'is-liked' : ''
       } ${isChosen ? 'is-chosen' : ''}`}
       data-testid={`rec-card-${item.item_key}`}
+      data-item-key={item.item_key}
     >
       <button
         type="button"
@@ -170,10 +171,6 @@ export function RecommendationCard({
                 {primaryTitle}
               </h3>
             </button>
-
-            <p className="rec-item-key mono-num" data-testid="card-item-key">
-              {item.item_key}
-            </p>
 
             {originalTitle && (
               <div className="rec-original-title" title={originalTitle}>

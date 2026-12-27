@@ -33,10 +33,18 @@ describe('Prism App UI integration (mock mode)', () => {
     await user.click(sendBtn);
     expect(await screen.findByTestId('rec-card-anime:demo:2')).toBeInTheDocument();
     expect(screen.getByTestId('candidate-count')).toHaveTextContent('1');
-    expect(within(assistant).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
+    expect(
+      within(assistant)
+        .getAllByText((_, el) => el?.tagName === 'P' && el.textContent === '试试《纸上迷宫》。')
+        .length,
+    ).toBe(1);
+    expect(within(assistant).getByRole('button', { name: '《纸上迷宫》' })).toBeInTheDocument();
 
-    // Phase 4 policy: cards retain item_key subtly to distinguish homonymous titles.
-    expect(within(screen.getByTestId('rec-card-anime:demo:2')).getByTestId('card-item-key')).toHaveTextContent('anime:demo:2');
+    // Phase 5 policy: hide internal item_key from normal user UI (retain data attribute for DOM/testing).
+    const animeCard = screen.getByTestId('rec-card-anime:demo:2');
+    expect(animeCard).toHaveAttribute('data-item-key', 'anime:demo:2');
+    expect(within(animeCard).queryByTestId('card-item-key')).not.toBeInTheDocument();
+    expect(animeCard).not.toHaveTextContent('anime:demo:2');
 
     // Step 2: switch to movie via conversation
     await user.type(input, '换成电影，两小时以内');
@@ -47,7 +55,11 @@ describe('Prism App UI integration (mock mode)', () => {
     expect(screen.queryByTestId('episode-filter-label')).not.toBeInTheDocument();
     expect(screen.getByTestId('minute-filter-label')).toBeInTheDocument();
     // Persistent assistant preserves prior conversation
-    expect(within(assistant).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
+    expect(
+      within(assistant).getAllByText(
+        (_, el) => el?.tagName === 'P' && el.textContent === '试试《纸上迷宫》。',
+      ).length,
+    ).toBe(1);
     expect(within(assistant).getByText('找到两部电影。')).toBeInTheDocument();
 
     // Step 3: mark 2nd movie watched via conversation

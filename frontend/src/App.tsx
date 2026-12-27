@@ -44,6 +44,11 @@ import { filterThemesForDomain } from './constants/catalog';
 import { syntheticMockMetadataProvider } from './presentation/mediaMetadata';
 import { createId } from './utils/id';
 import { HeaderBar } from './components/HeaderBar';
+import {
+  SearchResultsView,
+  type SearchHitEntry,
+  type SearchViewFilters,
+} from './components/SearchResultsView';
 import type { SearchLikeOutcome } from './components/CatalogSearchBar';
 import { DashboardView, type RequestErrorSource } from './components/DashboardView';
 import { AssistantPanel, type ContextChangeHighlight, type RestoreDraftRequest } from './components/AssistantPanel';
@@ -271,9 +276,44 @@ export function App({
   const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
+  // Phase 5 dedicated full-page search view state (keeps discovery filters & scroll intact)
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchFilters, setSearchFilters] = useState<SearchViewFilters>({
+    genres: [],
+    year: null,
+    maxMinutes: null,
+  });
+  const [searchEntries, setSearchEntries] = useState<SearchHitEntry[]>([]);
+  const [searchTotalCount, setSearchTotalCount] = useState<number | null>(null);
+  const [searchFacets, setSearchFacets] = useState<{ genres: string[]; years: number[] }>({
+    genres: [],
+    years: [],
+  });
+  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
+  const [searchLoading, setSearchLoading] = useState<boolean>(false);
+  const [searchLoadingMore, setSearchLoadingMore] = useState<boolean>(false);
+  const [searchErrorState, setSearchErrorState] = useState<'none' | 'unavailable' | 'stale' | 'error'>('none');
+  const [searchErrorMessage, setSearchErrorMessage] = useState<string>('');
+  const [searchLikeNotice, setSearchLikeNotice] = useState<{
+    kind: 'expired' | 'unavailable' | 'stale' | 'retryable' | 'error';
+    message: string;
+    retryKey?: string;
+  } | null>(null);
+  const [searchSubmittingKey, setSearchSubmittingKey] = useState<string | null>(null);
+
   const lookupSeqRef = useRef<number>(0);
   const explanationSeqRef = useRef<number>(0);
   const explanationAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchPageAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef<number>(0);
+  const searchLikeInFlightRef = useRef<boolean>(false);
+  const pendingSearchLikesRef = useRef<
+    Map<string, { item: SearchResultItem; searchId: string; eventId: string; stateVersion: number }>
+  >(new Map());
+  const preSearchScrollRef = useRef<number>(0);
+  const wasSearchingRef = useRef<boolean>(false);
   const detailItemRef = useRef<Item | null>(null);
   detailItemRef.current = detailItem;
   const lastRecommendLimitRef = useRef<number | null>(null);
@@ -753,6 +793,9 @@ export function App({
       setErrorSource(null);
 
       const prevSession = sessionRef.current;
+      chatAbortRef.current?.abort();
+      const chatController = new AbortController();
+      chatAbortRef.current = chatController;
 
       if (!options?.skipUserBubble) {
         setMessages((prev) => [
@@ -769,7 +812,8 @@ export function App({
       }
 
       try {
-        const result = await client.chat(payload);
+        const result = await client.chat(payload, { signal: chatController.signal });
+        if (chatController.signal.aborted) return;
         setPendingRetry(null);
 
         if (result.staleIgnored) {
@@ -862,6 +906,7 @@ export function App({
             event_id: data.event_id,
             wasUndoable: isUndoableChatEvent,
             listChanged,
+            items: listChanged && data.items.length > 0 ? data.items : undefined,
           },
         ]);
 
@@ -870,6 +915,23 @@ export function App({
           showToast(data.reply, isUndoableChatEvent ? data.event_id : undefined);
         }
       } catch (err) {
+        if (
+          chatController.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: createId(),
+              role: 'system',
+              text: locale === 'en' ? 'Generation stopped.' : '已停止本次生成。',
+              timestamp: formatTime(),
+              domain: payload.domain,
+              status: 'stopped',
+            },
+          ]);
+          return;
+        }
         const apiErr =
           err instanceof PrismApiError
             ? err
@@ -905,13 +967,23 @@ export function App({
           },
         ]);
       } finally {
+        if (chatAbortRef.current === chatController) {
+          chatAbortRef.current = null;
+        }
         chatInFlightRef.current = false;
         setChatPending(false);
         syncDevFaultState();
       }
     },
-    [applySessionState, client, recordFeedbackEvent, showToast, syncDevFaultState, t.errors.failedGeneric, t.toasts.conflictChatMsg, t.toasts.staleChatMsg],
+    [applySessionState, client, locale, recordFeedbackEvent, showToast, syncDevFaultState, t.errors.failedGeneric, t.toasts.conflictChatMsg, t.toasts.staleChatMsg],
   );
+
+  const handleStopChat = useCallback(() => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    chatInFlightRef.current = false;
+    setChatPending(false);
+  }, []);
 
   const handleSendMessage = useCallback(
     (message: string) => {
@@ -1703,6 +1775,302 @@ export function App({
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
+  const searchActive = searchQuery.trim().length > 0;
+
+  // Preserve pre-search scroll position and restore on exit without altering discovery filters.
+  useEffect(() => {
+    if (searchActive && !wasSearchingRef.current) {
+      preSearchScrollRef.current = mainScrollRef.current?.scrollTop ?? 0;
+      if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+      wasSearchingRef.current = true;
+    } else if (!searchActive && wasSearchingRef.current) {
+      wasSearchingRef.current = false;
+      const restoreTop = preSearchScrollRef.current;
+      window.requestAnimationFrame(() => {
+        if (mainScrollRef.current) mainScrollRef.current.scrollTop = restoreTop;
+      });
+    }
+  }, [searchActive]);
+
+  // Debounced full-page search with AbortController & monotonic sequence drop.
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      searchAbortRef.current?.abort();
+      searchPageAbortRef.current?.abort();
+      searchSeqRef.current += 1;
+      setSearchLoading(false);
+      setSearchLoadingMore(false);
+      setSearchEntries([]);
+      setSearchTotalCount(null);
+      setSearchNextCursor(null);
+      setSearchErrorState('none');
+      setSearchErrorMessage('');
+      setSearchLikeNotice(null);
+      return;
+    }
+
+    const mySeq = (searchSeqRef.current += 1);
+    searchAbortRef.current?.abort();
+    searchPageAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    setSearchLoading(true);
+    setSearchLoadingMore(false);
+    setSearchErrorState('none');
+    setSearchErrorMessage('');
+    setSearchLikeNotice(null);
+
+    const timer = window.setTimeout(() => {
+      void client
+        .search(
+          {
+            query: trimmed,
+            domain: activeDomain,
+            locale,
+            limit: 10,
+            cursor: null,
+            ...(client.mode === 'mock'
+              ? {
+                  filters: {
+                    genres: searchFilters.genres,
+                    year: searchFilters.year,
+                    max_minutes: searchFilters.maxMinutes,
+                  },
+                }
+              : {}),
+          },
+          { signal: controller.signal },
+        )
+        .then((res) => {
+          if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+          const sid = res.search_id;
+          const expiresAt =
+            res.expires_in != null && Number.isFinite(res.expires_in)
+              ? Date.now() + res.expires_in * 1000
+              : null;
+          setSearchEntries(
+            sid && res.items.length > 0
+              ? res.items.map((item) => ({ item, searchId: sid, expiresAt }))
+              : [],
+          );
+          setSearchTotalCount(res.total_count ?? null);
+          if (res.facets) setSearchFacets(res.facets);
+          setSearchNextCursor(res.next_cursor ?? null);
+          setSearchLoading(false);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+          if (err instanceof PrismApiError) {
+            if (err.status === 404 || err.status === 405 || err.status === 501) {
+              setSearchErrorState('unavailable');
+              setSearchErrorMessage(t.search.unavailableBackend);
+            } else if (err.status === 409 || err.code === 'STALE_STATE') {
+              setSearchErrorState('stale');
+              setSearchErrorMessage(t.search.staleNotice);
+            } else {
+              setSearchErrorState('error');
+              setSearchErrorMessage(err.message || t.search.errorGeneric);
+            }
+          } else {
+            setSearchErrorState('error');
+            setSearchErrorMessage(t.search.errorGeneric);
+          }
+          setSearchEntries([]);
+          setSearchTotalCount(null);
+          setSearchNextCursor(null);
+          setSearchLoading(false);
+        });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    activeDomain,
+    client,
+    locale,
+    searchFilters,
+    searchQuery,
+    t.search.errorGeneric,
+    t.search.staleNotice,
+    t.search.unavailableBackend,
+  ]);
+
+  const handleSearchLoadMore = useCallback(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed || !searchNextCursor || searchLoadingMore || searchLoading) return;
+    const mySeq = searchSeqRef.current;
+    searchPageAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchPageAbortRef.current = controller;
+    setSearchLoadingMore(true);
+
+    void client
+      .search(
+        {
+          query: trimmed,
+          domain: activeDomain,
+          locale,
+          limit: 10,
+          cursor: searchNextCursor,
+          ...(client.mode === 'mock'
+            ? {
+                filters: {
+                  genres: searchFilters.genres,
+                  year: searchFilters.year,
+                  max_minutes: searchFilters.maxMinutes,
+                },
+              }
+            : {}),
+        },
+        { signal: controller.signal },
+      )
+      .then((res) => {
+        if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+        const sid = res.search_id;
+        const expiresAt =
+          res.expires_in != null && Number.isFinite(res.expires_in)
+            ? Date.now() + res.expires_in * 1000
+            : null;
+        if (sid && res.items.length > 0) {
+          setSearchEntries((prev) => {
+            const seen = new Set(prev.map((e) => e.item.item_key));
+            const next = [...prev];
+            for (const item of res.items) {
+              if (!seen.has(item.item_key)) {
+                next.push({ item, searchId: sid, expiresAt });
+                seen.add(item.item_key);
+              }
+            }
+            return next;
+          });
+        }
+        setSearchNextCursor(res.next_cursor ?? null);
+        setSearchLoadingMore(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+        setSearchLoadingMore(false);
+        setSearchLikeNotice({
+          kind: 'error',
+          message: err instanceof PrismApiError ? err.message : t.search.errorGeneric,
+        });
+      });
+  }, [activeDomain, client, locale, searchFilters, searchLoading, searchLoadingMore, searchNextCursor, searchQuery, t.search.errorGeneric]);
+
+  const handleClearSearch = useCallback(() => {
+    searchAbortRef.current?.abort();
+    searchPageAbortRef.current?.abort();
+    searchSeqRef.current += 1;
+    setSearchQuery('');
+    setSearchFilters({ genres: [], year: null, maxMinutes: null });
+    setSearchLikeNotice(null);
+  }, []);
+
+  const executeSearchViewLike = useCallback(
+    async (
+      entry: SearchHitEntry,
+      retryOverride?: { item: SearchResultItem; searchId: string; eventId: string; stateVersion: number },
+    ) => {
+      if (searchLikeInFlightRef.current || loading) return;
+      if (entry.expiresAt !== null && Date.now() >= entry.expiresAt) {
+        setSearchLikeNotice({ kind: 'expired', message: t.search.expiredNotice });
+        return;
+      }
+      const attemptKey = `${entry.searchId}:${entry.item.item_key}`;
+      const attempt =
+        retryOverride ??
+        pendingSearchLikesRef.current.get(attemptKey) ?? {
+          item: entry.item,
+          searchId: entry.searchId,
+          eventId: createId(),
+          stateVersion: sessionRef.current.state_version,
+        };
+      pendingSearchLikesRef.current.set(attemptKey, attempt);
+      searchLikeInFlightRef.current = true;
+      setSearchSubmittingKey(entry.item.item_key);
+      setSearchLikeNotice(null);
+
+      try {
+        const outcome = await handleSearchLike(attempt);
+        if (outcome.status === 'ok') {
+          pendingSearchLikesRef.current.delete(attemptKey);
+          setSearchLikeNotice(null);
+        } else if (outcome.status === 'retryable') {
+          setSearchLikeNotice({
+            kind: 'retryable',
+            message: outcome.message || t.errors.unavailableFeedback,
+            retryKey: attemptKey,
+          });
+        } else if (outcome.status === 'stale') {
+          pendingSearchLikesRef.current.delete(attemptKey);
+          setSearchLikeNotice({
+            kind: 'stale',
+            message: outcome.message || t.search.staleNotice,
+          });
+        } else if (outcome.status === 'search_not_found') {
+          pendingSearchLikesRef.current.delete(attemptKey);
+          setSearchLikeNotice({
+            kind: 'expired',
+            message: outcome.message || t.search.expiredNotice,
+          });
+        } else if (outcome.status === 'item_unavailable') {
+          pendingSearchLikesRef.current.delete(attemptKey);
+          setSearchLikeNotice({
+            kind: 'unavailable',
+            message: outcome.message || t.search.itemUnavailableNotice,
+          });
+        } else {
+          pendingSearchLikesRef.current.delete(attemptKey);
+          setSearchLikeNotice({
+            kind: 'error',
+            message: outcome.message || t.errors.failedFeedback,
+          });
+        }
+      } finally {
+        searchLikeInFlightRef.current = false;
+        setSearchSubmittingKey(null);
+      }
+    },
+    [
+      handleSearchLike,
+      loading,
+      t.errors.failedFeedback,
+      t.errors.unavailableFeedback,
+      t.search.expiredNotice,
+      t.search.itemUnavailableNotice,
+      t.search.staleNotice,
+    ],
+  );
+
+  const handleAssistantTitleClick = useCallback(
+    (title: string) => {
+      const normalized = title.trim();
+      if (!normalized) return;
+      const hitCurrent = sessionRef.current.items.find(
+        (it) => it.title === normalized || displayEntries[it.item_key]?.title_zh_cn === normalized || displayEntries[it.item_key]?.title_en === normalized,
+      );
+      if (hitCurrent) {
+        openItemDetail(hitCurrent);
+        return;
+      }
+      const hitObserved = Object.values(observedItemsRef.current).find(
+        (o) => o.item.title === normalized,
+      );
+      if (hitObserved) {
+        openItemDetail(hitObserved.item);
+        return;
+      }
+      // Fall back to opening full-page search for the clicked title
+      setSearchFilters({ genres: [], year: null, maxMinutes: null });
+      setSearchQuery(normalized);
+    },
+    [displayEntries, openItemDetail],
+  );
+
   const isFreshSession =
     session.state_version === 0 &&
     session.items.length === 0 &&
@@ -1724,10 +2092,16 @@ export function App({
       </div>
 
       <HeaderBar
-        client={client}
         domain={activeDomain}
         session={session}
-        likedKeys={likedKeys}
+        searchQuery={searchQuery}
+        onSearchQueryChange={(next) => {
+          setSearchQuery(next);
+          if (!next.trim()) {
+            setSearchFilters({ genres: [], year: null, maxMinutes: null });
+          }
+        }}
+        onClearSearch={handleClearSearch}
         showDevTools={devToolsEnabled}
         showRecommendationLab={labEnabled}
         labOpen={labOpen}
@@ -1737,9 +2111,10 @@ export function App({
         libraryCount={libraryCount}
         libraryOpen={libraryOpen}
         canDuplicateTest={hasLastFeedback}
-        onDomainSwitch={handleDomainSwitch}
-        onSearchLike={handleSearchLike}
-        onOpenSearchDetail={handleOpenSearchDetail}
+        onDomainSwitch={(next) => {
+          if (searchActive) handleClearSearch();
+          handleDomainSwitch(next);
+        }}
         onToggleAssistant={() => setAssistantOpen((prev) => !prev)}
         onToggleLab={() => {
           setDetailItem(null);
@@ -1789,6 +2164,49 @@ export function App({
           data-testid="dashboard-scroll-container"
           onScroll={handleMainScroll}
         >
+          {searchActive ? (
+            <div className="prism-main-inner">
+              <SearchResultsView
+                query={searchQuery.trim()}
+                domain={activeDomain}
+                isMockMode={client.mode === 'mock'}
+                loading={searchLoading}
+                loadingMore={searchLoadingMore}
+                entries={searchEntries}
+                totalCount={searchTotalCount}
+                availableGenres={searchFacets.genres}
+                availableYears={searchFacets.years}
+                filters={searchFilters}
+                nextCursor={searchNextCursor}
+                errorState={searchErrorState}
+                errorMessage={searchErrorMessage}
+                likeNotice={searchLikeNotice}
+                likedKeys={likedKeys}
+                activeEvents={serverFeedback?.active_events ?? []}
+                submittingKey={searchSubmittingKey}
+                busy={loading}
+                onUpdateFilters={setSearchFilters}
+                onLoadMore={handleSearchLoadMore}
+                onSearchLike={(entry) => executeSearchViewLike(entry)}
+                onRetryLike={(retryKey) => {
+                  const attempt = pendingSearchLikesRef.current.get(retryKey);
+                  if (!attempt) return;
+                  const hit = searchEntries.find(
+                    (e) =>
+                      e.searchId === attempt.searchId &&
+                      e.item.item_key === attempt.item.item_key,
+                  );
+                  if (hit) {
+                    void executeSearchViewLike(hit, attempt);
+                  }
+                }}
+                onUndoLike={handleUndoEvent}
+                onOpenDetail={handleOpenSearchDetail}
+                onBack={handleClearSearch}
+                onRefreshSession={() => void refreshSession()}
+              />
+            </div>
+          ) : (
           <DashboardView
             session={session}
             loading={loading}
@@ -1848,6 +2266,7 @@ export function App({
               setMobileDrawerOpen(true);
             }}
           />
+          )}
         </main>
 
         <div
@@ -1867,8 +2286,11 @@ export function App({
             activeEventIds={activeEventIds}
             mobileOpen={mobileDrawerOpen}
             onSendMessage={handleSendMessage}
+            onStopChat={handleStopChat}
             onRetryChat={(req) => void executeChat(req, { skipUserBubble: true })}
             onUndoEvent={handleUndoEvent}
+            onOpenItem={(item) => openItemDetail(item)}
+            onTitleClick={handleAssistantTitleClick}
             onCloseMobile={() => {
               setMobileDrawerOpen(false);
               setAssistantOpen(false);

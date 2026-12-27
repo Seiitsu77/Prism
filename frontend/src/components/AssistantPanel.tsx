@@ -3,12 +3,14 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Square,
   Undo2,
   X,
 } from 'lucide-react';
-import type { ChatRequest, ChatTranscriptEntry, SessionState } from '../types/contract';
+import type { ChatRequest, ChatTranscriptEntry, Item, SessionState } from '../types/contract';
 import { useI18n } from '../i18n/I18nContext';
-import { translateTheme } from '../i18n/messages';
+import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
+import { SafeMessageContent } from './SafeMessageContent';
 import { VoiceInputControl, type VoiceInteractionState } from './VoiceInputControl';
 
 export interface ContextChangeHighlight {
@@ -48,8 +50,11 @@ interface AssistantPanelProps {
   onVoiceCancel?: () => void;
   onVoiceRetry?: () => void;
   onSendMessage: (message: string) => void;
+  onStopChat?: () => void;
   onRetryChat: (request: ChatRequest) => void;
   onUndoEvent: (eventId: string) => void;
+  onOpenItem?: (item: Item) => void;
+  onTitleClick?: (title: string) => void;
   onCloseMobile: () => void;
 }
 
@@ -77,8 +82,11 @@ export function AssistantPanel({
   onVoiceCancel,
   onVoiceRetry,
   onSendMessage,
+  onStopChat,
   onRetryChat,
   onUndoEvent,
+  onOpenItem,
+  onTitleClick,
   onCloseMobile,
 }: AssistantPanelProps) {
   const { locale, t } = useI18n();
@@ -260,7 +268,41 @@ export function AssistantPanel({
 
           return (
             <div key={msg.id} className={`msg-row msg-row--${msg.role}`}>
-              <div className="msg-bubble">{renderedText}</div>
+              <div className="msg-bubble">
+                <SafeMessageContent
+                  text={renderedText}
+                  onTitleClick={onTitleClick}
+                />
+              </div>
+              {msg.role === 'assistant' && msg.items && msg.items.length > 0 && (
+                <div className="msg-inline-cards" data-testid="assistant-inline-cards">
+                  {msg.items.slice(0, 3).map((recItem) => {
+                    const isRecAnime = recItem.item_key.startsWith('anime:');
+                    return (
+                      <button
+                        key={recItem.item_key}
+                        type="button"
+                        className="msg-rec-card"
+                        data-testid={`assistant-card-${recItem.item_key}`}
+                        onClick={() =>
+                          onOpenItem
+                            ? onOpenItem(recItem)
+                            : onTitleClick?.(recItem.title)
+                        }
+                      >
+                        <span className="msg-rec-card-title">{recItem.title}</span>
+                        <span className="msg-rec-card-meta mono-num">
+                          {isRecAnime && recItem.episodes != null
+                            ? formatEpisodes(recItem.episodes, locale)
+                            : !isRecAnime && recItem.minutes != null
+                              ? formatMinutes(recItem.minutes, locale)
+                              : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="msg-meta">
                 <span className="mono-num">{msg.timestamp}</span>
                 {syncedList && (
@@ -311,6 +353,17 @@ export function AssistantPanel({
               <span>
                 {waitPhase === 2 ? t.assistant.progressLong : t.assistant.progressShort}
               </span>
+              {onStopChat && (
+                <button
+                  type="button"
+                  className="assistant-stop-btn"
+                  data-testid="assistant-stop-btn"
+                  onClick={onStopChat}
+                >
+                  <Square size={9} fill="currentColor" aria-hidden="true" />
+                  <span>{locale === 'en' ? 'Stop' : '停止'}</span>
+                </button>
+              )}
             </div>
           </div>
         )}

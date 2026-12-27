@@ -893,12 +893,12 @@ export class PrismMockServer {
     await this.applyLatencyAndFault();
     const q = (request.query ?? '').trim().toLowerCase();
     if (!q) {
-      return { search_id: null, expires_in: null, items: [], next_cursor: null };
+      return { search_id: null, expires_in: null, items: [], next_cursor: null, total_count: 0, facets: { genres: [], years: [] } };
     }
     const limit = Math.min(Math.max(1, request.limit ?? 10), 20);
     const offset = request.cursor ? Number.parseInt(request.cursor, 10) || 0 : 0;
 
-    const scored: Array<{ entry: MockSearchEntry; rank: number; displayTitle: string }> = [];
+    const baseMatches: Array<{ entry: MockSearchEntry; rank: number; displayTitle: string }> = [];
     for (const entry of SYNTHETIC_SEARCH_ENTRIES) {
       if (entry.domain !== request.domain) continue;
       const zh = (entry.title_zh_cn ?? '').trim();
@@ -911,22 +911,60 @@ export class PrismMockServer {
       else if (zhLower.startsWith(q) || enLower.startsWith(q)) rank = 1;
       else if (zhLower.includes(q) || enLower.includes(q)) rank = 2;
       if (rank < 99) {
-        scored.push({ entry, rank, displayTitle: localized });
+        baseMatches.push({ entry, rank, displayTitle: localized });
       }
     }
 
-    scored.sort((a, b) => {
+    // Build facets from the FULL matched set before applying filters/pagination.
+    const facetGenres = Array.from(
+      new Set(baseMatches.flatMap((m) => m.entry.genres ?? [])),
+    );
+    const facetYears = Array.from(
+      new Set(
+        baseMatches
+          .map((m) => m.entry.release_year)
+          .filter((y): y is number => typeof y === 'number'),
+      ),
+    ).sort((a, b) => b - a);
+
+    // Apply optional filters against the FULL matched set BEFORE pagination.
+    const filters = request.filters;
+    const filtered = baseMatches.filter(({ entry }) => {
+      if (filters?.genres && filters.genres.length > 0) {
+        const entryGenres = entry.genres ?? [];
+        if (!filters.genres.some((g) => entryGenres.includes(g))) return false;
+      }
+      if (filters?.year != null && entry.release_year !== filters.year) {
+        return false;
+      }
+      if (filters?.max_minutes != null && (entry.minutes == null || entry.minutes > filters.max_minutes)) {
+        return false;
+      }
+      if (filters?.max_episodes != null && (entry.episodes == null || entry.episodes > filters.max_episodes)) {
+        return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
       if (a.rank !== b.rank) return a.rank - b.rank;
       return a.entry.item_key.localeCompare(b.entry.item_key);
     });
 
-    const sliced = scored.slice(offset, offset + limit);
+    const sliced = filtered.slice(offset, offset + limit);
     if (sliced.length === 0) {
-      return { search_id: null, expires_in: null, items: [], next_cursor: null };
+      return {
+        search_id: null,
+        expires_in: null,
+        items: [],
+        next_cursor: null,
+        total_count: filtered.length,
+        facets: { genres: facetGenres, years: facetYears },
+      };
     }
 
     const nextOffset = offset + sliced.length;
-    const nextCursor = nextOffset < scored.length ? String(nextOffset) : null;
+    const nextCursor = nextOffset < filtered.length ? String(nextOffset) : null;
 
     this.state.search_seq = (this.state.search_seq ?? 0) + 1;
     const searchId = `srch-${this.state.search_seq}`;
@@ -943,6 +981,8 @@ export class PrismMockServer {
     return {
       search_id: searchId,
       expires_in: SEARCH_RESULT_TTL_SECONDS,
+      total_count: filtered.length,
+      facets: { genres: facetGenres, years: facetYears },
       items: sliced.map(({ entry, displayTitle }) => ({
         item_key: entry.item_key,
         title: displayTitle,

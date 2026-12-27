@@ -6,9 +6,9 @@ interface PrismLogoProps {
 }
 
 export function PrismLogo({ domain, size = 24 }: PrismLogoProps) {
-  const c1 = domain === 'anime' ? '#38bdf8' : '#fde68a';
-  const c2 = domain === 'anime' ? '#a78bfa' : '#f59e0b';
-  const c3 = domain === 'anime' ? '#f472b6' : '#818cf8';
+  const c1 = domain === 'anime' ? '#31e5ff' : '#6dfaff';
+  const c2 = domain === 'anime' ? '#ffc2ee' : '#0088af';
+  const c3 = domain === 'anime' ? '#31e5ff' : '#0088af';
   const gradId = `prism-logo-grad-${domain}`;
 
   return (

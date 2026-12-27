@@ -184,13 +184,13 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
       </I18nProvider>,
     );
 
-    // Wait for bilingual lookup to enrich cards in place
+    // Phase 5 policy: confirmed-untitled ("片名待补" / "Title unavailable") cards are hidden.
     expect(await screen.findByRole('heading', { name: '回声之城' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Harbor in June' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '夜班列车' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '片名待补' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '片名待补' })).not.toBeInTheDocument();
 
-    // Verify item order preserved exactly
+    // Verify item order preserved exactly among displayable titles
     const headingsZh = screen
       .getByTestId('cards-grid-movie')
       .querySelectorAll('.rec-title');
@@ -198,7 +198,6 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
       '回声之城',
       'Harbor in June',
       '夜班列车',
-      '片名待补',
     ]);
 
     // Send a Chinese user chat message before switching language
@@ -226,7 +225,7 @@ describe('Phase 2.6B — Global i18n, Bilingual Movie Titles & 2:3 Poster Cards'
     expect(screen.getByRole('heading', { name: 'City of Echoes' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Harbor in June' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '夜班列车' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Title unavailable' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Title unavailable' })).not.toBeInTheDocument();
     await waitFor(() => expect(recommendBodies.length).toBe(callsBeforeSwitch.recommend + 1));
     expect(recommendBodies[recommendBodies.length - 1].locale).toBe('en');
     expect(chatCalls).toBe(callsBeforeSwitch.chat);

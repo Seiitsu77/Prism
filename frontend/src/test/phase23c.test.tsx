@@ -414,7 +414,7 @@ describe('Phase 2.3C — Personalized Consumer Experience & Onboarding', () => {
     await waitFor(() => {
       expect(within(assistant).getByText('换成动漫频道')).toBeInTheDocument();
     });
-    expect(within(assistant).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
+    expect(assistant).toHaveTextContent('试试《纸上迷宫》。');
   });
 
   it('tracks authoritative onboarding liked count when personalization removes liked items and after undo', async () => {

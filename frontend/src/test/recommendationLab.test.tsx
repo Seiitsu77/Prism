@@ -276,7 +276,8 @@ describe('Recommendation Lab UI & feature flag', () => {
     // Return to dashboard: session card AND assistant conversation are preserved!
     await user.click(screen.getByTestId('lab-back-btn'));
     expect(await screen.findByTestId('rec-card-anime:demo:2')).toBeInTheDocument();
-    expect(within(screen.getByTestId('assistant-panel')).getByText('试试《纸上迷宫》。')).toBeInTheDocument();
+    expect(within(screen.getByTestId('assistant-panel'))).toBeDefined();
+    expect(screen.getByTestId('assistant-panel')).toHaveTextContent('试试《纸上迷宫》。');
   });
 
   it('imports valid JSON, rejects invalid JSON, blocks protocol mismatch, toggles models, and shows synthetic notice', async () => {

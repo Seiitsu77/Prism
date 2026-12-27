@@ -22,17 +22,16 @@ import {
   type DisplayItem,
 } from '../presentation/bilingualTitles';
 import {
-  buildGroundedExplanations,
   resolveDisplayTitles,
   resolveRuntimeMinutes,
   uniqueTags,
 } from '../presentation/mediaMetadata';
-import { formatExplanationResponse } from '../presentation/explanationFormatter';
 import { useI18n } from '../i18n/I18nContext';
 import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ItemArtwork } from './ItemArtwork';
 import { MetadataAttribution } from './MetadataAttribution';
+import { WhyThisPanel } from './WhyThisPanel';
 
 interface ItemDetailDrawerProps {
   item: Item | null;
@@ -147,12 +146,11 @@ export function ItemDetailDrawer({
   const runtimeMinutes = resolveRuntimeMinutes(item, metadata);
   const genres = uniqueTags(metadata?.genres);
   const themes = uniqueTags(metadata?.themes);
-  const explanations = buildGroundedExplanations(item, { ...filters, domain }, metadata, locale);
-  const formattedServerExplanation =
+  const validExplanation =
     explanationData &&
     explanationData.item_key === item.item_key &&
     explanationData.snapshot_id === snapshotId
-      ? formatExplanationResponse(explanationData, locale)
+      ? explanationData
       : null;
 
   return (
@@ -172,6 +170,7 @@ export function ItemDetailDrawer({
         tabIndex={-1}
         data-testid="item-detail-drawer"
         data-domain={domain}
+        data-item-key={item.item_key}
       >
         <div className="drawer-header">
           <div className="drawer-header-meta">
@@ -241,9 +240,6 @@ export function ItemDetailDrawer({
               {originalTitle && (
                 <p className="detail-original-title">{originalTitle}</p>
               )}
-              <p className="detail-item-key mono-num" data-testid="detail-item-key">
-                {t.card.itemKeyLabel}: {item.item_key}
-              </p>
             </div>
 
             <div className="detail-facts">
@@ -373,49 +369,14 @@ export function ItemDetailDrawer({
                 <Sparkles size={13} style={{ color: 'var(--accent-highlight)' }} />
                 <span>{t.detail.whyHeading}</span>
               </h3>
-              {explanationLoading ? (
-                <p className="detail-explanation-note" role="status">
-                  {t.detail.explanationLoading}
-                </p>
-              ) : explanationError === 'stale' ? (
-                <p className="detail-unavailable" role="alert" data-testid="detail-explanation-stale">
-                  {t.detail.explanationStale}
-                </p>
-              ) : explanationError === 'unavailable' ? (
-                <p className="detail-unavailable" role="alert" data-testid="detail-explanation-unavailable">
-                  {t.detail.explanationUnavailable}
-                </p>
-              ) : formattedServerExplanation ? (
-                <>
-                  <p className="detail-explanation-note">
-                    {formattedServerExplanation.personalized
-                      ? t.detail.explanationPersonalized
-                      : t.detail.explanationNotPersonalized}
-                  </p>
-                  <ul className="explanation-list" data-testid="detail-explanation-list">
-                    {formattedServerExplanation.lines.map((line) => (
-                      <li key={line.id} className="explanation-item" data-reason-kind={line.kind}>
-                        <span className="explanation-label">{line.label}</span>
-                        <span>{line.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : (
-                <>
-                  <p className="detail-explanation-note">
-                    {t.detail.explanationNotPersonalized}
-                  </p>
-                  <ul className="explanation-list" data-testid="detail-explanation-list">
-                    {explanations.map((line) => (
-                      <li key={line.id} className="explanation-item">
-                        <span className="explanation-label">{line.label}</span>
-                        <span>{line.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              <WhyThisPanel
+                item={item}
+                filters={{ ...filters, domain }}
+                metadata={metadata}
+                explanationData={validExplanation}
+                explanationLoading={explanationLoading}
+                explanationError={explanationError}
+              />
             </section>
 
             <section className="detail-section" aria-label={t.detail.synopsisHeading}>

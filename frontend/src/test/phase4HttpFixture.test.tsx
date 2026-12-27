@@ -281,16 +281,18 @@ describe('Phase 4 Integration Fixes — Real HTTP Contract (72299b4)', () => {
     expect(Object.keys(explanationRequests[0]).sort()).toEqual(['item_key', 'snapshot_id']);
     await user.keyboard('{Escape}');
 
-    // 3. Search homonymous "Echo Bay" -> distinguishes 2001 & 2002 using release_year
+    // 3. Search homonymous "Echo Bay" -> distinguishes 2001 & 2002 using release_year + runtime
     const searchInput = screen.getByTestId('catalog-search-input');
     await user.type(searchInput, 'Echo Bay');
-    const row2001 = await screen.findByTestId('search-result-movie:wikidata:Q900023');
-    const row2002 = screen.getByTestId('search-result-movie:wikidata:Q900024');
-    expect(within(row2001).getByTestId('search-item-year')).toHaveTextContent('2001');
-    expect(within(row2002).getByTestId('search-item-year')).toHaveTextContent('2002');
+    const row2001 = await screen.findByTestId('search-card-movie:wikidata:Q900023');
+    const row2002 = screen.getByTestId('search-card-movie:wikidata:Q900024');
+    expect(within(row2001).getByTestId('search-card-year')).toHaveTextContent('2001');
+    expect(within(row2002).getByTestId('search-card-year')).toHaveTextContent('2002');
 
-    // 4. Like 2002 version via search_id (no snapshot_id) -> top flips to Q900019 (Orbit 9)
+    // 4. Like 2002 version via search_id (no snapshot_id), then return to discovery -> top flips to Q900019 (Orbit 9)
     await user.click(within(row2002).getByTestId('search-like-movie:wikidata:Q900024'));
+    await waitFor(() => expect(feedbackRequests).toHaveLength(1));
+    await user.click(screen.getByTestId('search-back-btn'));
     expect(await screen.findByRole('heading', { name: 'Orbit 9' })).toBeInTheDocument();
 
     // 5. Personalized explanation on Orbit 9 cites Echo Bay + Sci-Fi + similar runtime
@@ -330,7 +332,7 @@ describe('Phase 4 Integration Fixes — Real HTTP Contract (72299b4)', () => {
     await user.keyboard('{Escape}');
     await user.clear(searchInput);
     await user.type(searchInput, 'xyzabc');
-    expect(await screen.findByTestId('catalog-search-empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('search-view-empty')).toBeInTheDocument();
   });
 
   it('keeps each paginated search page tied to its own search_id, reuses event_id on retry, and handles 404/409 without auto-replay', async () => {
@@ -404,24 +406,24 @@ describe('Phase 4 Integration Fixes — Real HTTP Contract (72299b4)', () => {
 
     const searchInput = await screen.findByTestId('catalog-search-input');
     await user.type(searchInput, 'Page');
-    await screen.findByTestId('search-result-movie:wikidata:Q1');
-    await user.click(screen.getByTestId('catalog-search-load-more'));
-    const p2Row = await screen.findByTestId('search-result-movie:wikidata:Q2');
+    await screen.findByTestId('search-card-movie:wikidata:Q1');
+    await user.click(screen.getByTestId('search-view-load-more'));
+    const p2Row = await screen.findByTestId('search-card-movie:wikidata:Q2');
     expect(p2Row).toHaveAttribute('data-search-id', 'srch-page-2');
 
     // Like page 2 -> 503 -> retry MUST reuse exact same event_id and page 2's search_id!
     await user.click(within(p2Row).getByTestId('search-like-movie:wikidata:Q2'));
-    await screen.findByTestId('catalog-search-like-retryable');
-    await user.click(screen.getByTestId('catalog-search-retry-like-btn'));
+    await screen.findByTestId('search-view-like-retryable');
+    await user.click(screen.getByTestId('search-view-retry-like-btn'));
     await waitFor(() => expect(feedbackPayloads).toHaveLength(2));
     expect(feedbackPayloads[0]).toEqual(feedbackPayloads[1]);
     expect(feedbackPayloads[0].search_id).toBe('srch-page-2');
     expect(feedbackPayloads[0].snapshot_id).toBeUndefined();
 
     // Like page 1 -> 404 SEARCH_NOT_FOUND shows expired re-search prompt
-    const p1Row = screen.getByTestId('search-result-movie:wikidata:Q1');
+    const p1Row = screen.getByTestId('search-card-movie:wikidata:Q1');
     await user.click(within(p1Row).getByTestId('search-like-movie:wikidata:Q1'));
-    expect(await screen.findByTestId('catalog-search-like-expired')).toBeInTheDocument();
+    expect(await screen.findByTestId('search-view-like-expired')).toBeInTheDocument();
   });
 
   it('refreshes legacy movie sessions missing display ONCE, surfaces unsupported display.policy without looping', async () => {

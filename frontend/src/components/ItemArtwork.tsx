@@ -83,36 +83,35 @@ export function ItemArtwork({
       >
         <defs>
           <linearGradient id={`art-maze-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#091322" />
-            <stop offset="55%" stopColor="#121833" />
-            <stop offset="100%" stopColor="#201433" />
+            <stop offset="0%" stopColor="#07121a" />
+            <stop offset="55%" stopColor="#0c1d28" />
+            <stop offset="100%" stopColor="#121722" />
           </linearGradient>
           <radialGradient id={`art-maze-glow-${uid}`} cx="56%" cy="44%" r="54%">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.34" />
-            <stop offset="55%" stopColor="#a78bfa" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#f472b6" stopOpacity="0" />
+            <stop offset="0%" stopColor="#31e5ff" stopOpacity="0.3" />
+            <stop offset="58%" stopColor="#ffc2ee" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#ffc2ee" stopOpacity="0" />
           </radialGradient>
           <linearGradient id={`art-maze-edge-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" />
-            <stop offset="55%" stopColor="#a78bfa" />
-            <stop offset="100%" stopColor="#f472b6" />
+            <stop offset="0%" stopColor="#31e5ff" />
+            <stop offset="100%" stopColor="#ffc2ee" />
           </linearGradient>
         </defs>
         <rect width="400" height="300" fill={`url(#art-maze-bg-${uid})`} />
         <rect width="400" height="300" fill={`url(#art-maze-glow-${uid})`} />
-        <g stroke={`url(#art-maze-edge-${uid})`} strokeWidth="1.15" fill="none" opacity="0.58">
+        <g stroke={`url(#art-maze-edge-${uid})`} strokeWidth="1.15" fill="none" opacity="0.56">
           <rect x="82" y="42" width="236" height="216" rx="14" transform="rotate(-7 200 150)" />
           <rect x="112" y="68" width="176" height="164" rx="10" transform="rotate(6 200 150)" />
           <rect x="142" y="94" width="116" height="112" rx="8" transform="rotate(-12 200 150)" />
           <rect x="168" y="118" width="64" height="64" rx="6" transform="rotate(18 200 150)" />
         </g>
-        <polygon points="200,32 292,150 200,192" fill="#38bdf8" fillOpacity="0.13" stroke="#7dd3fc" strokeOpacity="0.36" />
-        <polygon points="200,32 108,150 200,192" fill="#a78bfa" fillOpacity="0.14" stroke="#c4b5fd" strokeOpacity="0.36" />
-        <polygon points="108,150 200,268 200,192" fill="#f472b6" fillOpacity="0.09" stroke="#f9a8d4" strokeOpacity="0.28" />
-        <polygon points="292,150 200,268 200,192" fill="#38bdf8" fillOpacity="0.08" />
-        <line x1="0" y1="224" x2="400" y2="76" stroke="#e0f2fe" strokeOpacity="0.3" strokeWidth="1.2" />
-        <circle cx="200" cy="150" r="3.5" fill="#f0f9ff" />
-        <circle cx="200" cy="150" r="13" fill="none" stroke="#38bdf8" strokeOpacity="0.48" />
+        <polygon points="200,32 292,150 200,192" fill="#31e5ff" fillOpacity="0.12" stroke="#31e5ff" strokeOpacity="0.38" />
+        <polygon points="200,32 108,150 200,192" fill="#ffc2ee" fillOpacity="0.1" stroke="#ffc2ee" strokeOpacity="0.32" />
+        <polygon points="108,150 200,268 200,192" fill="#ffc2ee" fillOpacity="0.08" stroke="#ffc2ee" strokeOpacity="0.24" />
+        <polygon points="292,150 200,268 200,192" fill="#31e5ff" fillOpacity="0.08" />
+        <line x1="0" y1="224" x2="400" y2="76" stroke="#eaf8fb" strokeOpacity="0.28" strokeWidth="1.2" />
+        <circle cx="200" cy="150" r="3.5" fill="#eaf8fb" />
+        <circle cx="200" cy="150" r="13" fill="none" stroke="#31e5ff" strokeOpacity="0.48" />
       </svg>
     );
   }
@@ -128,25 +127,25 @@ export function ItemArtwork({
       >
         <defs>
           <linearGradient id={`art-step-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#140e07" />
-            <stop offset="56%" stopColor="#161426" />
-            <stop offset="100%" stopColor="#0e122b" />
+            <stop offset="0%" stopColor="#071117" />
+            <stop offset="56%" stopColor="#0c1f2b" />
+            <stop offset="100%" stopColor="#09131c" />
           </linearGradient>
           <radialGradient id={`art-step-beam-${uid}`} cx="76%" cy="28%" r="62%">
-            <stop offset="0%" stopColor="#fde68a" stopOpacity="0.38" />
-            <stop offset="40%" stopColor="#f59e0b" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="#818cf8" stopOpacity="0" />
+            <stop offset="0%" stopColor="#6dfaff" stopOpacity="0.28" />
+            <stop offset="44%" stopColor="#0088af" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#0088af" stopOpacity="0" />
           </radialGradient>
           <linearGradient id={`art-step-line-${uid}`} x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0%" stopColor="#818cf8" stopOpacity="0.3" />
-            <stop offset="55%" stopColor="#f59e0b" stopOpacity="0.82" />
-            <stop offset="100%" stopColor="#fde68a" />
+            <stop offset="0%" stopColor="#0088af" stopOpacity="0.35" />
+            <stop offset="58%" stopColor="#0088af" stopOpacity="0.82" />
+            <stop offset="100%" stopColor="#6dfaff" />
           </linearGradient>
         </defs>
         <rect width="420" height="260" fill={`url(#art-step-bg-${uid})`} />
         <rect width="420" height="260" fill={`url(#art-step-beam-${uid})`} />
-        <line x1="0" y1="78" x2="420" y2="78" stroke="#fde68a" strokeOpacity="0.28" strokeWidth="1.4" />
-        <ellipse cx="305" cy="78" rx="92" ry="8" fill="#f59e0b" fillOpacity="0.16" />
+        <line x1="0" y1="78" x2="420" y2="78" stroke="#6dfaff" strokeOpacity="0.24" strokeWidth="1.4" />
+        <ellipse cx="305" cy="78" rx="92" ry="8" fill="#0088af" fillOpacity="0.22" />
         {[0, 1, 2, 3, 4, 5, 6].map((idx) => {
           const x = 44 + idx * 44;
           const y = 216 - idx * 22;
@@ -158,8 +157,8 @@ export function ItemArtwork({
                 y={y}
                 width="62"
                 height={260 - y}
-                fill={idx === 6 ? '#f59e0b' : '#fde68a'}
-                fillOpacity={idx === 6 ? 0.24 : alpha * 0.2}
+                fill={idx === 6 ? '#0088af' : '#6dfaff'}
+                fillOpacity={idx === 6 ? 0.28 : alpha * 0.16}
                 stroke={`url(#art-step-line-${uid})`}
                 strokeOpacity={0.28 + idx * 0.09}
                 strokeWidth="1"
@@ -169,19 +168,19 @@ export function ItemArtwork({
                 y1={y}
                 x2={x + 62}
                 y2={y}
-                stroke="#fde68a"
-                strokeOpacity={0.32 + idx * 0.09}
+                stroke="#6dfaff"
+                strokeOpacity={0.28 + idx * 0.09}
                 strokeWidth="1.4"
               />
             </g>
           );
         })}
-        <circle cx="306" cy="78" r="24" fill="none" stroke="#fde68a" strokeOpacity="0.45" strokeWidth="1.1" />
+        <circle cx="306" cy="78" r="24" fill="none" stroke="#6dfaff" strokeOpacity="0.45" strokeWidth="1.1" />
         <text
           x="306"
           y="85"
           textAnchor="middle"
-          fill="#fef3c7"
+          fill="#e7fafc"
           fontSize="17"
           fontWeight="700"
           fontFamily="JetBrains Mono, Consolas, monospace"
@@ -204,21 +203,21 @@ export function ItemArtwork({
       >
         <defs>
           <linearGradient id={`art-chess-bg-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#0e1026" />
-            <stop offset="50%" stopColor="#1b1830" />
-            <stop offset="100%" stopColor="#171007" />
+            <stop offset="0%" stopColor="#071219" />
+            <stop offset="52%" stopColor="#0d222e" />
+            <stop offset="100%" stopColor="#081018" />
           </linearGradient>
           <radialGradient id={`art-chess-sun-${uid}`} cx="50%" cy="46%" r="48%">
-            <stop offset="0%" stopColor="#fde68a" stopOpacity="0.42" />
-            <stop offset="35%" stopColor="#f59e0b" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#818cf8" stopOpacity="0" />
+            <stop offset="0%" stopColor="#6dfaff" stopOpacity="0.32" />
+            <stop offset="40%" stopColor="#0088af" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#0088af" stopOpacity="0" />
           </radialGradient>
         </defs>
         <rect width="420" height="260" fill={`url(#art-chess-bg-${uid})`} />
         <rect width="420" height="260" fill={`url(#art-chess-sun-${uid})`} />
-        <circle cx="210" cy="116" r="46" fill="rgba(253,230,138,0.1)" stroke="#fde68a" strokeOpacity="0.4" strokeWidth="1.1" />
-        <line x1="0" y1="120" x2="420" y2="120" stroke="#fde68a" strokeOpacity="0.38" strokeWidth="1.1" />
-        <g stroke="#f59e0b" strokeOpacity="0.3" strokeWidth="1">
+        <circle cx="210" cy="116" r="46" fill="rgba(109,250,255,0.08)" stroke="#6dfaff" strokeOpacity="0.38" strokeWidth="1.1" />
+        <line x1="0" y1="120" x2="420" y2="120" stroke="#6dfaff" strokeOpacity="0.34" strokeWidth="1.1" />
+        <g stroke="#0088af" strokeOpacity="0.38" strokeWidth="1">
           {[-260, -180, -110, -50, 0, 50, 110, 180, 260].map((offset) => (
             <line key={offset} x1="210" y1="120" x2={210 + offset * 1.35} y2="260" />
           ))}
@@ -226,9 +225,9 @@ export function ItemArtwork({
             <line key={y} x1="0" y1={y} x2="420" y2={y} strokeOpacity={0.16 + idx * 0.08} />
           ))}
         </g>
-        <polygon points="154,196 170,134 186,196" fill="#0d1022" stroke="#fde68a" strokeOpacity="0.65" strokeWidth="1.15" />
-        <polygon points="236,204 256,112 276,204" fill="#1b1409" stroke="#f59e0b" strokeOpacity="0.8" strokeWidth="1.3" />
-        <circle cx="256" cy="103" r="5.5" fill="#fde68a" fillOpacity="0.82" />
+        <polygon points="154,196 170,134 186,196" fill="#08141b" stroke="#6dfaff" strokeOpacity="0.6" strokeWidth="1.15" />
+        <polygon points="236,204 256,112 276,204" fill="#0b1e29" stroke="#0088af" strokeOpacity="0.88" strokeWidth="1.3" />
+        <circle cx="256" cy="103" r="5.5" fill="#6dfaff" fillOpacity="0.85" />
       </svg>
     );
   }

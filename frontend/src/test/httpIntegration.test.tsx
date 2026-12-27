@@ -45,8 +45,9 @@ describe('Prism HTTP-mode integration regressions', () => {
     expect(screen.queryByTestId('dev-tools-toggle')).not.toBeInTheDocument();
     expect(screen.queryByText(/flow\.json/i)).not.toBeInTheDocument();
     expect(screen.queryByText('snap-server-42')).not.toBeInTheDocument();
-    // Phase 4 policy: cards retain item_key subtly to distinguish homonymous films.
-    expect(screen.getByTestId('card-item-key')).toHaveTextContent('movie:ext:101');
+    // Phase 5 policy: raw item_key / Wikidata QID must NEVER appear in normal user UI.
+    expect(screen.queryByText('movie:ext:101')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('card-item-key')).not.toBeInTheDocument();
     expect(screen.queryByText(/\/api\/v2/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\/recommend/)).not.toBeInTheDocument();
     expect(screen.queryByText(/SessionState/)).not.toBeInTheDocument();

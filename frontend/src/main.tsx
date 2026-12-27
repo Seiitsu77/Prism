@@ -14,6 +14,7 @@ import './styles/phase27a.css';
 import './styles/phase3a.css';
 import './styles/phase3b.css';
 import './styles/phase4.css';
+import './styles/phase5.css';
 import { I18nProvider } from './i18n/I18nContext';
 import App from './App';
 

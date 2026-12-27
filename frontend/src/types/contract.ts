@@ -112,6 +112,14 @@ export type FeedbackRequest =
   | UndoFeedbackRequest
   | SearchLikeFeedbackRequest;
 
+/** Phase 5 optional full-set search filter proposal (used in mock mode only until backend supports it). */
+export interface SearchFilterParams {
+  genres?: string[];
+  year?: number | null;
+  max_minutes?: number | null;
+  max_episodes?: number | null;
+}
+
 /** Phase 4 full-catalog search contract types (aligned with 72299b4 phase4-api-proposal.md). */
 export interface SearchRequest {
   query: string;
@@ -119,6 +127,8 @@ export interface SearchRequest {
   locale: DisplayLocale;
   limit?: number;
   cursor?: string | null;
+  /** Optional Phase 5 proposal: sent ONLY in mock mode until backend extends POST /api/v2/search. */
+  filters?: SearchFilterParams;
 }
 
 export interface SearchResultItem {
@@ -137,6 +147,12 @@ export interface SearchResponse {
   expires_in: number | null;
   items: SearchResultItem[];
   next_cursor: string | null;
+  /** Optional Phase 5 proposal fields (mock mode / future backend). */
+  total_count?: number;
+  facets?: {
+    genres: string[];
+    years: number[];
+  };
 }
 
 /** Phase 4 on-demand explanation contract types (strictly NO locale in request). */
@@ -236,8 +252,10 @@ export interface ChatTranscriptEntry {
   wasUndoable?: boolean;
   /** UI-only: true when the server confirmed a filter, domain, snapshot, or event change */
   listChanged?: boolean;
+  /** UI-only: server-returned recommendation items attached to this assistant turn */
+  items?: Item[];
   /** UI-only flag for retryable failed user messages */
-  status?: 'sent' | 'error' | 'clarification';
+  status?: 'sent' | 'error' | 'clarification' | 'stopped';
   /** UI-only: original request retained ONLY for retryable transient errors */
   retryRequest?: ChatRequest;
   errorCode?: string;

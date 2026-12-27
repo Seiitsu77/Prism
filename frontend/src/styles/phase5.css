@@ -1,0 +1,678 @@
+/* Phase 5 · Premium Discovery Experience
+ * Strictly enforces:
+ * - Movie: #0088af (Primary), #6dfaff (Highlight)
+ * - Anime: #31e5ff (Primary), #ffc2ee (Highlight)
+ * - Zero legacy gold/amber/brown/orange accents or excessive glassmorphism
+ * - Clean editorial hierarchy inspired by Apple TV / Netflix / Letterboxd / iQIYI
+ */
+
+/* 1. Atmospheric dark obsidian canvas */
+.prism-shell {
+  background: radial-gradient(
+      980px 540px at 10% -8%,
+      var(--caustic-1),
+      transparent 58%
+    ),
+    radial-gradient(840px 520px at 88% 0%, var(--caustic-2), transparent 56%),
+    #06090e;
+}
+
+.prism-backdrop {
+  opacity: 0.36;
+}
+
+.prism-caustic-orb {
+  opacity: 0.06;
+  filter: blur(120px);
+}
+
+.prism-header {
+  background: rgba(6, 9, 14, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.prism-header::after {
+  background: var(--accent-spectrum);
+  opacity: 0.38;
+}
+
+.prism-wordmark {
+  background: linear-gradient(100deg, #f5fafc 24%, var(--accent-highlight) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.prism-main {
+  padding: 20px 28px 64px;
+}
+
+.prism-main-inner {
+  max-width: 1200px;
+  gap: 20px;
+}
+
+/* 2. Restrained editorial Hero */
+.domain-hero {
+  background: linear-gradient(
+      118deg,
+      color-mix(in srgb, var(--accent-primary) 16%, #0c1219) 0%,
+      #0c1219 60%,
+      #090e15 100%
+    );
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 18%, rgba(255, 255, 255, 0.06));
+  border-radius: 16px;
+  padding: 22px 26px;
+}
+
+.domain-hero::before {
+  height: 1.5px;
+  opacity: 0.65;
+}
+
+.domain-hero::after {
+  opacity: 0.45;
+}
+
+.domain-eyebrow {
+  color: var(--accent-highlight);
+  letter-spacing: 0.16em;
+  font-size: 10.5px;
+}
+
+.domain-title {
+  font-size: clamp(24px, 2.6vw, 34px);
+  letter-spacing: -0.03em;
+  color: #f4f8fa;
+}
+
+.domain-subtitle {
+  color: rgba(214, 226, 232, 0.78);
+  font-size: 13.5px;
+  max-width: 560px;
+}
+
+.summary-pill {
+  background: rgba(6, 10, 16, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 10px;
+  padding: 7px 12px;
+}
+
+/* 3. Cleaner Filter & Card Surfaces (less boxed chrome, more poster breathing room) */
+.filter-studio {
+  background: #0c121a;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+.cards-layout--movie {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 20px;
+}
+
+.rec-card {
+  background: #0d141c;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+
+.rec-card:hover {
+  border-color: color-mix(in srgb, var(--accent-highlight) 42%, transparent);
+  box-shadow: 0 14px 32px -20px color-mix(in srgb, var(--accent-primary) 55%, #000);
+}
+
+.rec-card.is-liked {
+  border-color: color-mix(in srgb, var(--accent-highlight) 58%, transparent);
+}
+
+.rec-card--movie .rec-artwork {
+  background: #091017;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.rec-card--movie .rec-body {
+  padding: 13px 14px 14px;
+  gap: 8px;
+}
+
+.rec-title {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #f3f7f9;
+}
+
+.rec-meta-line {
+  color: rgba(188, 206, 215, 0.72);
+  font-size: 12px;
+}
+
+/* Never show raw QID / item_key in user-facing UI */
+.rec-item-key,
+.detail-item-key,
+.catalog-search-item-key {
+  display: none !important;
+}
+
+/* 4. Light accent buttons strictly use high-contrast dark ink */
+.accent-btn {
+  background: var(--accent-highlight);
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight-contrast);
+  font-weight: 700;
+}
+
+.choose-confirm-btn {
+  background: var(--accent-highlight);
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight-contrast);
+  font-weight: 700;
+}
+
+.domain-switcher {
+  background: #0a1017;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.domain-switcher-thumb {
+  background: color-mix(in srgb, var(--accent-primary) 26%, #0b141c);
+  border-color: color-mix(in srgb, var(--accent-highlight) 55%, transparent);
+  box-shadow: none;
+}
+
+/* 5. Full-Page Search Results View */
+.search-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.search-view-header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px;
+  border-radius: 16px;
+  background: linear-gradient(
+      118deg,
+      color-mix(in srgb, var(--accent-primary) 15%, #0c1219) 0%,
+      #0b1118 65%
+    );
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 20%, rgba(255, 255, 255, 0.06));
+}
+
+.search-back-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e6eff3;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+
+.search-back-btn:hover {
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight);
+}
+
+.search-view-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-highlight);
+  margin-bottom: 4px;
+}
+
+.search-view-title {
+  margin: 0;
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #f4f8fa;
+  overflow-wrap: anywhere;
+}
+
+.search-view-meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: rgba(188, 206, 215, 0.78);
+}
+
+.search-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: #0c121a;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.search-filter-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #dbe7ed;
+}
+
+.search-filter-clear {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent-highlight);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.search-filter-honest-note {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(184, 202, 212, 0.76);
+  line-height: 1.5;
+}
+
+.search-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.search-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.search-filter-selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.search-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: rgba(196, 212, 220, 0.8);
+}
+
+.search-select-wrap select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #091017;
+  color: #eef5f8;
+  font-size: 12px;
+}
+
+.search-card-actions {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.search-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+
+/* 5b. Detail Drawer Artwork Ratio Fix (full 2:3 movie poster, zero top/bottom crop) */
+.detail-drawer .drawer-scroll,
+.detail-drawer .detail-scroll,
+.detail-drawer {
+  scroll-padding-top: 20px;
+}
+
+.detail-artwork-frame--movie {
+  width: min(210px, 58%);
+  aspect-ratio: 2 / 3;
+  max-height: none;
+  height: auto;
+  margin: 18px auto 8px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 18%, rgba(255, 255, 255, 0.08));
+  flex-shrink: 0;
+}
+
+/* 5c. Toast polish (never cover mobile assistant drawer or wrap into tall pills) */
+.prism-toast {
+  border-radius: 12px;
+  background: rgba(10, 16, 24, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 32%, rgba(255, 255, 255, 0.1));
+  line-height: 1.45;
+  padding: 10px 14px;
+}
+
+.prism-body.has-mobile-drawer ~ .prism-toast {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 6. Layered "Why This" Explanation Panel */
+.why5-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.why5-fixture-note {
+  margin: 0;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 30%, transparent);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  font-size: 11px;
+  color: var(--accent-highlight);
+}
+
+.why5-highlight {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 28%, transparent);
+  background: color-mix(in srgb, var(--accent-primary) 14%, #0b131b);
+}
+
+.why5-highlight-icon {
+  color: var(--accent-highlight);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.why5-highlight-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #f3f9fb;
+}
+
+.why5-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.why5-layer {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.why5-layer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--accent-highlight);
+  margin-bottom: 3px;
+}
+
+.why5-copy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(224, 234, 239, 0.88);
+}
+
+.why5-details {
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.18);
+  padding: 8px 12px;
+}
+
+.why5-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(202, 218, 226, 0.85);
+  list-style: none;
+}
+
+.why5-summary::-webkit-details-marker {
+  display: none;
+}
+
+.why5-chevron {
+  margin-left: auto;
+  transition: transform 160ms ease;
+}
+
+.why5-details[open] .why5-chevron {
+  transform: rotate(180deg);
+}
+
+.why5-evidence-list {
+  margin-top: 8px;
+}
+
+.why5-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.why5-skel-line {
+  height: 13px;
+  border-radius: 6px;
+}
+
+.why5-loading-label {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.why5-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent-highlight) 24%, transparent);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.why5-stop-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #edf4f7;
+  font-size: 11px;
+}
+
+/* 7. Elevated AI Assistant Reading & Inline Cards */
+.prism-assistant-rail {
+  background: #080d14;
+  border-left: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.msg-bubble {
+  line-height: 1.6;
+}
+
+.msg-md {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.msg-md-p {
+  margin: 0;
+}
+
+.msg-md-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.msg-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.msg-title-link {
+  border: 0;
+  background: transparent;
+  padding: 0 1px;
+  color: var(--accent-highlight);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-highlight) 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+.msg-title-link:hover {
+  text-decoration-color: var(--accent-highlight);
+}
+
+.msg-inline-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  width: 100%;
+}
+
+.msg-rec-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0d151f;
+  color: #f0f6f8;
+  transition: border-color 150ms ease;
+}
+
+.msg-rec-card:hover {
+  border-color: var(--accent-highlight);
+}
+
+.msg-rec-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.msg-rec-card-meta {
+  font-size: 11px;
+  color: rgba(188, 206, 215, 0.72);
+  white-space: nowrap;
+}
+
+.assistant-stop-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f2f7f9;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.assistant-stop-btn:hover {
+  border-color: var(--accent-highlight);
+  color: var(--accent-highlight);
+}
+
+/* 8. Responsive Tuning (1920 / 1440 / 1280 / 390) */
+@media (min-width: 1600px) {
+  .prism-main-inner {
+    max-width: 1360px;
+  }
+
+  .cards-layout--movie {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 22px;
+  }
+}
+
+@media (max-width: 860px) {
+  .prism-main {
+    padding: 14px 14px 72px;
+  }
+
+  .domain-hero {
+    padding: 16px 16px;
+  }
+
+  .prism-assistant-rail {
+    width: 100vw;
+    max-width: 100vw;
+  }
+
+  .search-view-header {
+    padding: 14px 14px;
+  }
+}
+
+@media (max-width: 720px) {
+  .cards-layout--movie {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .search-card-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .why5-chevron,
+  .msg-rec-card,
+  .search-back-btn {
+    transition: none;
+  }
+}

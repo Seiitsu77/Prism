@@ -150,7 +150,7 @@ export class PrismApiClient {
 
   async chat(
     payload: ChatRequest,
-    options?: { includeFeedback?: boolean },
+    options?: { includeFeedback?: boolean; signal?: AbortSignal },
   ): Promise<ClientCallResult<ChatResponse>> {
     const includeFeedback = options?.includeFeedback ?? this.includeFeedback;
     const data =
@@ -159,6 +159,7 @@ export class PrismApiClient {
         : await this.requestJson<ChatResponse>(this.buildPath('/chat', includeFeedback), {
             method: 'POST',
             body: JSON.stringify(payload),
+            signal: options?.signal,
           });
     return this.evaluateFreshness(data);
   }
@@ -209,8 +210,12 @@ export class PrismApiClient {
       cursor: payload.cursor ?? null,
     };
     if (this.mode === 'mock') {
-      return this.mockServer.postSearch(normalized);
+      return this.mockServer.postSearch({
+        ...normalized,
+        filters: payload.filters,
+      });
     }
+    // HTTP mode strictly sends only the agreed a4171cb search fields until backend extends the contract.
     return this.requestJson<SearchResponse>('/search', {
       method: 'POST',
       body: JSON.stringify(normalized),

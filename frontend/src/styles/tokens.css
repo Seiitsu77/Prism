@@ -73,60 +73,61 @@
   --header-h: 66px;
   --assistant-w: 392px;
 
-  /* Default domain personality: Anime (Cyan · Iris · Rose) */
-  --accent-primary: #38bdf8;
-  --accent-secondary: #a78bfa;
-  --accent-tertiary: #f472b6;
-  --accent-soft: rgba(56, 189, 248, 0.13);
-  --accent-soft-2: rgba(167, 139, 250, 0.12);
-  --accent-border: rgba(56, 189, 248, 0.36);
-  --accent-glow: rgba(56, 189, 248, 0.24);
-  --accent-contrast: #06131f;
-  --accent-gradient: linear-gradient(135deg, #38bdf8 0%, #818cf8 55%, #e879f9 100%);
+  /* Default domain personality: Anime (#31e5ff / #ffc2ee) */
+  --accent-primary: #31e5ff;
+  --accent-highlight: #ffc2ee;
+  --accent-secondary: #ffc2ee;
+  --accent-tertiary: #31e5ff;
+  --accent-soft: rgba(49, 229, 255, 0.13);
+  --accent-soft-2: rgba(255, 194, 238, 0.11);
+  --accent-border: rgba(49, 229, 255, 0.42);
+  --accent-glow: rgba(49, 229, 255, 0.22);
+  --accent-contrast: #05131a;
+  --accent-highlight-contrast: #1a0a16;
+  --accent-gradient: linear-gradient(135deg, #31e5ff 0%, #ffc2ee 100%);
   --accent-spectrum: linear-gradient(
     110deg,
-    rgba(56, 189, 248, 0.72),
-    rgba(167, 139, 250, 0.72),
-    rgba(244, 114, 182, 0.62)
+    rgba(49, 229, 255, 0.78),
+    rgba(255, 194, 238, 0.72)
   );
-  --caustic-1: rgba(56, 189, 248, 0.2);
-  --caustic-2: rgba(167, 139, 250, 0.18);
-  --caustic-3: rgba(244, 114, 182, 0.11);
+  --caustic-1: rgba(49, 229, 255, 0.14);
+  --caustic-2: rgba(255, 194, 238, 0.1);
+  --caustic-3: rgba(49, 229, 255, 0.08);
   --caustic-beam: linear-gradient(
     125deg,
-    transparent 18%,
-    rgba(56, 189, 248, 0.09) 42%,
-    rgba(167, 139, 250, 0.08) 56%,
-    transparent 78%
+    transparent 20%,
+    rgba(49, 229, 255, 0.06) 46%,
+    rgba(255, 194, 238, 0.05) 62%,
+    transparent 82%
   );
 }
 
-/* Movie domain personality: Anamorphic Amber · Champagne · Cinema Indigo */
+/* Movie domain personality: Deep Teal & Ice Cyan (#0088af / #6dfaff) */
 [data-domain='movie'] {
-  --accent-primary: #f59e0b;
-  --accent-secondary: #fde68a;
-  --accent-tertiary: #818cf8;
-  --accent-soft: rgba(245, 158, 11, 0.14);
-  --accent-soft-2: rgba(129, 140, 248, 0.13);
-  --accent-border: rgba(245, 158, 11, 0.4);
-  --accent-glow: rgba(245, 158, 11, 0.22);
-  --accent-contrast: #1a1103;
-  --accent-gradient: linear-gradient(135deg, #fde68a 0%, #f59e0b 48%, #818cf8 100%);
+  --accent-primary: #0088af;
+  --accent-highlight: #6dfaff;
+  --accent-secondary: #6dfaff;
+  --accent-tertiary: #0088af;
+  --accent-soft: rgba(0, 136, 175, 0.16);
+  --accent-soft-2: rgba(109, 250, 255, 0.11);
+  --accent-border: rgba(109, 250, 255, 0.42);
+  --accent-glow: rgba(0, 136, 175, 0.24);
+  --accent-contrast: #041419;
+  --accent-highlight-contrast: #041419;
+  --accent-gradient: linear-gradient(135deg, #0088af 0%, #6dfaff 100%);
   --accent-spectrum: linear-gradient(
     110deg,
-    rgba(253, 230, 138, 0.72),
-    rgba(245, 158, 11, 0.76),
-    rgba(129, 140, 248, 0.62)
+    rgba(0, 136, 175, 0.85),
+    rgba(109, 250, 255, 0.78)
   );
-  --caustic-1: rgba(245, 158, 11, 0.18);
-  --caustic-2: rgba(253, 230, 138, 0.1);
-  --caustic-3: rgba(129, 140, 248, 0.16);
+  --caustic-1: rgba(0, 136, 175, 0.16);
+  --caustic-2: rgba(109, 250, 255, 0.08);
+  --caustic-3: rgba(0, 136, 175, 0.1);
   --caustic-beam: linear-gradient(
     102deg,
-    transparent 12%,
-    rgba(245, 158, 11, 0.1) 40%,
-    rgba(253, 230, 138, 0.06) 52%,
-    rgba(129, 140, 248, 0.06) 66%,
+    transparent 16%,
+    rgba(0, 136, 175, 0.08) 44%,
+    rgba(109, 250, 255, 0.05) 60%,
     transparent 84%
   );
 }

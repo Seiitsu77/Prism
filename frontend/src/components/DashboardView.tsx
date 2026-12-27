@@ -639,7 +639,22 @@ export function DashboardView({
         )
       ) : (
         <div className={`cards-layout--${domain}`} data-testid={`cards-grid-${domain}`}>
-          {session.items.map((item, idx) => (
+          {session.items
+            .filter((item) => {
+              const entry = displayEntries[item.item_key];
+              if (entry && entry.item_key === item.item_key) {
+                const zh = entry.title_zh_cn?.trim();
+                const en = entry.title_en?.trim();
+                // Phase 5 rule: never render confirmed-untitled placeholder cards in discovery grids.
+                if (!zh && !en) return false;
+              }
+              const trimmed = item.title.trim();
+              if (!trimmed || trimmed === 'Title unavailable' || trimmed === '片名待补') {
+                return false;
+              }
+              return true;
+            })
+            .map((item, idx) => (
             <RecommendationCard
               key={item.item_key}
               item={item}

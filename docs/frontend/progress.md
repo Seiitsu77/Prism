@@ -649,3 +649,56 @@
   - 本轮为前端分支独立验证（基于 `Prism-Phase4-HTTP.json` 合成 HTTP 桩）；真实 FastAPI + PostgreSQL 跨分支联合 Chromium 验收（含 `1440×900` / `390×844` / 键盘）与性能压测待集成负责人复跑。
   - `phase4.test.tsx` 运行中存在 1 条 React `act(...)` stderr 警告（来自搜索防抖异步更新，测试本身全绿，可在后续整理时收紧 `act`）。
   - 未提交、未推送、未合并、未部署。
+
+## 23. Phase 5 完成：Premium Discovery Experience（视觉重塑、全页搜索、分层解释、AI 助手与多视口浏览器验收）
+
+- **开发分支与基线**：`feature/frontend`（基线 `aef1672`；远端 `origin/main` 集成基线 `a4171cb`，`git merge-base HEAD origin/main` = `aef1672`，未合并/未拉取 `main`）。
+- **设计方案与接口文档**：先产出 [phase5-design.md](./phase5-design.md)，明确视觉方向、页面结构、待后端扩展契约及独立可实施范围。
+- **试用补丁核查**：`../Prism-4.1.1/frontend.patch` 在本机 `C:\Study\Toy project\Prism\` 下**不存在**（已如实记录于 `phase5-design.md`，未编造或臆测补丁内容）。
+- **核心改动**：
+  1. **整体视觉重塑与旧色清除**（`tokens.css`, `phase5.css`, `PrismLogo.tsx`, `genrePalette.ts`, `typographicPoster.ts`, `ItemArtwork.tsx`, `main.tsx`）：
+     - 严格执行双频道配色：**Movies** 主色 `#0088af` / 高亮 `#6dfaff`；**Anime** 主色 `#31e5ff` / 高亮 `#ffc2ee`，深色黑曜石基底 `#06090e`，克制渐变与高对比深色按钮文字。
+     - 彻底移除旧版电影金色、棕色、橙色、琥珀及不符主题的紫/蓝渐变（`#f59e0b`、`#fde68a`、`#d97706`、`#b45309`、`#d6a449`、`#c8a675`、`#b9935c`、`#8a3d30`、`#a29568`、`#1a1103`、`#818cf8`、`#a78bfa`、`#f472b6`、`#38bdf8`）。
+     - 隐藏普通用户界面中的 Wikidata QID 与原始 `item_key`（仅保留 `data-item-key` DOM 属性供测试/状态关联）。
+     - `DashboardView.tsx` 与 `SearchResultsView.tsx` 过滤掉确认无标题 / `Title unavailable` / `片名待补` 的卡片。
+     - 未批准的远端海报 URL 继续拦截（`APPROVED_POSTER_HOSTS` 默认为空，严禁接入未授权 TMDB/外部图源）。
+  2. **独立全页搜索体验**（`SearchResultsView.tsx`, `CatalogSearchBar.tsx`, `HeaderBar.tsx`, `App.tsx`, `client.ts`, `mockServer.ts`）：
+     - 顶部搜索框保留 `/` 聚焦与 `Esc` 退出，驱动 `<main>` 内独立全页 `SearchResultsView`（关键词、结果计数、2:3 海报网格、同名年份+时长区分、查看详情、喜欢与基于服务端有效 `event_id` 的真实 `undo` 取消喜欢、返回推荐列表保留搜索前筛选与滚动位置、`AbortController` 与递增序号丢弃过期响应、分页各自绑定独立 `search_id`）。
+     - **完整匹配集筛选**：`mock` 模式在分页前基于完整匹配集执行类型/年份/时长筛选并返回 `total_count`/`facets`；`http` 模式在后端扩展契约落地前诚实展示待扩展说明，**不对单页结果做误导性局部过滤**，且不向 HTTP 后端发送未约定字段。
+     - 搜索本身不写入用户偏好或修改 `state_version` / `snapshot_id`。
+  3. **分层推荐解释**（`WhyThisPanel.tsx`, `ItemDetailDrawer.tsx`）：
+     - 按 6 层结构展示：一句话推荐亮点、为什么适合你、与喜欢作品的共同点（`creators` 严格写为“共同主创”，绝不推断导演）、值得注意的差异、风格/观影体验、可折叠 `<details>` 推荐依据。
+     - 预留 `streamingText`、`isStreaming`、`onStopStream` 流式解释槽位；证据不足时自然简洁降级，不编造剧情、评分、百分比或模型能力。
+  4. **智能顾问聊天体验**（`safeMarkdown.ts`, `SafeMessageContent.tsx`, `AssistantPanel.tsx`, `App.tsx`）：
+     - 零依赖 XSS 安全 Markdown 解析（禁用 `dangerouslySetInnerHTML`，过滤 `<script>` 等标签）。
+     - 支持 `《片名》` 可点击跳转详情或回退打开全页搜索；同步展示后端 `listChanged` 返回的推荐作品内联卡片；支持停止生成（`AbortController` + `assistant-stop-btn`）。
+     - 不在前端解析自然语言，不伪造工具调用或 AI 思考过程。
+- **因 Phase 5 策略调整的既有测试断言（逐条记录）**：
+  1. `App.test.tsx`、`phase23c.test.tsx`、`recommendationLab.test.tsx`：原 `getByText('试试《纸上迷宫》。')` 因片名变为可点击 `<button>《纸上迷宫》</button>` 而拆分为段落文本 + 按钮，更新为核验段落 `textContent` 与可点击按钮。
+  2. `App.test.tsx`、`httpIntegration.test.tsx`、`phase27a.test.tsx`、`phase4.test.tsx`：按 Phase 5 策略移除可见 `card-item-key`，保留 `data-item-key` 属性校验。
+  3. `phase26b.test.tsx`：按 Phase 5 策略不渲染 `片名待补` / `Title unavailable` 卡片。
+  4. `phase4.test.tsx`、`phase4HttpFixture.test.tsx`：迁移旧下拉搜索测试 ID 至独立全页 `SearchResultsView` ID（`search-results-view`、`search-view-unavailable`、`search-card-*`、`search-card-year`、`search-view-empty`、`search-view-load-more`、`search-view-like-*`）。
+  - **新增测试**：`frontend/src/test/phase5.test.tsx`（5 项：零旧色调、安全 Markdown 防 XSS 与 `《片名》` 点击、全页搜索完整匹配集筛选 + 真实 `undo` + 返回保留筛选、`WhyThisPanel` 分层与流式停止、HTTP 诚实待扩展说明与停止生成）。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**22 个测试文件 / 132 项测试全部通过**（`26.60s`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-Bwzkq0on.css` `95.67 kB` / `17.03 kB` gzip，`index-Cgt7oIlo.js` `461.26 kB` / `136.33 kB` gzip，`RecommendationLab-C5MuuRnL.js` `582.36 kB` / `162.83 kB` gzip，`3.44s`）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-Bwzkq0on.css` `95.67 kB` / `17.03 kB` gzip，`index-DATU5Khy.js` `461.26 kB` / `136.33 kB` gzip，`RecommendationLab-CeRedIu_.js` `582.36 kB` / `162.83 kB` gzip，`3.16s`）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **真实浏览器多视口验收与截图（Chrome Headless CDP，mock 模式，零控制台错误/零页面异常/零横向溢出/零 QID 或 `item_key` 泄露）**：
+  - 截图目录：`C:\Users\QingH\.gemini\antigravity\brain\404cd8ff-a465-478f-a9a0-0116aec929fe\phase5-screenshots\`（共 16 张）
+  - **1920×1080**：`06-movies-1920x1080.png`、`07-anime-1920x1080.png`、`08-search-1920x1080.png`
+  - **1440×900**：`01-movies-1440x900.png`、`02-anime-1440x900.png`、`03-search-1440x900.png`、`04-detail-why-1440x900.png`、`04b-why-expanded-1440x900.png`、`05-chat-1440x900.png`
+  - **1280×720**：`09-movies-1280x720.png`、`10-search-1280x720.png`、`11-detail-1280x720.png`
+  - **390×844**：`12-movies-390x844.png`、`13-anime-390x844.png`、`14-search-390x844.png`、`15-chat-drawer-390x844.png`
+  - **目视发现并已修复的问题**：
+    1. `ItemDetailDrawer` 中电影 2:3 海报继承了 `.detail-artwork-frame { max-height: 300px }` 导致裁剪，已在 `phase5.css` 设置 `max-height: none; flex-shrink: 0;` 并补充 `.drawer-scroll` 的 `scroll-padding-top`，复查 `04-detail-why-1440x900.png` 完整展示 2:3 比例海报。
+    2. 移动端 `390×844` 下切换频道的 `prism-toast` 曾遮挡助手抽屉内的“继续追问”快捷项，已在 `phase5.css` 收紧为圆角矩形并在 `.prism-body.has-mobile-drawer` 激活时自动隐藏，复查 `15-chat-drawer-390x844.png` 无遮挡；同时将移动端搜索卡片操作栏改为单列堆叠。
+  - **诚实说明**：以上视觉截图基于本地 mock 演示数据，并非真实 FastAPI + PostgreSQL 后端联调数据；`components/lab/*`（默认关闭的 Developer Lab）仍保留图表示例色板，`HeaderBar.tsx` 仅 mock 开发工具弹窗内含调试 JSON。
+- **待后端/契约评审的接口请求**（详见 `docs/frontend/phase5-design.md`）：
+  1. `POST /api/v2/search` 扩展完整匹配集筛选参数 `filters`、`total_count` 与 `facets`。
+  2. 推荐解释流式接口（如 SSE / chunked）与结构化分层字段。
+  3. 对话流式输出与后端真实工具调用返回卡片结构。
+  4. 获授权海报图片域名白名单与可靠简介/评分元数据来源（严禁未经批准接入 TMDB）。
+- **Git 状态**：仅计划在 `feature/frontend` 本地提交（不推送、不合并、不部署）；未提交预存未跟踪文件 `docs/frontend/HANDOFF.md`。

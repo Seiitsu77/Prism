@@ -13,19 +13,19 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import type { Domain, MockFaultMode, SearchResultItem, SessionState } from '../types/contract';
-import type { PrismApiClient } from '../api/client';
+import type { Domain, MockFaultMode, SessionState } from '../types/contract';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { useI18n } from '../i18n/I18nContext';
-import { CatalogSearchBar, type SearchLikeOutcome } from './CatalogSearchBar';
+import { CatalogSearchBar } from './CatalogSearchBar';
 import { PrismLogo } from './PrismLogo';
 
 interface HeaderBarProps {
-  client?: PrismApiClient;
   domain: Domain;
   session: SessionState;
-  likedKeys?: readonly string[];
+  searchQuery?: string;
+  onSearchQueryChange?: (next: string) => void;
+  onClearSearch?: () => void;
   showDevTools: boolean;
   showRecommendationLab: boolean;
   labOpen: boolean;
@@ -36,13 +36,6 @@ interface HeaderBarProps {
   libraryOpen: boolean;
   canDuplicateTest: boolean;
   onDomainSwitch: (next: Domain) => void;
-  onSearchLike?: (params: {
-    item: SearchResultItem;
-    searchId: string;
-    eventId: string;
-    stateVersion: number;
-  }) => Promise<SearchLikeOutcome>;
-  onOpenSearchDetail?: (item: SearchResultItem) => void;
   onToggleAssistant: () => void;
   onToggleLab: () => void;
   onOpenLibrary: () => void;
@@ -65,10 +58,11 @@ const FAULT_OPTIONS: Array<{ value: MockFaultMode; zh: string; en: string }> = [
 ];
 
 export function HeaderBar({
-  client,
   domain,
   session,
-  likedKeys = [],
+  searchQuery = '',
+  onSearchQueryChange,
+  onClearSearch,
   showDevTools,
   showRecommendationLab,
   labOpen,
@@ -79,8 +73,6 @@ export function HeaderBar({
   libraryOpen,
   canDuplicateTest,
   onDomainSwitch,
-  onSearchLike,
-  onOpenSearchDetail,
   onToggleAssistant,
   onToggleLab,
   onOpenLibrary,
@@ -137,16 +129,12 @@ export function HeaderBar({
         ))}
       </nav>
 
-      {client && onSearchLike && onOpenSearchDetail && (
+      {onSearchQueryChange && onClearSearch && (
         <CatalogSearchBar
-          client={client}
           domain={domain}
-          stateVersion={session.state_version}
-          likedKeys={likedKeys}
-          busy={busy}
-          onSearchLike={onSearchLike}
-          onOpenSearchDetail={onOpenSearchDetail}
-          onRefreshSession={onRefreshSession}
+          query={searchQuery}
+          onQueryChange={onSearchQueryChange}
+          onClearSearch={onClearSearch}
         />
       )}
 

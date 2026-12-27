@@ -140,7 +140,9 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
     const card = await screen.findByTestId('rec-card-movie:wikidata:Q4242');
     // Runtime appears exactly once on the card (no duplicate corner/poster badge).
     expect(within(card).getAllByText(/96 分钟/)).toHaveLength(1);
-    expect(within(card).getByTestId('card-item-key')).toHaveTextContent('movie:wikidata:Q4242');
+    // Phase 5 policy: no raw item_key / Wikidata QID shown in normal user UI.
+    expect(card).not.toHaveTextContent('movie:wikidata:Q4242');
+    expect(card).toHaveAttribute('data-item-key', 'movie:wikidata:Q4242');
 
     // Click "为什么推荐" -> opens detail drawer separated into Why this & Synopsis (no fabricated preference).
     await user.click(within(card).getByTestId('why-btn-movie:wikidata:Q4242'));
@@ -184,29 +186,30 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
     const searchInput = screen.getByTestId('catalog-search-input');
     expect(searchInput).toHaveFocus();
 
-    // Search homonymous "潮汐轨道" -> returns both 2016 and 2023 with distinct item_keys
+    // Search homonymous "潮汐轨道" -> full-page SearchResultsView distinguishes 2016 vs 2023 by year & runtime (no raw item_key).
     await user.type(searchInput, '潮汐轨道');
-    const popover = await screen.findByTestId('catalog-search-results');
-    const tidal2016 = await within(popover).findByTestId('search-result-movie:mock:tidal-2016');
-    const tidal2023 = within(popover).getByTestId('search-result-movie:mock:tidal-2023');
+    const searchView = await screen.findByTestId('search-results-view');
+    const tidal2016 = await within(searchView).findByTestId('search-card-movie:mock:tidal-2016');
+    const tidal2023 = within(searchView).getByTestId('search-card-movie:mock:tidal-2023');
     expect(tidal2016).toHaveTextContent('2016');
-    expect(tidal2016).toHaveTextContent('movie:mock:tidal-2016');
+    expect(tidal2016).not.toHaveTextContent('movie:mock:tidal-2016');
     expect(tidal2023).toHaveTextContent('2023');
-    expect(tidal2023).toHaveTextContent('movie:mock:tidal-2023');
+    expect(tidal2023).not.toHaveTextContent('movie:mock:tidal-2023');
 
     // Searching alone MUST NOT alter state_version or likedCount
     expect(client.getLastAcceptedVersion()).toBe(versionBefore);
-    expect(screen.getByTestId('liked-count')).toHaveTextContent('0');
+    expect(screen.queryByTestId('liked-count')).not.toBeInTheDocument();
 
-    // Like the 2023 version via search_id (mock mode only) -> increments version & records like
+    // Like the 2023 version via search_id (mock mode) -> increments version & records like
     await user.click(within(tidal2023).getByTestId('search-like-movie:mock:tidal-2023'));
-    await waitFor(() => expect(screen.getByTestId('liked-count')).toHaveTextContent('1'));
-    expect(client.getLastAcceptedVersion()).toBe(versionBefore + 1);
+    await waitFor(() => expect(client.getLastAcceptedVersion()).toBe(versionBefore + 1));
+    expect(await within(searchView).findByTestId('search-unlike-movie:mock:tidal-2023')).toBeInTheDocument();
 
-    // Esc closes search popover cleanly
+    // Esc exits full-page search and returns to discovery cleanly
     searchInput.focus();
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByTestId('catalog-search-results')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId('search-results-view')).not.toBeInTheDocument());
+    expect(screen.getByTestId('liked-count')).toHaveTextContent('1');
 
     // Undo restores liked count to 0
     await user.click(screen.getByTestId('personalization-note'));
@@ -290,7 +293,7 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
 
     const input = await screen.findByTestId('catalog-search-input');
     await user.type(input, '远航者');
-    expect(await screen.findByTestId('catalog-search-unavailable')).toHaveTextContent(
+    expect(await screen.findByTestId('search-view-unavailable')).toHaveTextContent(
       '全片库搜索接口待后端上线',
     );
 
@@ -298,9 +301,9 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
     returnSearchResults = true;
     await user.clear(input);
     await user.type(input, '远航');
-    const row = await screen.findByTestId('search-result-movie:wikidata:Q777');
-    expect(within(row).getByTestId('search-item-year')).toHaveTextContent('2021');
-    expect(row).toHaveTextContent('movie:wikidata:Q777');
+    const row = await screen.findByTestId('search-card-movie:wikidata:Q777');
+    expect(within(row).getByTestId('search-card-year')).toHaveTextContent('2021');
+    expect(row).not.toHaveTextContent('movie:wikidata:Q777');
     await user.click(within(row).getByTestId('search-like-movie:wikidata:Q777'));
     await waitFor(() => expect(feedbackPayloads).toHaveLength(1));
     expect(feedbackPayloads[0]).toMatchObject({
@@ -310,7 +313,7 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
       state_version: 1,
     });
     expect(feedbackPayloads[0].snapshot_id).toBeUndefined();
-    expect(await screen.findByTestId('liked-count')).toHaveTextContent('1');
+    expect(await within(screen.getByTestId('search-results-view')).findByTestId('search-unlike-movie:wikidata:Q777')).toBeInTheDocument();
   });
 
   it('shows "动漫片库还在准备中" with a Back to Movies button when real HTTP anime catalog is empty', async () => {
