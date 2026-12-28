@@ -736,3 +736,11 @@
   - **浅色 · Anime**：全画布冰蓝→薰衣草紫→樱粉渐变（`#9ee4ff → #d4cbff → #ffbae8 → #b5e4ff`），文字锁定深海靛紫 `#061d27` 保证高对比度。
   - **深色 · Movie / Anime**：背景分别升级为深海青碧渐变与暮光青靛樱紫渐变，焦散光斑亮度提升至与浮光按钮一致的色域，并直接挂载于 `.prism-backdrop` 贯穿整屏与悬浮顶栏毛玻璃后方。
 - 校验：`typecheck`、HTTP/默认双模式 `build`、`python scripts/check_scope.py` 与 `git diff --check` 全部通过；已重新采集并目视核对 [phase6-screenshots](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase6-screenshots/)（零报错、零溢出）。
+
+### Phase 6.2 电影频道配色更新：酡颜色 `#ED9874` × 牙色 `#E9EEB9`（去蓝去绿）
+- 按产品负责人确认（从上传色卡选定第 1 组），将 **Movies** 主题切换为 **酡颜色 `#ED9874` × 牙色 `#E9EEB9`**，与 **Anime** 的冰蓝 `#31e5ff` × 樱粉 `#ffc2ee` 形成鲜明冷暖区分：
+  - 更新 `frontend/src/components/PrismLogo.tsx` 与 `frontend/src/styles/phase6.css`（全画布渐变、浮光玻璃按钮、Agent 思考流光环、深/浅双主题字色与玻璃边光）。
+  - 一并修复目视检出的 3 处细节：覆盖 `.detail-drawer`/`.library-drawer`/`.choose-dialog` 内层 Movie 旧青色 token；优化浅色 Movie 左上角 `PRISM` 字标对比度；统一深/浅 Movie 禁用态发送按钮色温。
+- 注：保留 `genrePalette.ts` / `typographicPoster.ts` 与 `phase5.test.tsx` 既有断言不变（卡片内未授权占位海报仍以冷深色调与暖桃牙色形成冷暖影院反差）。
+- 校验：`typecheck`、Vitest **23 个测试文件 / 136 项通过**（`24.81s`，CSS 修复后二次执行 HTTP/默认双模式 `build`、`python scripts/check_scope.py`、`git diff --check` 全部通过）。
+- 实机截图：[phase6-screenshots](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase6-screenshots/)（零报错、零溢出、零青色残留）。

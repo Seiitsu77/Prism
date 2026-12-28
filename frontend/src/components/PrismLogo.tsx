@@ -40,22 +40,22 @@ export function PrismLogo({ domain, theme: themeOverride, size = 24 }: PrismLogo
           }
       : theme === 'light'
         ? {
-            spec: '#e8ffff',
-            hi: '#03c9c2',
-            mid: '#0095b8',
-            lo: '#006a8e',
-            deep: '#043c54',
+            spec: '#fffaf0',
+            hi: '#E9EEB9',
+            mid: '#ED9874',
+            lo: '#cf643c',
+            deep: '#7c3219',
             ridge: 'rgba(255,255,255,0.9)',
-            rim: 'rgba(6,38,52,0.18)',
+            rim: 'rgba(56,28,14,0.18)',
           }
         : {
-            spec: '#e6fdff',
-            hi: '#6dfaff',
-            mid: '#15c9d9',
-            lo: '#0088af',
-            deep: '#05445c',
-            ridge: 'rgba(255,255,255,0.78)',
-            rim: 'rgba(255,255,255,0.3)',
+            spec: '#fff8ec',
+            hi: '#E9EEB9',
+            mid: '#f0ab86',
+            lo: '#ED9874',
+            deep: '#782f16',
+            ridge: 'rgba(255,255,255,0.8)',
+            rim: 'rgba(255,236,214,0.34)',
           };
 
   const idLeft = `prism-l-${uid}`;

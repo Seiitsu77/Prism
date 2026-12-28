@@ -70,16 +70,27 @@
 
 /* -------------------------------------------------------------------------
  * 1. Dual-Theme & High-Vitality Optical Tokens
+ *    - Movie: 酡颜色 #ED9874 × 牙色 #E9EEB9 (zero blue, zero green — warm 35mm cinema)
+ *    - Anime: 冰蓝 #31e5ff × 樱粉 #ffc2ee (cool luminous prism)
  * ------------------------------------------------------------------------- */
 .prism-shell[data-domain='movie'] {
-  --p6-btn-grad: linear-gradient(125deg, #0088af 0%, #03e6cf 56%, #6dfaff 100%);
-  --p6-btn-grad-hover: linear-gradient(125deg, #00a2cc 0%, #26f2d8 52%, #97fcff 100%);
-  --p6-btn-ink: #03151c;
-  --p6-btn-glow: rgba(3, 230, 207, 0.36);
-  --p6-spectrum: linear-gradient(95deg, #0088af, #03e6cf, #6dfaff, #5bf5b8, #0088af);
-  --p6-orb-1: rgba(0, 184, 219, 0.32);
-  --p6-orb-2: rgba(3, 230, 207, 0.24);
-  --p6-orb-3: rgba(109, 250, 255, 0.2);
+  --accent-primary: #ed9874;
+  --accent-highlight: #e9eeb9;
+  --accent-highlight-contrast: #241208;
+  --accent-soft: rgba(237, 152, 116, 0.2);
+  --accent-border: rgba(233, 238, 185, 0.38);
+  --accent-contrast: #211108;
+  --accent-glow: rgba(237, 152, 116, 0.38);
+  --caustic-1: rgba(237, 152, 116, 0.28);
+  --caustic-2: rgba(233, 238, 185, 0.22);
+  --p6-btn-grad: linear-gradient(125deg, #de714a 0%, #ed9874 52%, #e9eeb9 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #eb825c 0%, #f4ab89 50%, #f1f5cc 100%);
+  --p6-btn-ink: #241208;
+  --p6-btn-glow: rgba(237, 152, 116, 0.42);
+  --p6-spectrum: linear-gradient(95deg, #d96a43, #ed9874, #e9eeb9, #f2b793, #d96a43);
+  --p6-orb-1: rgba(237, 152, 116, 0.42);
+  --p6-orb-2: rgba(233, 238, 185, 0.32);
+  --p6-orb-3: rgba(242, 183, 147, 0.3);
 }
 
 .prism-shell[data-domain='anime'] {
@@ -113,10 +124,20 @@
 }
 
 .prism-shell[data-theme='dark'][data-domain='movie'] {
-  --p6-canvas-grad: linear-gradient(135deg, #042130 0%, #053340 36%, #072838 70%, #043235 100%);
-  --p6-orb-1: rgba(0, 178, 220, 0.42);
-  --p6-orb-2: rgba(3, 230, 207, 0.34);
-  --p6-orb-3: rgba(109, 250, 255, 0.28);
+  --p6-nav-bg: rgba(34, 18, 13, 0.48);
+  --p6-nav-border: rgba(233, 238, 185, 0.22);
+  --p6-nav-top-spec: rgba(255, 240, 224, 0.3);
+  --p6-glass-card: rgba(38, 20, 14, 0.46);
+  --p6-glass-card-strong: rgba(31, 17, 12, 0.62);
+  --p6-glass-rim: rgba(233, 238, 185, 0.18);
+  --p6-ink-strong: #fdf7ef;
+  --p6-ink-body: rgba(247, 234, 220, 0.9);
+  --p6-ink-muted: rgba(226, 204, 184, 0.78);
+  --p6-theatre-scrim: rgba(18, 9, 6, 0.72);
+  --p6-canvas-grad: linear-gradient(135deg, #21100a 0%, #3d1d13 38%, #2e2b14 76%, #1f130d 100%);
+  --p6-orb-1: rgba(237, 152, 116, 0.44);
+  --p6-orb-2: rgba(233, 238, 185, 0.32);
+  --p6-orb-3: rgba(209, 107, 71, 0.36);
   background: var(--p6-canvas-grad);
 }
 
@@ -159,23 +180,82 @@
 }
 
 .prism-shell[data-theme='light'][data-domain='movie'] {
-  --accent-primary: #006d91;
-  --accent-highlight: #00b8b0;
-  --accent-highlight-contrast: #02141a;
-  --accent-soft: rgba(0, 152, 184, 0.18);
-  --accent-border: rgba(0, 118, 155, 0.38);
+  --ink-primary: #2d1a0f;
+  --ink-secondary: #4c2e1c;
+  --ink-muted: #69442e;
+  --ink-faint: #845e45;
+  --line-subtle: rgba(68, 32, 16, 0.12);
+  --line-strong: rgba(68, 32, 16, 0.22);
+  --accent-primary: #c45732;
+  --accent-highlight: #d4825a;
+  --accent-highlight-contrast: #ffffff;
+  --accent-soft: rgba(237, 152, 116, 0.22);
+  --accent-border: rgba(196, 87, 50, 0.36);
   --accent-contrast: #ffffff;
-  --accent-glow: rgba(0, 198, 184, 0.4);
-  --p6-canvas: #b8eef6;
-  --p6-canvas-grad: linear-gradient(135deg, #9be7f2 0%, #a8f5e6 38%, #c7f0ff 72%, #8ce2ec 100%);
-  --p6-btn-grad: linear-gradient(125deg, #00779c 0%, #03c9be 58%, #3ee6d8 100%);
-  --p6-btn-grad-hover: linear-gradient(125deg, #008bb5 0%, #09dccf 56%, #68f0e4 100%);
-  --p6-btn-ink: #ffffff;
-  --p6-btn-glow: rgba(0, 168, 175, 0.38);
-  --p6-orb-1: rgba(0, 186, 224, 0.48);
-  --p6-orb-2: rgba(3, 230, 207, 0.46);
-  --p6-orb-3: rgba(92, 245, 180, 0.42);
+  --accent-glow: rgba(237, 152, 116, 0.42);
+  --p6-ink-strong: #2b180d;
+  --p6-ink-body: #472b1a;
+  --p6-ink-muted: #64402a;
+  --p6-canvas: #f5d8be;
+  --p6-canvas-grad: linear-gradient(135deg, #ed9874 0%, #f5c8a2 42%, #e9eeb9 82%, #f4be9a 100%);
+  --p6-btn-grad: linear-gradient(125deg, #d15f38 0%, #ed9874 52%, #e9eeb9 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #de6d46 0%, #f2a988 50%, #f0f4c7 100%);
+  --p6-btn-ink: #291408;
+  --p6-btn-glow: rgba(217, 106, 67, 0.38);
+  --p6-orb-1: rgba(237, 152, 116, 0.56);
+  --p6-orb-2: rgba(233, 238, 185, 0.6);
+  --p6-orb-3: rgba(242, 186, 150, 0.46);
+  --p6-theatre-scrim: rgba(46, 22, 12, 0.36);
   background: var(--p6-canvas-grad);
+}
+
+/* Override nested drawer/dialog domain tokens so Movie stays Tuo Coral x Ivory everywhere */
+.prism-shell[data-domain='movie'] .detail-drawer[data-domain='movie'],
+.prism-shell[data-domain='movie'] .library-drawer[data-domain='movie'],
+.prism-shell[data-domain='movie'] .choose-dialog {
+  --accent-primary: #ed9874;
+  --accent-highlight: #e9eeb9;
+  --accent-highlight-contrast: #241208;
+  --accent-soft: rgba(237, 152, 116, 0.2);
+  --accent-border: rgba(233, 238, 185, 0.38);
+  --accent-contrast: #211108;
+  --accent-glow: rgba(237, 152, 116, 0.38);
+}
+
+.prism-shell[data-theme='light'][data-domain='movie'] .detail-drawer[data-domain='movie'],
+.prism-shell[data-theme='light'][data-domain='movie'] .library-drawer[data-domain='movie'],
+.prism-shell[data-theme='light'][data-domain='movie'] .choose-dialog {
+  --accent-primary: #c45732;
+  --accent-highlight: #d4825a;
+  --accent-highlight-contrast: #ffffff;
+  --accent-soft: rgba(237, 152, 116, 0.22);
+  --accent-border: rgba(196, 87, 50, 0.36);
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(237, 152, 116, 0.42);
+}
+
+.prism-shell[data-theme='light'][data-domain='movie'] .prism-wordmark {
+  background: linear-gradient(110deg, #4f1d0a 0%, #b54824 55%, #de7249 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+}
+
+.prism-shell[data-domain='movie'] .composer-send:disabled {
+  background: rgba(237, 152, 116, 0.24) !important;
+  border-color: rgba(233, 238, 185, 0.25) !important;
+  color: rgba(255, 240, 224, 0.7) !important;
+}
+
+.prism-shell[data-theme='light'][data-domain='movie'] .composer-send:disabled {
+  background: rgba(196, 87, 50, 0.16) !important;
+  border-color: rgba(196, 87, 50, 0.28) !important;
+  color: #5c2b16 !important;
+}
+
+.prism-shell[data-theme='light'][data-domain='movie'] .msg-row--user .msg-bubble {
+  color: #291408 !important;
+  font-weight: 500;
 }
 
 .prism-shell[data-theme='light'][data-domain='anime'] {
@@ -515,7 +595,7 @@
   border: 1.5px solid transparent !important;
   background-image:
     linear-gradient(var(--p6-glass-card-strong), var(--p6-glass-card-strong)),
-    conic-gradient(from var(--prism-angle), #0088af, #03e6cf, #6dfaff, #ffc2ee, #0088af) !important;
+    conic-gradient(from var(--prism-angle), #d96a43, #ed9874, #e9eeb9, #f5c8a2, #d96a43) !important;
   background-origin: border-box !important;
   background-clip: padding-box, border-box !important;
   animation: prism-spin 2.4s linear infinite;
