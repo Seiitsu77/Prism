@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import {
   Bookmark,
   Calendar,
@@ -33,8 +33,16 @@ import { ItemArtwork } from './ItemArtwork';
 import { MetadataAttribution } from './MetadataAttribution';
 import { WhyThisPanel } from './WhyThisPanel';
 
+export interface PosterOriginRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 interface ItemDetailDrawerProps {
   item: Item | null;
+  originRect?: PosterOriginRect | null;
   metadata: MediaPresentationMetadata | null;
   displayEntry?: DisplayItem;
   displayLookupPending?: boolean;
@@ -60,6 +68,7 @@ interface ItemDetailDrawerProps {
 
 export function ItemDetailDrawer({
   item,
+  originRect = null,
   metadata,
   displayEntry,
   displayLookupPending = false,
@@ -85,6 +94,7 @@ export function ItemDetailDrawer({
   const { locale, t } = useI18n();
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
+  const posterStageRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const whySectionRef = useRef<HTMLElement>(null);
 
@@ -95,6 +105,52 @@ export function ItemDetailDrawer({
     closeBtnRef,
     item ? `[data-testid="rec-card-${item.item_key}"] .rec-artwork-btn` : undefined,
   );
+
+  // Shared-element FLIP animation: smoothly fly the clicked poster to the left theatre stage.
+  useLayoutEffect(() => {
+    if (!item || !originRect) return;
+    const posterEl = posterStageRef.current;
+    if (!posterEl || typeof posterEl.getBoundingClientRect !== 'function') return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const target = posterEl.getBoundingClientRect();
+    if (target.width <= 0 || target.height <= 0 || originRect.width <= 0 || originRect.height <= 0) {
+      return;
+    }
+
+    const dx = originRect.left - target.left;
+    const dy = originRect.top - target.top;
+    const sx = originRect.width / target.width;
+    const sy = originRect.height / target.height;
+
+    posterEl.style.transition = 'none';
+    posterEl.style.transformOrigin = 'top left';
+    posterEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+    posterEl.style.opacity = '0.92';
+
+    const raf = window.requestAnimationFrame(() => {
+      posterEl.style.transition =
+        'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease';
+      posterEl.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
+      posterEl.style.opacity = '1';
+    });
+
+    const cleanupTimer = window.setTimeout(() => {
+      posterEl.style.transition = '';
+      posterEl.style.transformOrigin = '';
+      posterEl.style.transform = '';
+      posterEl.style.opacity = '';
+    }, 480);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(cleanupTimer);
+    };
+  }, [item?.item_key, originRect]);
 
   useEffect(() => {
     if (!item || focusSection !== 'why') return;
@@ -155,7 +211,7 @@ export function ItemDetailDrawer({
 
   return (
     <div
-      className="drawer-overlay"
+      className="drawer-overlay theatre-overlay"
       role="presentation"
       onClick={(ev) => {
         if (ev.target === ev.currentTarget) onClose();
@@ -163,7 +219,7 @@ export function ItemDetailDrawer({
     >
       <div
         ref={drawerRef}
-        className="detail-drawer"
+        className="detail-drawer theatre-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -172,31 +228,12 @@ export function ItemDetailDrawer({
         data-domain={domain}
         data-item-key={item.item_key}
       >
-        <div className="drawer-header">
-          <div className="drawer-header-meta">
-            <span className="status-pill" style={{ fontSize: 11 }}>
-              {t.domain[domain].detailLabel}
-            </span>
-            {metadata?.release_label ? (
-              <span className="drawer-release-meta">{metadata.release_label}</span>
-            ) : metadata?.release_year ? (
-              <span className="drawer-release-meta mono-num">{metadata.release_year}</span>
-            ) : null}
-          </div>
-
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className="icon-btn"
-            aria-label={t.detail.closeAria}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="drawer-scroll">
-          <div className={`detail-artwork-frame ${!isAnime ? 'detail-artwork-frame--movie' : ''}`}>
+        <div
+          ref={posterStageRef}
+          className={`theatre-poster-stage ${!isAnime ? 'is-movie' : 'is-anime'}`}
+          data-testid="theatre-poster-stage"
+        >
+          <div className={`detail-artwork-frame theatre-artwork-frame ${!isAnime ? 'detail-artwork-frame--movie' : ''}`}>
             <ItemArtwork
               itemKey={item.item_key}
               isMissingTitle={isMissingTitle}
@@ -231,6 +268,33 @@ export function ItemDetailDrawer({
               )}
             </div>
           </div>
+        </div>
+
+        <div className="theatre-card-panel">
+          <div className="drawer-header">
+            <div className="drawer-header-meta">
+              <span className="status-pill" style={{ fontSize: 11 }}>
+                {t.domain[domain].detailLabel}
+              </span>
+              {metadata?.release_label ? (
+                <span className="drawer-release-meta">{metadata.release_label}</span>
+              ) : metadata?.release_year ? (
+                <span className="drawer-release-meta mono-num">{metadata.release_year}</span>
+              ) : null}
+            </div>
+
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="icon-btn"
+              aria-label={t.detail.closeAria}
+              onClick={onClose}
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="drawer-scroll">
 
           <div className="detail-content">
             <div>
@@ -414,6 +478,7 @@ export function ItemDetailDrawer({
                 </div>
               </section>
             )}
+          </div>
           </div>
         </div>
       </div>

@@ -8,15 +8,18 @@ import {
   Globe,
   LineChart,
   MessageSquareText,
+  Moon,
   PanelRightClose,
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import type { Domain, MockFaultMode, SessionState } from '../types/contract';
 import { GUIDED_FLOW_PROMPTS } from '../mocks/flowData';
 import { SUPPORTED_DOMAINS } from '../presentation/domainRegistry';
 import { useI18n } from '../i18n/I18nContext';
+import { useTheme } from '../theme/ThemeContext';
 import { CatalogSearchBar } from './CatalogSearchBar';
 import { PrismLogo } from './PrismLogo';
 
@@ -84,6 +87,7 @@ export function HeaderBar({
   onSendSamplePrompt,
 }: HeaderBarProps) {
   const { locale, toggleLocale, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -139,6 +143,38 @@ export function HeaderBar({
       )}
 
       <div className="prism-header-actions">
+        <button
+          type="button"
+          className="icon-btn theme-switch-btn"
+          aria-label={
+            theme === 'dark'
+              ? locale === 'en'
+                ? 'Switch to light theme'
+                : '切换为浅色主题'
+              : locale === 'en'
+                ? 'Switch to dark theme'
+                : '切换为深色主题'
+          }
+          title={
+            theme === 'dark'
+              ? locale === 'en'
+                ? 'Light mode'
+                : '浅色模式'
+              : locale === 'en'
+                ? 'Dark mode'
+                : '深色模式'
+          }
+          data-testid="theme-toggle-btn"
+          data-theme={theme}
+          onClick={toggleTheme}
+        >
+          {theme === 'dark' ? (
+            <Sun size={14} aria-hidden="true" />
+          ) : (
+            <Moon size={14} aria-hidden="true" />
+          )}
+        </button>
+
         <button
           type="button"
           className="icon-btn locale-switch-btn"

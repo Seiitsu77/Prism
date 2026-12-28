@@ -702,3 +702,30 @@
   3. 对话流式输出与后端真实工具调用返回卡片结构。
   4. 获授权海报图片域名白名单与可靠简介/评分元数据来源（严禁未经批准接入 TMDB）。
 - **Git 状态**：仅计划在 `feature/frontend` 本地提交（不推送、不合并、不部署）；未提交预存未跟踪文件 `docs/frontend/HANDOFF.md`。
+
+## 24. Phase 6 完成：等轴折叠玻璃 Logo、深浅双主题、悬浮液态玻璃与 FLIP 剧院转场
+
+- **开发分支与基线**：`feature/frontend`（基线 `38a3430`）。
+- **核心改动**：
+  1. **等轴折叠玻璃 Prism Logo**（`frontend/src/components/PrismLogo.tsx`）：按用户选定的方案 A 替换旧版物理射线三角线框，使用 3 块渐变切面与镜面脊线；通过 `useTheme()` + `domain` **同时随频道（Movie / Anime）与主题（Dark / Light）动态变色**，并使用 `useId()` 隔离渐变 ID。
+  2. **深色 + 浅色双主题系统**（`frontend/src/theme/ThemeContext.tsx`, `HeaderBar.tsx`, `main.tsx`, `phase6.css`）：默认深色并支持顶栏一键切换浅色/深色（`data-testid="theme-toggle-btn"`），持久化至 `prism.theme.v1` 并同步 `document.documentElement[data-theme]`。
+     - **深色主题**：黑曜石暗底 + 呼吸焦散氛围光；Movies 保留 `#0088af`/`#6dfaff` 并注入青碧→薄荷浮光色散，Anime 保留 `#31e5ff`/`#ffc2ee` 并注入冰蓝→柔紫→樱粉光谱。
+     - **浅色主题**：清透珠光冰蓝/淡樱粉画布 + 柔和漂移焦散池，保证正文、卡片、输入框、角标与按钮高对比度可读。
+  3. **悬浮液态玻璃导航岛与动态浮光玻璃按钮**（`phase6.css`）：
+     - 顶栏改为 `position: fixed` 悬浮圆角玻璃岛（`blur(22px) saturate(190%)` + 方向性 `1px` 镜面亮边 + 底部光谱脊线），主内容滚动时真实从顶栏后方穿过折射。
+     - 主按钮、分段频道滑块与选中筛选胶囊采用双色高活力渐变 + `1px` 顶部内高光 + 浮起投影 + 悬停高光扫射 + `scale(0.96)` 按压弹性反馈。
+     - 卡片悬停叠加零重渲染的鼠标跟随边缘镜面高光（`--mx`/`--my`）。
+  4. **Agent 思考动态光效**（`AssistantPanel.tsx`, `phase6.css`）：请求等待期间展示旋转 `conic-gradient` 光谱玻璃边框与 5 根光学律动光柱（`data-testid="assistant-thinking-glow"`），遵守 `prefers-reduced-motion: reduce`。
+  5. **海报点击 FLIP 共享元素剧院转场**（`ItemDetailDrawer.tsx`, `App.tsx`, `phase6.css`）：点击推荐/搜索/助手内联卡片时捕获海报 `getBoundingClientRect()`，桌面端以 GPU `transform` 将海报干净利落放大并飞至左侧剧院舞台（`theatre-poster-stage`），右侧同步展开液态玻璃详情卡片；移动端 `390×844` 自动切换为上方居中海报 + 底部玻璃抽屉升起；完整保留 `Escape` 关闭与焦点归还。
+- **新增测试**：`frontend/src/test/phase6.test.tsx`（4 项：等轴 Logo 双频道双主题变色、深浅主题切换持久化与 Logo 联动、剧院详情展示与 `Escape` 关闭、5 根光学律动思考光柱）。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**23 个测试文件 / 136 项测试全部通过**（`30.51s`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-Bl2R9mk0.css` `115.32 kB` / `20.68 kB` gzip，`index-C6J8qiMK.js` `466.74 kB` / `138.04 kB` gzip，`2.67s`）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-Bl2R9mk0.css` `115.32 kB` / `20.68 kB` gzip，`index-Sps3xhaw.js` `466.74 kB` / `138.03 kB` gzip，`2.61s`）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **真实浏览器截图验收（Chrome Headless CDP，mock 模式，零控制台错误/零异常/零横向溢出）**：
+  - 截图目录：`C:\Users\QingH\.gemini\antigravity\brain\404cd8ff-a465-478f-a9a0-0116aec929fe\phase6-screenshots\`（共 10 张，覆盖深/浅 × 电影/动漫 × 桌面 `1440×900` / 手机 `390×844` × 滚动穿透玻璃 × 剧院详情浮层）
+  - 目视发现并已修复：1）浅色模式下 `.composer-input` 仍保留深色底；2）浅色模式下海报左上角 `#1/#2` 角标文字随主题变暗，已统一锁定深色磨砂底白字；3）移动端 `390×844` 三行悬浮顶栏轻压 Hero 顶部，已将移动端 `.prism-main` 上边距调至 `168px`；4）剧院卡片 `.drawer-header` 增加 `flex-shrink: 0`；5）优化浅色模式 `就看这个` 按钮对比度。
+- **Git 状态**：仅在 `feature/frontend` 本地提交（不推送、不合并、不部署）；未提交预存未跟踪文件 `docs/frontend/HANDOFF.md`。

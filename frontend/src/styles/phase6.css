@@ -1,0 +1,836 @@
+/* =========================================================================
+ * Phase 6 · Prism Luminous Liquid Glass, Dual Theme & FLIP Theatre Motion
+ * - Dynamic Isometric Folded-Glass Prism Logo follows domain + theme
+ * - Dual Themes: Dark (obsidian glass) & Light (pearl-refraction glass)
+ * - Floating Liquid Glass Navigation Island with content scrolling behind
+ * - Dynamic Luminous Glass Buttons (dual-tone gradient, specular rim, sweep)
+ * - Agent Thinking Optical Rim + 5-Bar Spectral Equalizer
+ * - Shared-Element FLIP Theatre Showcase (poster flies left, card expands)
+ * - Full prefers-reduced-motion compliance
+ * ========================================================================= */
+
+@property --prism-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes prism-spin {
+  to {
+    --prism-angle: 360deg;
+  }
+}
+
+@keyframes prism-orb-drift-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(36px, 22px, 0) scale(1.08); }
+}
+
+@keyframes prism-orb-drift-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-42px, 18px, 0) scale(1.1); }
+}
+
+@keyframes prism-orb-drift-c {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(20px, -28px, 0) scale(1.06); }
+}
+
+@keyframes prism-eq-bar {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.72; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes theatre-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes theatre-card-unfold {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes theatre-sheet-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* -------------------------------------------------------------------------
+ * 1. Dual-Theme & High-Vitality Optical Tokens
+ * ------------------------------------------------------------------------- */
+.prism-shell[data-domain='movie'] {
+  --p6-btn-grad: linear-gradient(125deg, #0088af 0%, #03e6cf 56%, #6dfaff 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #00a2cc 0%, #26f2d8 52%, #97fcff 100%);
+  --p6-btn-ink: #03151c;
+  --p6-btn-glow: rgba(3, 230, 207, 0.36);
+  --p6-spectrum: linear-gradient(95deg, #0088af, #03e6cf, #6dfaff, #5bf5b8, #0088af);
+  --p6-orb-1: rgba(0, 184, 219, 0.32);
+  --p6-orb-2: rgba(3, 230, 207, 0.24);
+  --p6-orb-3: rgba(109, 250, 255, 0.2);
+}
+
+.prism-shell[data-domain='anime'] {
+  --p6-btn-grad: linear-gradient(125deg, #31e5ff 0%, #a8c7ff 48%, #ffc2ee 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #5beeff 0%, #c0d6ff 46%, #ffd6f4 100%);
+  --p6-btn-ink: #0d1324;
+  --p6-btn-glow: rgba(255, 194, 238, 0.4);
+  --p6-spectrum: linear-gradient(95deg, #31e5ff, #8abfff, #ffc2ee, #b898ff, #31e5ff);
+  --p6-orb-1: rgba(49, 229, 255, 0.28);
+  --p6-orb-2: rgba(255, 194, 238, 0.3);
+  --p6-orb-3: rgba(164, 134, 255, 0.22);
+}
+
+/* Dark theme surfaces */
+.prism-shell[data-theme='dark'] {
+  --p6-canvas: #060a10;
+  --p6-nav-bg: rgba(10, 16, 26, 0.56);
+  --p6-nav-border: rgba(255, 255, 255, 0.14);
+  --p6-nav-top-spec: rgba(255, 255, 255, 0.24);
+  --p6-nav-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --p6-glass-card: rgba(12, 19, 29, 0.68);
+  --p6-glass-card-strong: rgba(11, 17, 26, 0.84);
+  --p6-glass-rim: rgba(255, 255, 255, 0.11);
+  --p6-ink-strong: #f5fafc;
+  --p6-ink-body: rgba(226, 236, 242, 0.86);
+  --p6-ink-muted: rgba(182, 200, 212, 0.74);
+  --p6-pill-bg: rgba(255, 255, 255, 0.06);
+  --p6-pill-hover: rgba(255, 255, 255, 0.12);
+  --p6-orb-opacity: 0.24;
+  --p6-theatre-scrim: rgba(3, 6, 12, 0.74);
+  background: var(--p6-canvas);
+}
+
+/* Light theme surfaces — luminous airy pearl glass with crisp ink */
+.prism-shell[data-theme='light'] {
+  --bg-canvas: #eef5f9;
+  --bg-surface: rgba(255, 255, 255, 0.78);
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --ink-primary: #0d1d26;
+  --ink-secondary: #2e4350;
+  --ink-muted: #506675;
+  --ink-faint: #6c8291;
+  --line-subtle: rgba(12, 34, 48, 0.1);
+  --line-strong: rgba(12, 34, 48, 0.18);
+
+  --p6-canvas: #eef5f9;
+  --p6-nav-bg: rgba(255, 255, 255, 0.6);
+  --p6-nav-border: rgba(255, 255, 255, 0.85);
+  --p6-nav-top-spec: rgba(255, 255, 255, 0.98);
+  --p6-nav-shadow: 0 18px 42px -20px rgba(8, 42, 62, 0.26), 0 2px 10px -4px rgba(8, 42, 62, 0.1);
+  --p6-glass-card: rgba(255, 255, 255, 0.66);
+  --p6-glass-card-strong: rgba(255, 255, 255, 0.84);
+  --p6-glass-rim: rgba(255, 255, 255, 0.88);
+  --p6-ink-strong: #0a1b24;
+  --p6-ink-body: #253b47;
+  --p6-ink-muted: #4b6270;
+  --p6-pill-bg: rgba(12, 34, 48, 0.055);
+  --p6-pill-hover: rgba(12, 34, 48, 0.1);
+  --p6-orb-opacity: 0.42;
+  --p6-theatre-scrim: rgba(18, 34, 46, 0.42);
+  color: var(--p6-ink-strong);
+}
+
+.prism-shell[data-theme='light'][data-domain='movie'] {
+  --accent-primary: #00779c;
+  --accent-highlight: #00b8b0;
+  --accent-highlight-contrast: #02141a;
+  --accent-soft: rgba(0, 152, 184, 0.14);
+  --accent-border: rgba(0, 136, 175, 0.36);
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(0, 184, 176, 0.34);
+  --p6-canvas: #edf6f9;
+  --p6-btn-grad: linear-gradient(125deg, #00779c 0%, #03c9be 58%, #3ee6d8 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #008bb5 0%, #09dccf 56%, #68f0e4 100%);
+  --p6-btn-ink: #ffffff;
+  --p6-btn-glow: rgba(0, 168, 175, 0.34);
+  --p6-orb-1: rgba(0, 168, 214, 0.34);
+  --p6-orb-2: rgba(3, 230, 207, 0.28);
+  --p6-orb-3: rgba(102, 245, 190, 0.24);
+  background: linear-gradient(145deg, #eaf5f9 0%, #f5fbfc 52%, #eef9f7 100%);
+}
+
+.prism-shell[data-theme='light'][data-domain='anime'] {
+  --accent-primary: #0092bd;
+  --accent-highlight: #e052ad;
+  --accent-highlight-contrast: #ffffff;
+  --accent-soft: rgba(224, 82, 173, 0.12);
+  --accent-border: rgba(0, 155, 204, 0.34);
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(224, 82, 173, 0.28);
+  --p6-canvas: #f2f6fd;
+  --p6-btn-grad: linear-gradient(125deg, #00a8d4 0%, #7d96f7 52%, #f076c4 100%);
+  --p6-btn-grad-hover: linear-gradient(125deg, #0fbce8 0%, #93aaff 50%, #f792d3 100%);
+  --p6-btn-ink: #ffffff;
+  --p6-btn-glow: rgba(224, 82, 173, 0.32);
+  --p6-orb-1: rgba(49, 215, 255, 0.32);
+  --p6-orb-2: rgba(255, 150, 224, 0.34);
+  --p6-orb-3: rgba(160, 145, 255, 0.24);
+  background: linear-gradient(145deg, #edf5fd 0%, #f9f6fd 52%, #fdf0f8 100%);
+}
+
+/* -------------------------------------------------------------------------
+ * 2. Alive Breathing Ambient Caustics
+ * ------------------------------------------------------------------------- */
+.prism-backdrop {
+  opacity: 1 !important;
+  overflow: hidden;
+}
+
+.prism-caustic-orb {
+  opacity: var(--p6-orb-opacity) !important;
+  filter: blur(110px) !important;
+  will-change: transform;
+  transition: background 650ms ease, opacity 450ms ease;
+}
+
+.prism-caustic-orb--a {
+  background: var(--p6-orb-1) !important;
+  animation: prism-orb-drift-a 22s ease-in-out infinite;
+}
+
+.prism-caustic-orb--b {
+  background: var(--p6-orb-2) !important;
+  animation: prism-orb-drift-b 26s ease-in-out infinite;
+}
+
+.prism-caustic-orb--c {
+  background: var(--p6-orb-3) !important;
+  animation: prism-orb-drift-c 20s ease-in-out infinite;
+}
+
+/* -------------------------------------------------------------------------
+ * 3. Floating Liquid Glass Navigation Island (content scrolls underneath!)
+ * ------------------------------------------------------------------------- */
+.prism-shell {
+  position: relative;
+}
+
+.prism-header {
+  position: fixed !important;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  z-index: 45;
+  height: auto;
+  min-height: 58px;
+  padding: 8px 14px;
+  border-radius: 20px;
+  background: var(--p6-nav-bg) !important;
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid var(--p6-nav-border) !important;
+  box-shadow:
+    var(--p6-nav-shadow),
+    inset 0 1px 0 var(--p6-nav-top-spec),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  transition: background 320ms ease, border-color 320ms ease, box-shadow 320ms ease;
+}
+
+.prism-header::after {
+  content: '';
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: var(--p6-spectrum) !important;
+  opacity: 0.72 !important;
+  pointer-events: none;
+}
+
+/* Ensure scrolling main canvas and assistant rail start neatly beneath the floating island */
+.prism-body {
+  height: 100vh;
+  padding-top: 0;
+}
+
+.prism-main {
+  padding: 86px 28px 64px !important;
+}
+
+.prism-assistant-rail {
+  padding-top: 78px;
+  background: var(--p6-glass-card) !important;
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border-left: 1px solid var(--p6-glass-rim) !important;
+}
+
+/* Dynamic Prism Logo Hover Sheen */
+.prism-logo-wrap {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease;
+}
+
+.prism-brand:hover .prism-logo-wrap {
+  transform: scale(1.06) rotate(-2deg);
+  filter: drop-shadow(0 0 10px var(--p6-btn-glow));
+}
+
+.prism-logo-svg {
+  display: block;
+}
+
+.prism-wordmark {
+  background: var(--p6-btn-grad) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  font-weight: 800;
+}
+
+/* -------------------------------------------------------------------------
+ * 4. Dynamic Luminous Floating Glass Controls & Buttons
+ * ------------------------------------------------------------------------- */
+.accent-btn,
+.choose-confirm-btn,
+.composer-send:not(:disabled) {
+  position: relative;
+  overflow: hidden;
+  background: var(--p6-btn-grad) !important;
+  border: 1px solid rgba(255, 255, 255, 0.36) !important;
+  color: var(--p6-btn-ink) !important;
+  font-weight: 700;
+  box-shadow:
+    0 8px 22px -8px var(--p6-btn-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    filter 200ms ease;
+}
+
+.accent-btn::after,
+.choose-confirm-btn::after,
+.composer-send:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.accent-btn:hover,
+.choose-confirm-btn:hover,
+.composer-send:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 12px 28px -8px var(--p6-btn-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  filter: brightness(1.04);
+}
+
+.accent-btn:hover::after,
+.choose-confirm-btn:hover::after,
+.composer-send:not(:disabled):hover::after {
+  transform: translateX(120%);
+}
+
+.accent-btn:active,
+.choose-confirm-btn:active,
+.composer-send:not(:disabled):active,
+.icon-btn:active,
+.filter-chip:active,
+.domain-tab:active,
+.search-back-btn:active,
+.card-action-btn:active {
+  transform: scale(0.96) !important;
+}
+
+/* Selected Filter Chips — vibrant floating glass pills */
+.filter-chip.is-selected,
+.filter-chip[aria-pressed='true'] {
+  background: var(--p6-btn-grad) !important;
+  color: var(--p6-btn-ink) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+  font-weight: 700;
+  box-shadow:
+    0 6px 18px -6px var(--p6-btn-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+/* Domain Switcher Glass Pill */
+.domain-switcher {
+  background: var(--p6-pill-bg) !important;
+  border: 1px solid var(--p6-glass-rim) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.domain-switcher-thumb {
+  background: var(--p6-btn-grad) !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow:
+    0 6px 16px -6px var(--p6-btn-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms ease !important;
+}
+
+.domain-tab[aria-selected='true'] {
+  color: var(--p6-btn-ink) !important;
+  font-weight: 700;
+}
+
+.theme-switch-btn {
+  padding: 7px 9px !important;
+  border-radius: 999px !important;
+}
+
+/* Glass Icon Buttons & Tactile Depth */
+.icon-btn {
+  background: var(--p6-pill-bg);
+  border: 1px solid var(--p6-glass-rim);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 160ms ease, background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--p6-pill-hover);
+  border-color: var(--accent-border);
+}
+
+/* -------------------------------------------------------------------------
+ * 5. Cursor Specular Highlight on Cards + Glass Surface Harmony
+ * ------------------------------------------------------------------------- */
+.domain-hero,
+.search-view-header {
+  background: var(--p6-glass-card) !important;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--p6-glass-rim) !important;
+  box-shadow:
+    inset 0 1px 0 var(--p6-nav-top-spec),
+    0 16px 40px -28px rgba(0, 0, 0, 0.45);
+}
+
+.filter-studio,
+.search-filter-bar {
+  background: var(--p6-glass-card) !important;
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  border: 1px solid var(--p6-glass-rim) !important;
+  box-shadow: inset 0 1px 0 var(--p6-nav-top-spec);
+}
+
+.rec-card,
+.search-result-card {
+  position: relative;
+  background: var(--p6-glass-card-strong) !important;
+  border: 1px solid var(--p6-glass-rim) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 26px -20px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 260ms ease;
+}
+
+.rec-card::before,
+.search-result-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 10%),
+    color-mix(in srgb, var(--accent-highlight) 22%, transparent),
+    transparent 65%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+  z-index: 2;
+}
+
+.rec-card:hover,
+.search-result-card:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--accent-highlight) 58%, var(--p6-glass-rim)) !important;
+  box-shadow:
+    0 20px 42px -22px var(--p6-btn-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.rec-card:hover::before,
+.search-result-card:hover::before {
+  opacity: 1;
+}
+
+/* -------------------------------------------------------------------------
+ * 6. Agent Thinking Dynamic Luminous Glow + 5-Bar Spectral Equalizer
+ * ------------------------------------------------------------------------- */
+.assistant-panel.is-thinking .assistant-avatar {
+  box-shadow: 0 0 18px -2px var(--p6-btn-glow);
+  border-color: var(--accent-highlight);
+}
+
+.assistant-progress-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 13px;
+  border-radius: 999px;
+  background: var(--p6-glass-card-strong) !important;
+  border: 1.5px solid transparent !important;
+  background-image:
+    linear-gradient(var(--p6-glass-card-strong), var(--p6-glass-card-strong)),
+    conic-gradient(from var(--prism-angle), #0088af, #03e6cf, #6dfaff, #ffc2ee, #0088af) !important;
+  background-origin: border-box !important;
+  background-clip: padding-box, border-box !important;
+  animation: prism-spin 2.4s linear infinite;
+  box-shadow: 0 8px 24px -8px var(--p6-btn-glow);
+}
+
+.prism-shell[data-domain='anime'] .assistant-progress-pill {
+  background-image:
+    linear-gradient(var(--p6-glass-card-strong), var(--p6-glass-card-strong)),
+    conic-gradient(from var(--prism-angle), #31e5ff, #8abfff, #ffc2ee, #a886ff, #31e5ff) !important;
+}
+
+.prism-equalizer {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.prism-equalizer i {
+  display: block;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--p6-btn-grad);
+  transform-origin: center;
+  animation: prism-eq-bar 920ms ease-in-out infinite;
+}
+
+.prism-equalizer i:nth-child(2) { animation-delay: 120ms; }
+.prism-equalizer i:nth-child(3) { animation-delay: 240ms; }
+.prism-equalizer i:nth-child(4) { animation-delay: 360ms; }
+.prism-equalizer i:nth-child(5) { animation-delay: 480ms; }
+
+/* -------------------------------------------------------------------------
+ * 7. Shared-Element FLIP Theatre Showcase (Poster Left + Glass Card Right)
+ * ------------------------------------------------------------------------- */
+.theatre-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: var(--p6-theatre-scrim) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  animation: theatre-scrim-in 220ms ease;
+}
+
+.theatre-modal {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 22px;
+  width: min(1040px, 94vw) !important;
+  height: min(760px, 86vh) !important;
+  max-height: 86vh;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+
+.theatre-poster-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, opacity;
+  z-index: 2;
+}
+
+.theatre-artwork-frame {
+  width: 100% !important;
+  max-width: 340px !important;
+  margin: 0 !important;
+  border-radius: 18px !important;
+  overflow: hidden;
+  border: 1px solid var(--p6-nav-border) !important;
+  box-shadow:
+    0 32px 72px -20px rgba(0, 0, 0, 0.65),
+    0 0 36px -14px var(--p6-btn-glow) !important;
+}
+
+.theatre-artwork-frame.detail-artwork-frame--movie {
+  aspect-ratio: 2 / 3 !important;
+  max-height: min(510px, 74vh) !important;
+  height: auto !important;
+}
+
+.theatre-card-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--p6-glass-card-strong);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid var(--p6-nav-border);
+  box-shadow:
+    0 28px 70px -22px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 var(--p6-nav-top-spec);
+  animation: theatre-card-unfold 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.theatre-card-panel .drawer-header {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--p6-glass-rim);
+  background: transparent;
+}
+
+.theatre-card-panel .drawer-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 26px 32px;
+}
+
+/* -------------------------------------------------------------------------
+ * 8. Light-Theme Typography & Surface Overrides (high contrast guaranteed)
+ * ------------------------------------------------------------------------- */
+.prism-shell[data-theme='light'] .prism-tagline,
+.prism-shell[data-theme='light'] .domain-subtitle,
+.prism-shell[data-theme='light'] .search-view-meta,
+.prism-shell[data-theme='light'] .rec-meta-line,
+.prism-shell[data-theme='light'] .why5-copy,
+.prism-shell[data-theme='light'] .why5-summary,
+.prism-shell[data-theme='light'] .search-filter-honest-note,
+.prism-shell[data-theme='light'] .search-select-wrap,
+.prism-shell[data-theme='light'] .msg-rec-card-meta,
+.prism-shell[data-theme='light'] .assistant-sub,
+.prism-shell[data-theme='light'] .catalog-search-input::placeholder,
+.prism-shell[data-theme='light'] .composer-input::placeholder {
+  color: var(--p6-ink-muted) !important;
+}
+
+.prism-shell[data-theme='light'] .domain-title,
+.prism-shell[data-theme='light'] .search-view-title,
+.prism-shell[data-theme='light'] .rec-title,
+.prism-shell[data-theme='light'] .why5-highlight-text,
+.prism-shell[data-theme='light'] .section-title,
+.prism-shell[data-theme='light'] .detail-title,
+.prism-shell[data-theme='light'] .assistant-name,
+.prism-shell[data-theme='light'] .msg-rec-card-title,
+.prism-shell[data-theme='light'] .search-filter-head,
+.prism-shell[data-theme='light'] .search-back-btn,
+.prism-shell[data-theme='light'] .catalog-search-input,
+.prism-shell[data-theme='light'] .composer-input,
+.prism-shell[data-theme='light'] .icon-btn,
+.prism-shell[data-theme='light'] .domain-tab[aria-selected='false'],
+.prism-shell[data-theme='light'] .filter-chip:not(.is-selected) {
+  color: var(--p6-ink-strong) !important;
+}
+
+.prism-shell[data-theme='light'] .summary-pill,
+.prism-shell[data-theme='light'] .search-select-wrap select,
+.prism-shell[data-theme='light'] .why5-layer,
+.prism-shell[data-theme='light'] .why5-details,
+.prism-shell[data-theme='light'] .msg-rec-card,
+.prism-shell[data-theme='light'] .assistant-suggestion-chip,
+.prism-shell[data-theme='light'] .catalog-search-field,
+.prism-shell[data-theme='light'] .assistant-composer,
+.prism-shell[data-theme='light'] .composer-input {
+  background: rgba(255, 255, 255, 0.82) !important;
+  border-color: rgba(12, 34, 48, 0.14) !important;
+  color: var(--p6-ink-strong) !important;
+}
+
+.prism-shell[data-theme='light'] .assistant-composer {
+  background: rgba(255, 255, 255, 0.65) !important;
+  border-top: 1px solid rgba(12, 34, 48, 0.08) !important;
+}
+
+/* Keep poster rank badges crisp white-on-dark-glass in BOTH themes (posters stay dark cinematic) */
+.rec-rank,
+.rec-rank-badge,
+.prism-shell[data-theme='light'] .rec-rank,
+.prism-shell[data-theme='light'] .rec-rank-badge {
+  background: rgba(6, 10, 18, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  color: #f4f9fc !important;
+  backdrop-filter: blur(10px);
+}
+
+.prism-shell[data-theme='light'] .choose-trigger-btn,
+.prism-shell[data-theme='light'] .rec-choose-btn {
+  background: color-mix(in srgb, var(--accent-primary) 12%, rgba(255, 255, 255, 0.92)) !important;
+  border: 1px solid var(--accent-border) !important;
+  color: var(--p6-ink-strong) !important;
+}
+
+.prism-shell[data-theme='light'] .why5-highlight {
+  background: color-mix(in srgb, var(--accent-primary) 10%, rgba(255, 255, 255, 0.85)) !important;
+  border-color: var(--accent-border) !important;
+}
+
+.prism-shell[data-theme='light'] .msg-row--assistant .msg-bubble {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border: 1px solid rgba(12, 34, 48, 0.1) !important;
+  color: var(--p6-ink-strong) !important;
+}
+
+.prism-shell[data-theme='light'] .msg-row--user .msg-bubble {
+  background: var(--p6-btn-grad) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow: 0 8px 20px -10px var(--p6-btn-glow);
+}
+
+.prism-shell[data-theme='light'] .meta-tag,
+.prism-shell[data-theme='light'] .evidence-chip,
+.prism-shell[data-theme='light'] .ctx-chip,
+.prism-shell[data-theme='light'] .status-pill {
+  background: rgba(12, 34, 48, 0.06) !important;
+  border-color: rgba(12, 34, 48, 0.12) !important;
+  color: var(--p6-ink-body) !important;
+}
+
+.prism-shell[data-theme='light'] .ctx-chip--accent,
+.prism-shell[data-theme='light'] .msg-title-link,
+.prism-shell[data-theme='light'] .domain-eyebrow,
+.prism-shell[data-theme='light'] .search-view-eyebrow,
+.prism-shell[data-theme='light'] .why5-layer-label {
+  color: var(--accent-primary) !important;
+}
+
+.prism-shell[data-theme='light'] .msg-sync-cue,
+.prism-shell[data-theme='light'] .why5-stop-btn,
+.prism-shell[data-theme='light'] .assistant-stop-btn,
+.prism-shell[data-theme='light'] .card-action-btn,
+.prism-shell[data-theme='light'] .why-btn {
+  color: var(--p6-ink-strong) !important;
+  background: rgba(12, 34, 48, 0.06) !important;
+  border-color: rgba(12, 34, 48, 0.14) !important;
+}
+
+.prism-shell[data-theme='light'] .card-action-btn--like.is-active,
+.prism-shell[data-theme='light'] .rec-card.is-liked {
+  border-color: var(--accent-primary) !important;
+}
+
+.prism-shell[data-theme='light'] .prism-toast {
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: var(--p6-ink-strong) !important;
+  border-color: var(--accent-border) !important;
+  box-shadow: 0 18px 40px -16px rgba(8, 42, 62, 0.25);
+}
+
+.prism-shell[data-theme='light'] .empty-panel,
+.prism-shell[data-theme='light'] .choose-dialog,
+.prism-shell[data-theme='light'] .library-drawer {
+  background: rgba(255, 255, 255, 0.86) !important;
+  border-color: rgba(12, 34, 48, 0.14) !important;
+  color: var(--p6-ink-strong) !important;
+}
+
+.prism-shell[data-theme='light'] .mobile-assistant-fab {
+  background: var(--p6-btn-grad) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.5) !important;
+  box-shadow: 0 14px 30px -10px var(--p6-btn-glow);
+}
+
+/* -------------------------------------------------------------------------
+ * 9. Responsive Mobile & Tablet Layout (1920 / 1440 / 1280 / 390)
+ * ------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .prism-header {
+    top: 8px;
+    left: 10px;
+    right: 10px;
+    padding: 8px 10px;
+    border-radius: 16px;
+  }
+
+  .prism-main {
+    padding: 168px 14px 86px !important;
+  }
+
+  .prism-assistant-rail {
+    padding-top: 12px;
+    z-index: 80;
+  }
+
+  .theatre-overlay {
+    align-items: flex-end;
+    padding: 14px 0 0;
+  }
+
+  .theatre-modal {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    width: 100vw !important;
+    height: 92vh !important;
+    max-height: 92vh;
+  }
+
+  .theatre-artwork-frame {
+    max-width: 168px !important;
+  }
+
+  .theatre-card-panel {
+    border-radius: 22px 22px 0 0;
+    animation: theatre-sheet-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+  }
+
+  .theatre-card-panel .drawer-scroll {
+    padding: 16px 16px 28px;
+  }
+}
+
+/* -------------------------------------------------------------------------
+ * 10. Reduced Motion Accessibility
+ * ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .prism-caustic-orb,
+  .assistant-progress-pill,
+  .prism-equalizer i,
+  .theatre-overlay,
+  .theatre-card-panel {
+    animation: none !important;
+  }
+
+  .rec-card,
+  .search-result-card,
+  .accent-btn,
+  .accent-btn::after,
+  .choose-confirm-btn,
+  .choose-confirm-btn::after,
+  .prism-logo-wrap,
+  .domain-switcher-thumb {
+    transition: none !important;
+  }
+}

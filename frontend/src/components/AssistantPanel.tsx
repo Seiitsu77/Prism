@@ -167,7 +167,7 @@ export function AssistantPanel({
 
   return (
     <aside
-      className="assistant-panel"
+      className={`assistant-panel ${chatPending ? 'is-thinking' : ''}`}
       aria-label={t.assistant.aria}
       data-testid="assistant-panel"
       onKeyDown={handleKeyDown}
@@ -348,9 +348,15 @@ export function AssistantPanel({
             data-testid="assistant-progress"
             data-wait-phase={waitPhase}
           >
-            <div className="assistant-progress-pill">
-              <span className="typing-dot" aria-hidden="true" />
-              <span>
+            <div className="assistant-progress-pill" data-testid="assistant-thinking-glow">
+              <span className="prism-equalizer" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+                <i />
+                <i />
+              </span>
+              <span className="assistant-progress-text">
                 {waitPhase === 2 ? t.assistant.progressLong : t.assistant.progressShort}
               </span>
               {onStopChat && (

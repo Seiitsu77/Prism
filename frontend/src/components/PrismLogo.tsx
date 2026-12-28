@@ -1,48 +1,101 @@
+import { useId } from 'react';
 import type { Domain } from '../types/contract';
+import { useTheme, type ThemeMode } from '../theme/ThemeContext';
 
 interface PrismLogoProps {
   domain: Domain;
+  theme?: ThemeMode;
   size?: number;
 }
 
-export function PrismLogo({ domain, size = 24 }: PrismLogoProps) {
-  const c1 = domain === 'anime' ? '#31e5ff' : '#6dfaff';
-  const c2 = domain === 'anime' ? '#ffc2ee' : '#0088af';
-  const c3 = domain === 'anime' ? '#31e5ff' : '#0088af';
-  const gradId = `prism-logo-grad-${domain}`;
+/**
+ * Phase 6 Isometric Folded-Glass Prism mark (Option A).
+ * Adapts dynamically to both domain (movie / anime) and theme (dark / light).
+ */
+export function PrismLogo({ domain, theme: themeOverride, size = 24 }: PrismLogoProps) {
+  const { theme: ctxTheme } = useTheme();
+  const theme = themeOverride ?? ctxTheme;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+
+  const palette =
+    domain === 'anime'
+      ? theme === 'light'
+        ? {
+            spec: '#ffffff',
+            hi: '#f062bd',
+            mid: '#00b4d8',
+            lo: '#007ca3',
+            deep: '#5b42a6',
+            ridge: 'rgba(255,255,255,0.92)',
+            rim: 'rgba(23,26,43,0.16)',
+          }
+        : {
+            spec: '#fff4fc',
+            hi: '#ffc2ee',
+            mid: '#79cfff',
+            lo: '#31e5ff',
+            deep: '#246f99',
+            ridge: 'rgba(255,255,255,0.82)',
+            rim: 'rgba(255,255,255,0.32)',
+          }
+      : theme === 'light'
+        ? {
+            spec: '#e8ffff',
+            hi: '#03c9c2',
+            mid: '#0095b8',
+            lo: '#006a8e',
+            deep: '#043c54',
+            ridge: 'rgba(255,255,255,0.9)',
+            rim: 'rgba(6,38,52,0.18)',
+          }
+        : {
+            spec: '#e6fdff',
+            hi: '#6dfaff',
+            mid: '#15c9d9',
+            lo: '#0088af',
+            deep: '#05445c',
+            ridge: 'rgba(255,255,255,0.78)',
+            rim: 'rgba(255,255,255,0.3)',
+          };
+
+  const idLeft = `prism-l-${uid}`;
+  const idRight = `prism-r-${uid}`;
+  const idBase = `prism-b-${uid}`;
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 32 32"
+      viewBox="0 0 64 64"
       fill="none"
+      className="prism-logo-svg"
+      data-domain={domain}
+      data-theme={theme}
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id={gradId} x1="4" y1="6" x2="28" y2="26" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor={c1} />
-          <stop offset="52%" stopColor={c2} />
-          <stop offset="100%" stopColor={c3} />
+        <linearGradient id={idLeft} x1="12" y1="8" x2="36" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={palette.spec} stopOpacity="0.96" />
+          <stop offset="46%" stopColor={palette.hi} />
+          <stop offset="100%" stopColor={palette.lo} />
+        </linearGradient>
+        <linearGradient id={idRight} x1="32" y1="10" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={palette.hi} stopOpacity="0.92" />
+          <stop offset="56%" stopColor={palette.mid} stopOpacity="0.78" />
+          <stop offset="100%" stopColor={palette.deep} stopOpacity="0.94" />
+        </linearGradient>
+        <linearGradient id={idBase} x1="10" y1="42" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={palette.lo} stopOpacity="0.96" />
+          <stop offset="55%" stopColor={palette.hi} stopOpacity="0.72" />
+          <stop offset="100%" stopColor={palette.spec} stopOpacity="0.9" />
         </linearGradient>
       </defs>
-      {/* Incoming beam */}
-      <path d="M1 18 L11.2 15.6" stroke="rgba(255,255,255,0.72)" strokeWidth="1.4" strokeLinecap="round" />
-      {/* Refracted spectral fan */}
-      <path d="M21.2 14.4 L31 10" stroke={c1} strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.92" />
-      <path d="M22.2 16.4 L31 16.4" stroke={c2} strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.9" />
-      <path d="M23.2 18.6 L31 23" stroke={c3} strokeWidth="1.2" strokeLinecap="round" strokeOpacity="0.88" />
-      {/* Glass prism body */}
-      <path
-        d="M16 4.5 L26.5 25.5 H5.5 Z"
-        fill="rgba(255,255,255,0.06)"
-        stroke={`url(#${gradId})`}
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      {/* Internal caustic facet */}
-      <path d="M16 4.5 L19.4 25.5" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-      <path d="M11.2 15.6 L21.2 14.4 L23.2 18.6 Z" fill={`url(#${gradId})`} fillOpacity="0.18" />
+      <path d="M32 6 L10 47 L32 39 Z" fill={`url(#${idLeft})`} />
+      <path d="M32 6 L54 47 L32 39 Z" fill={`url(#${idRight})`} />
+      <path d="M10 47 L32 39 L54 47 L32 57 Z" fill={`url(#${idBase})`} />
+      <path d="M32 6 L32 39" stroke={palette.ridge} strokeWidth="1.35" strokeLinecap="round" />
+      <path d="M10 47 L32 39 L54 47" stroke={palette.ridge} strokeOpacity="0.52" strokeWidth="0.95" strokeLinejoin="round" />
+      <path d="M32 6 L54 47 L32 57 L10 47 Z" stroke={palette.rim} strokeWidth="1" strokeLinejoin="round" />
     </svg>
   );
 }

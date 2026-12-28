@@ -52,7 +52,8 @@ import {
 import type { SearchLikeOutcome } from './components/CatalogSearchBar';
 import { DashboardView, type RequestErrorSource } from './components/DashboardView';
 import { AssistantPanel, type ContextChangeHighlight, type RestoreDraftRequest } from './components/AssistantPanel';
-import { ItemDetailDrawer } from './components/ItemDetailDrawer';
+import { ItemDetailDrawer, type PosterOriginRect } from './components/ItemDetailDrawer';
+import { useTheme } from './theme/ThemeContext';
 import { LibraryDrawer, type LibraryTab } from './components/LibraryDrawer';
 import { ChooseThisDialog } from './components/ChooseThisDialog';
 import { AiSettingsPreviewModal } from './components/AiSettingsPreviewModal';
@@ -219,6 +220,7 @@ export function App({
   metadataLoading = false,
 }: AppProps) {
   const { locale, t } = useI18n();
+  const { theme } = useTheme();
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
   const labEnabled =
     enableRecommendationLab ?? import.meta.env.VITE_ENABLE_RECOMMENDATION_LAB === 'true';
@@ -241,6 +243,7 @@ export function App({
   const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
+  const [detailOriginRect, setDetailOriginRect] = useState<PosterOriginRect | null>(null);
   const [detailFocusSection, setDetailFocusSection] = useState<'why' | null>(null);
   const [detailOpenedFromSearch, setDetailOpenedFromSearch] = useState<boolean>(false);
   const [explanationData, setExplanationData] = useState<ExplanationResponse | null>(null);
@@ -1227,7 +1230,23 @@ export function App({
 
   const openItemDetail = useCallback(
     (item: Item, options?: { focusWhy?: boolean; fromSearch?: boolean }) => {
+      // Capture poster rect for smooth FLIP shared-element theatre transition.
+      let originRect: PosterOriginRect | null = null;
+      if (typeof document !== 'undefined') {
+        const safeKey = item.item_key.replace(/"/g, '\\"');
+        const artworkEl =
+          document.querySelector(`[data-testid="search-card-${safeKey}"] .rec-artwork`) ??
+          document.querySelector(`[data-testid="rec-card-${safeKey}"] .rec-artwork`) ??
+          document.querySelector(`[data-testid="assistant-card-${safeKey}"]`);
+        if (artworkEl && typeof artworkEl.getBoundingClientRect === 'function') {
+          const r = artworkEl.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            originRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+          }
+        }
+      }
       setLibraryOpen(false);
+      setDetailOriginRect(originRect);
       setDetailItem(item);
       setDetailFocusSection(options?.focusWhy ? 'why' : null);
       setDetailOpenedFromSearch(Boolean(options?.fromSearch));
@@ -2080,8 +2099,25 @@ export function App({
   const showOnboarding =
     !onboardingCompleted && (onboardingInProgress || (isFreshSession && !error));
 
+  const handleShellPointerMove = useCallback((ev: React.PointerEvent<HTMLDivElement>) => {
+    const target = ev.target as HTMLElement | null;
+    const card = target?.closest('.rec-card, .search-result-card') as HTMLElement | null;
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const x = ((ev.clientX - r.left) / r.width) * 100;
+    const y = ((ev.clientY - r.top) / r.height) * 100;
+    card.style.setProperty('--mx', `${x.toFixed(1)}%`);
+    card.style.setProperty('--my', `${y.toFixed(1)}%`);
+  }, []);
+
   return (
-    <div className="prism-shell" data-domain={activeDomain}>
+    <div
+      className="prism-shell"
+      data-domain={activeDomain}
+      data-theme={theme}
+      onPointerMove={handleShellPointerMove}
+    >
       {/* Optical Refraction Background Layer */}
       <div className="prism-backdrop" aria-hidden="true">
         <div className="prism-caustic-orb prism-caustic-orb--a" />
@@ -2315,9 +2351,10 @@ export function App({
         </button>
       )}
 
-      {/* Accessible Item Detail Drawer */}
+      {/* Accessible Item Detail Drawer (Phase 6 FLIP Theatre Showcase) */}
       <ItemDetailDrawer
         item={detailItem}
+        originRect={detailOriginRect}
         metadata={
           detailItem && effectiveMetadataProvider
             ? effectiveMetadataProvider(detailItem)
@@ -2346,6 +2383,7 @@ export function App({
         onClose={() => {
           explanationAbortRef.current?.abort();
           setDetailItem(null);
+          setDetailOriginRect(null);
           setDetailFocusSection(null);
           setDetailOpenedFromSearch(false);
           setExplanationData(null);

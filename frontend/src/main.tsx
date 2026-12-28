@@ -15,13 +15,17 @@ import './styles/phase3a.css';
 import './styles/phase3b.css';
 import './styles/phase4.css';
 import './styles/phase5.css';
+import './styles/phase6.css';
 import { I18nProvider } from './i18n/I18nContext';
+import { ThemeProvider } from './theme/ThemeContext';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <I18nProvider>
-      <App />
-    </I18nProvider>
+    <ThemeProvider>
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    </ThemeProvider>
   </StrictMode>,
 );
