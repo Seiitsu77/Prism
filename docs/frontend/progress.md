@@ -729,3 +729,10 @@
   - 截图目录：`C:\Users\QingH\.gemini\antigravity\brain\404cd8ff-a465-478f-a9a0-0116aec929fe\phase6-screenshots\`（共 10 张，覆盖深/浅 × 电影/动漫 × 桌面 `1440×900` / 手机 `390×844` × 滚动穿透玻璃 × 剧院详情浮层）
   - 目视发现并已修复：1）浅色模式下 `.composer-input` 仍保留深色底；2）浅色模式下海报左上角 `#1/#2` 角标文字随主题变暗，已统一锁定深色磨砂底白字；3）移动端 `390×844` 三行悬浮顶栏轻压 Hero 顶部，已将移动端 `.prism-main` 上边距调至 `168px`；4）剧院卡片 `.drawer-header` 增加 `flex-shrink: 0`；5）优化浅色模式 `就看这个` 按钮对比度。
 - **Git 状态**：仅在 `feature/frontend` 本地提交（不推送、不合并、不部署）；未提交预存未跟踪文件 `docs/frontend/HANDOFF.md`。
+
+### Phase 6.1 视觉一致性升级：全画布统一渐变与通透玻璃层次
+- 针对产品负责人反馈“浅色背景大部分仍是白色、颜色只体现在按钮上、整体缺乏一致性”，已升级 `frontend/src/styles/phase6.css`：
+  - **浅色 · Movie**：全画布青碧→薄荷→天蓝渐变（`#9be7f2 → #a8f5e6 → #c7f0ff → #8ce2ec`），导航岛/Hero/筛选/卡片/助手栏降至通透磨砂玻璃（`rgba(255,255,255,0.28–0.58)` + `blur`），彻底消除大块纯白板面。
+  - **浅色 · Anime**：全画布冰蓝→薰衣草紫→樱粉渐变（`#9ee4ff → #d4cbff → #ffbae8 → #b5e4ff`），文字锁定深海靛紫 `#061d27` 保证高对比度。
+  - **深色 · Movie / Anime**：背景分别升级为深海青碧渐变与暮光青靛樱紫渐变，焦散光斑亮度提升至与浮光按钮一致的色域，并直接挂载于 `.prism-backdrop` 贯穿整屏与悬浮顶栏毛玻璃后方。
+- 校验：`typecheck`、HTTP/默认双模式 `build`、`python scripts/check_scope.py` 与 `git diff --check` 全部通过；已重新采集并目视核对 [phase6-screenshots](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase6-screenshots/)（零报错、零溢出）。

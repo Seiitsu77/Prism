@@ -93,100 +93,119 @@
   --p6-orb-3: rgba(164, 134, 255, 0.22);
 }
 
-/* Dark theme surfaces */
+/* Dark theme surfaces — rich cohesive luminous gradients matching buttons */
 .prism-shell[data-theme='dark'] {
-  --p6-canvas: #060a10;
-  --p6-nav-bg: rgba(10, 16, 26, 0.56);
-  --p6-nav-border: rgba(255, 255, 255, 0.14);
-  --p6-nav-top-spec: rgba(255, 255, 255, 0.24);
-  --p6-nav-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.72), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
-  --p6-glass-card: rgba(12, 19, 29, 0.68);
-  --p6-glass-card-strong: rgba(11, 17, 26, 0.84);
-  --p6-glass-rim: rgba(255, 255, 255, 0.11);
+  --p6-canvas: #051621;
+  --p6-nav-bg: rgba(8, 22, 34, 0.44);
+  --p6-nav-border: rgba(255, 255, 255, 0.18);
+  --p6-nav-top-spec: rgba(255, 255, 255, 0.3);
+  --p6-nav-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.65), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --p6-glass-card: rgba(8, 24, 36, 0.42);
+  --p6-glass-card-strong: rgba(7, 20, 31, 0.58);
+  --p6-glass-rim: rgba(255, 255, 255, 0.15);
   --p6-ink-strong: #f5fafc;
-  --p6-ink-body: rgba(226, 236, 242, 0.86);
-  --p6-ink-muted: rgba(182, 200, 212, 0.74);
-  --p6-pill-bg: rgba(255, 255, 255, 0.06);
-  --p6-pill-hover: rgba(255, 255, 255, 0.12);
-  --p6-orb-opacity: 0.24;
-  --p6-theatre-scrim: rgba(3, 6, 12, 0.74);
-  background: var(--p6-canvas);
+  --p6-ink-body: rgba(230, 240, 246, 0.9);
+  --p6-ink-muted: rgba(192, 214, 226, 0.8);
+  --p6-pill-bg: rgba(255, 255, 255, 0.08);
+  --p6-pill-hover: rgba(255, 255, 255, 0.15);
+  --p6-orb-opacity: 0.38;
+  --p6-theatre-scrim: rgba(3, 8, 16, 0.68);
 }
 
-/* Light theme surfaces — luminous airy pearl glass with crisp ink */
-.prism-shell[data-theme='light'] {
-  --bg-canvas: #eef5f9;
-  --bg-surface: rgba(255, 255, 255, 0.78);
-  --bg-elevated: rgba(255, 255, 255, 0.88);
-  --ink-primary: #0d1d26;
-  --ink-secondary: #2e4350;
-  --ink-muted: #506675;
-  --ink-faint: #6c8291;
-  --line-subtle: rgba(12, 34, 48, 0.1);
-  --line-strong: rgba(12, 34, 48, 0.18);
+.prism-shell[data-theme='dark'][data-domain='movie'] {
+  --p6-canvas-grad: linear-gradient(135deg, #042130 0%, #053340 36%, #072838 70%, #043235 100%);
+  --p6-orb-1: rgba(0, 178, 220, 0.42);
+  --p6-orb-2: rgba(3, 230, 207, 0.34);
+  --p6-orb-3: rgba(109, 250, 255, 0.28);
+  background: var(--p6-canvas-grad);
+}
 
-  --p6-canvas: #eef5f9;
-  --p6-nav-bg: rgba(255, 255, 255, 0.6);
-  --p6-nav-border: rgba(255, 255, 255, 0.85);
-  --p6-nav-top-spec: rgba(255, 255, 255, 0.98);
-  --p6-nav-shadow: 0 18px 42px -20px rgba(8, 42, 62, 0.26), 0 2px 10px -4px rgba(8, 42, 62, 0.1);
-  --p6-glass-card: rgba(255, 255, 255, 0.66);
-  --p6-glass-card-strong: rgba(255, 255, 255, 0.84);
-  --p6-glass-rim: rgba(255, 255, 255, 0.88);
-  --p6-ink-strong: #0a1b24;
-  --p6-ink-body: #253b47;
-  --p6-ink-muted: #4b6270;
-  --p6-pill-bg: rgba(12, 34, 48, 0.055);
-  --p6-pill-hover: rgba(12, 34, 48, 0.1);
-  --p6-orb-opacity: 0.42;
-  --p6-theatre-scrim: rgba(18, 34, 46, 0.42);
+.prism-shell[data-theme='dark'][data-domain='anime'] {
+  --p6-canvas-grad: linear-gradient(135deg, #062133 0%, #1c1842 40%, #301633 78%, #0c2338 100%);
+  --p6-orb-1: rgba(49, 229, 255, 0.38);
+  --p6-orb-2: rgba(255, 162, 226, 0.38);
+  --p6-orb-3: rgba(164, 134, 255, 0.32);
+  background: var(--p6-canvas-grad);
+}
+
+/* Light theme surfaces — cohesive saturated pastel gradient canvas + true translucent glass */
+.prism-shell[data-theme='light'] {
+  --bg-canvas: #c9f0f5;
+  --bg-surface: rgba(255, 255, 255, 0.52);
+  --bg-elevated: rgba(255, 255, 255, 0.66);
+  --ink-primary: #091d27;
+  --ink-secondary: #1e3b48;
+  --ink-muted: #395866;
+  --ink-faint: #53707f;
+  --line-subtle: rgba(8, 36, 52, 0.12);
+  --line-strong: rgba(8, 36, 52, 0.2);
+
+  --p6-canvas: #c9f0f5;
+  --p6-nav-bg: rgba(255, 255, 255, 0.38);
+  --p6-nav-border: rgba(255, 255, 255, 0.78);
+  --p6-nav-top-spec: rgba(255, 255, 255, 0.96);
+  --p6-nav-shadow: 0 18px 42px -18px rgba(4, 58, 78, 0.26), 0 2px 10px -4px rgba(4, 58, 78, 0.12);
+  --p6-glass-card: rgba(255, 255, 255, 0.36);
+  --p6-glass-card-strong: rgba(255, 255, 255, 0.54);
+  --p6-glass-rim: rgba(255, 255, 255, 0.72);
+  --p6-ink-strong: #061d27;
+  --p6-ink-body: #183542;
+  --p6-ink-muted: #32505f;
+  --p6-pill-bg: rgba(255, 255, 255, 0.4);
+  --p6-pill-hover: rgba(255, 255, 255, 0.65);
+  --p6-orb-opacity: 0.56;
+  --p6-theatre-scrim: rgba(10, 44, 58, 0.36);
   color: var(--p6-ink-strong);
 }
 
 .prism-shell[data-theme='light'][data-domain='movie'] {
-  --accent-primary: #00779c;
+  --accent-primary: #006d91;
   --accent-highlight: #00b8b0;
   --accent-highlight-contrast: #02141a;
-  --accent-soft: rgba(0, 152, 184, 0.14);
-  --accent-border: rgba(0, 136, 175, 0.36);
+  --accent-soft: rgba(0, 152, 184, 0.18);
+  --accent-border: rgba(0, 118, 155, 0.38);
   --accent-contrast: #ffffff;
-  --accent-glow: rgba(0, 184, 176, 0.34);
-  --p6-canvas: #edf6f9;
+  --accent-glow: rgba(0, 198, 184, 0.4);
+  --p6-canvas: #b8eef6;
+  --p6-canvas-grad: linear-gradient(135deg, #9be7f2 0%, #a8f5e6 38%, #c7f0ff 72%, #8ce2ec 100%);
   --p6-btn-grad: linear-gradient(125deg, #00779c 0%, #03c9be 58%, #3ee6d8 100%);
   --p6-btn-grad-hover: linear-gradient(125deg, #008bb5 0%, #09dccf 56%, #68f0e4 100%);
   --p6-btn-ink: #ffffff;
-  --p6-btn-glow: rgba(0, 168, 175, 0.34);
-  --p6-orb-1: rgba(0, 168, 214, 0.34);
-  --p6-orb-2: rgba(3, 230, 207, 0.28);
-  --p6-orb-3: rgba(102, 245, 190, 0.24);
-  background: linear-gradient(145deg, #eaf5f9 0%, #f5fbfc 52%, #eef9f7 100%);
+  --p6-btn-glow: rgba(0, 168, 175, 0.38);
+  --p6-orb-1: rgba(0, 186, 224, 0.48);
+  --p6-orb-2: rgba(3, 230, 207, 0.46);
+  --p6-orb-3: rgba(92, 245, 180, 0.42);
+  background: var(--p6-canvas-grad);
 }
 
 .prism-shell[data-theme='light'][data-domain='anime'] {
-  --accent-primary: #0092bd;
-  --accent-highlight: #e052ad;
+  --accent-primary: #0084b5;
+  --accent-highlight: #d946a6;
   --accent-highlight-contrast: #ffffff;
-  --accent-soft: rgba(224, 82, 173, 0.12);
-  --accent-border: rgba(0, 155, 204, 0.34);
+  --accent-soft: rgba(217, 70, 166, 0.16);
+  --accent-border: rgba(0, 132, 181, 0.34);
   --accent-contrast: #ffffff;
-  --accent-glow: rgba(224, 82, 173, 0.28);
-  --p6-canvas: #f2f6fd;
+  --accent-glow: rgba(224, 82, 173, 0.34);
+  --p6-canvas: #c9e8ff;
+  --p6-canvas-grad: linear-gradient(135deg, #9ee4ff 0%, #d4cbff 42%, #ffbae8 82%, #b5e4ff 100%);
   --p6-btn-grad: linear-gradient(125deg, #00a8d4 0%, #7d96f7 52%, #f076c4 100%);
   --p6-btn-grad-hover: linear-gradient(125deg, #0fbce8 0%, #93aaff 50%, #f792d3 100%);
   --p6-btn-ink: #ffffff;
-  --p6-btn-glow: rgba(224, 82, 173, 0.32);
-  --p6-orb-1: rgba(49, 215, 255, 0.32);
-  --p6-orb-2: rgba(255, 150, 224, 0.34);
-  --p6-orb-3: rgba(160, 145, 255, 0.24);
-  background: linear-gradient(145deg, #edf5fd 0%, #f9f6fd 52%, #fdf0f8 100%);
+  --p6-btn-glow: rgba(224, 82, 173, 0.36);
+  --p6-orb-1: rgba(49, 215, 255, 0.48);
+  --p6-orb-2: rgba(255, 140, 216, 0.5);
+  --p6-orb-3: rgba(154, 132, 255, 0.44);
+  background: var(--p6-canvas-grad);
 }
 
 /* -------------------------------------------------------------------------
  * 2. Alive Breathing Ambient Caustics
  * ------------------------------------------------------------------------- */
 .prism-backdrop {
+  background: var(--p6-canvas-grad) !important;
   opacity: 1 !important;
   overflow: hidden;
+  transition: background 520ms ease;
 }
 
 .prism-caustic-orb {
@@ -662,14 +681,70 @@
 .prism-shell[data-theme='light'] .catalog-search-field,
 .prism-shell[data-theme='light'] .assistant-composer,
 .prism-shell[data-theme='light'] .composer-input {
-  background: rgba(255, 255, 255, 0.82) !important;
-  border-color: rgba(12, 34, 48, 0.14) !important;
+  background: rgba(255, 255, 255, 0.48) !important;
+  border-color: rgba(255, 255, 255, 0.74) !important;
   color: var(--p6-ink-strong) !important;
 }
 
 .prism-shell[data-theme='light'] .assistant-composer {
-  background: rgba(255, 255, 255, 0.65) !important;
-  border-top: 1px solid rgba(12, 34, 48, 0.08) !important;
+  background: rgba(255, 255, 255, 0.34) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.56) !important;
+}
+
+.prism-shell[data-theme='light'] .assistant-panel {
+  background: transparent !important;
+}
+
+.prism-shell[data-theme='light'] .prism-assistant-rail {
+  background: rgba(255, 255, 255, 0.28) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.6) !important;
+}
+
+.prism-shell[data-theme='light'] .rec-card,
+.prism-shell[data-theme='light'] .search-result-card {
+  background: rgba(255, 255, 255, 0.52) !important;
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.78) !important;
+  box-shadow:
+    0 14px 32px -18px rgba(4, 52, 72, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+
+.prism-shell[data-theme='light'] .rec-card .rec-body,
+.prism-shell[data-theme='light'] .search-result-card .rec-body {
+  background: transparent !important;
+}
+
+.prism-shell[data-theme='light'] .summary-pill,
+.prism-shell[data-theme='light'] .search-select-wrap select,
+.prism-shell[data-theme='light'] .why5-layer,
+.prism-shell[data-theme='light'] .why5-details,
+.prism-shell[data-theme='light'] .msg-rec-card,
+.prism-shell[data-theme='light'] .assistant-suggestion-chip,
+.prism-shell[data-theme='light'] .catalog-search-field,
+.prism-shell[data-theme='light'] .composer-input {
+  background: rgba(255, 255, 255, 0.48) !important;
+  border-color: rgba(255, 255, 255, 0.74) !important;
+  color: var(--p6-ink-strong) !important;
+  backdrop-filter: blur(12px);
+}
+
+.prism-shell[data-theme='light'] .msg-row--assistant .msg-bubble {
+  background: rgba(255, 255, 255, 0.58) !important;
+  border: 1px solid rgba(255, 255, 255, 0.82) !important;
+  color: var(--p6-ink-strong) !important;
+  backdrop-filter: blur(14px);
+}
+
+.prism-shell[data-theme='light'] .theatre-card-panel {
+  background: rgba(255, 255, 255, 0.62) !important;
+  border: 1px solid rgba(255, 255, 255, 0.88) !important;
+}
+
+.prism-shell[data-theme='light'] .filter-chip:not(.is-selected) {
+  background: rgba(255, 255, 255, 0.44) !important;
+  border-color: rgba(255, 255, 255, 0.75) !important;
 }
 
 /* Keep poster rank badges crisp white-on-dark-glass in BOTH themes (posters stay dark cinematic) */
@@ -696,9 +771,10 @@
 }
 
 .prism-shell[data-theme='light'] .msg-row--assistant .msg-bubble {
-  background: rgba(255, 255, 255, 0.85) !important;
-  border: 1px solid rgba(12, 34, 48, 0.1) !important;
+  background: rgba(255, 255, 255, 0.56) !important;
+  border: 1px solid rgba(255, 255, 255, 0.8) !important;
   color: var(--p6-ink-strong) !important;
+  backdrop-filter: blur(14px);
 }
 
 .prism-shell[data-theme='light'] .msg-row--user .msg-bubble {
