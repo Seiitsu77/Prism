@@ -1,3 +1,51 @@
+# Evidence V3 · Claude 合成验收
+
+基于 feature/recommendation 的 3dcdfdb，fetch 后与远端差异 0 / 0。复用 [已有测试与辅助函数](../../tests/ml/test_phase5.py)，新增 [5 个命名样例、调用及预期边界](evidence_v3.md#claude-离线验收) 与两项回归。未改引擎、权重、structured-evidence-2 或公开接口。保留既有动漫、交接和进度增量。
+
+- 基线专项 16 项通过，更新后 18 项通过。两次不同哈希种子的 JSON 相同，接口文档的新旧样例与预期一致。完整工作区 tests/ml 通过 271 项及 1,701 个子测试，无失败、无跳过，包含既有本地动漫测试。scope 和空白检查通过。Git 提示 LF 转 CRLF。
+- 仅用合成输入，完整回归中的向量路径使用临时未训练测试模型，无真实权重或数据。无新增契约请求。待 Claude 独立验证会话归属、实时许可与活动喜欢、撤权后缓存失效、重排和文案引证。未验证服务集成或真实推荐收益。
+- 以下为仓库根 PowerShell 复现命令。文档核对针对本次已审阅的两个合成代码块。
+
+~~~~powershell
+git status -sb
+git branch --show-current
+git diff --stat
+git diff --cached --stat
+git fetch origin
+git rev-list --left-right --count HEAD...origin/feature/recommendation
+python -B -S -m unittest tests.ml.test_phase5 -q
+python -B -S -m unittest tests.ml.test_phase5 -v
+$code = "import json; from tests.ml.test_phase5 import acceptance_cases; print(json.dumps(acceptance_cases(), sort_keys=True, allow_nan=False))"
+$env:PYTHONHASHSEED = '1'
+$first = python -B -S -c $code
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$env:PYTHONHASHSEED = '97'
+$second = python -B -S -c $code
+if ($LASTEXITCODE -or !$first -or $first -cne $second) { throw 'Replay mismatch' }
+$cases = $first | ConvertFrom-Json
+@'
+from pathlib import Path
+from subprocess import check_output
+import sys, json
+doc = Path("docs/ml/evidence_v3.md").read_text(encoding="utf-8")
+def blocks(tag):
+    return [s.split("```")[0].strip() for s in doc.split("```"+tag+"\n")[1:]]
+original, demo = [check_output([sys.executable,"-B","-S","-c",s], text=True) for s in blocks("python")]
+assert json.loads(original) == json.loads(blocks("json")[0])
+assert demo.strip() == blocks("text")[0]
+print(demo)
+'@ | python -B -S -
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -c "import sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+~~~~
+
 # Phase 5 · 电影语义召回与 Evidence V3
 
 开始时 feature/recommendation 与远端均为 0cd6ebd，远端 main 为 a4171cb。merge-base 为 0cd6ebd，四个归属路径无差异。fetch 后分支左右差 0 / 0。保留已有动漫、交接与进度增量，当前只做本地提交。

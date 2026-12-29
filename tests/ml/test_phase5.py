@@ -229,3 +229,87 @@ class EvalTests(unittest.TestCase):
         self.assertEqual(results, run())
         self.assertEqual(len(results), len(BUDGETS) * len(ARMS))
         self.assertTrue(all(r["cold"] == 2 and not r["evidence"] for r in results if r["budget"] == 0))
+
+
+def acceptance_cases():
+    """Named project() rows for offline backend tests. No user, model or catalog input."""
+    orbit = film("orbit", genres=("adventure",), description="memory in orbit")
+    rescue = film("rescue", genres=("drama",), description="rescue")
+    island = film("island", genres=("adventure",), description="rescue on island")
+    bare = film("bare", genres=("adventure",))
+    plain = film("plain", genres=("adventure",))
+    # Fixed coordinates: memory, orbit, rescue, island. Missing text has no vector.
+    index = ExactVectors(SNAPSHOT, "acceptance-bow-4d-1", "semantic", {
+        orbit.item_key: (1, 1, 0, 0), rescue.item_key: (0, 0, 1, 0), island.item_key: (0, 0, 1, 1),
+    })
+
+    def replay(candidate, likes, channel=index):
+        marks = []
+        for item in (candidate, *likes):
+            if item.description:
+                words = item.description.split()
+                for dimension, n in (("theme", 0), ("setting", 2)):
+                    if n < len(words):
+                        marks.append(Annotation(item.item_key, SNAPSHOT, dimension, words[n], "extracted",
+                                                f"description.word-{n}", "acceptance-parser-1"))
+            if item in (orbit, island):
+                # A deliberately matching inference that must not count as supported content.
+                marks.append(mark(item, "mood", "tense", "inferred"))
+        slate = rank([candidate], likes, channel, share=.5)
+        return proof(slate, marks)[0]
+
+    return {
+        "same_genre": replay(island, [orbit]),
+        "shared_theme": replay(island, [rescue]),
+        "split_references": replay(island, [orbit, rescue]),
+        "genre_only": replay(plain, [bare]),
+        "no_vectors": replay(island, [rescue], replace(index, vectors={})),
+    }
+
+
+class AcceptanceTests(unittest.TestCase):
+    def test_reference_and_comparison_boundaries(self):
+        rows = acceptance_cases()
+        structured = ("structured", "movie:synthetic:orbit", ("genres", "repetition"))
+        semantic = ("semantic", "movie:synthetic:rescue", ("cosine",))
+        contrast = [
+            ("orbit", "mood", "shared", "tense", "tense", "uncertain"),
+            ("orbit", "setting", "different", "island", "orbit", "text_supported"),
+            ("orbit", "theme", "different", "rescue", "memory", "text_supported"),
+        ]
+        shared = [("rescue", "theme", "shared", "rescue", "rescue", "text_supported")]
+        for name, factors, comparisons in (
+            ("same_genre", [structured], contrast),
+            ("shared_theme", [semantic], shared),
+            ("split_references", [structured, semantic], contrast + shared),
+            ("genre_only", [("structured", "movie:synthetic:bare", ("genres", "repetition"))], []),
+        ):
+            with self.subTest(name=name):
+                row = rows[name]
+                self.assertEqual(row["version"], "recommendation-evidence-3")
+                actual = row["ranking"]["factors"]
+                self.assertEqual([(f["channel"], f["reference_key"], tuple(sorted(f["contributions"])))
+                                  for f in actual], factors)
+                self.assertTrue(all(f["use"] == "ranking" for f in actual))
+                self.assertEqual(row["ranking"]["effective_share"], .5 if semantic in factors else 0)
+                self.assertTrue(all(c["use"] == "display_only" for c in row["comparisons"]))
+                for c in row["comparisons"]:
+                    self.assertEqual(c["candidate"]["item_key"], row["item_key"])
+                    self.assertEqual(c["confidence"][0], c["confidence"][1])
+                    origin = "inferred" if c["dimension"] == "mood" else "extracted"
+                    self.assertEqual([c[side]["origin"] for side in ("candidate", "reference")], [origin, origin])
+                self.assertEqual([(c["reference"]["item_key"].split(":")[-1], c["dimension"], c["relation"],
+                                   c["candidate"]["value"], c["reference"]["value"], c["confidence"][0])
+                                  for c in row["comparisons"]], comparisons)
+                self.assertEqual(content_match(row), semantic in factors)
+
+    def test_missing_vectors_drop_previous_reference_even_with_valid_annotations(self):
+        rows = acceptance_cases()
+        before, after = rows["shared_theme"], rows["no_vectors"]
+        self.assertTrue(content_match(before))
+        self.assertEqual(after["item_key"], before["item_key"])
+        self.assertEqual(after["selection"]["method"], "cold-start-1")
+        self.assertEqual(after["ranking"]["relevance"], 0)
+        self.assertEqual(after["ranking"]["factors"], [])
+        self.assertEqual(after["comparisons"], [])
+        self.assertNotIn("movie:synthetic:rescue", json.dumps(after))

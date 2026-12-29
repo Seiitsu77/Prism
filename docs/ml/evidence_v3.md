@@ -2,6 +2,8 @@
 
 本提案只供后端评审。未修改 contracts、app、数据库、服务配置或 structured-evidence-2。不要把新版本加进旧 KNOWN_EVIDENCE，结构不同。调用和输出均用原创样本，无真实模型调用。决策依据见[数据审计](phase5.md)，比较结果见[合成报告](phase5_results.md)。
 
+后端接入测试可直接使用 [Claude 离线验收](#claude-离线验收) 的五个合成样例。
+
 ## 调用边界
 
 - [experiment](../../backend/domains/semantic_v3.py) 返回 Slate。rows 沿用推荐列表形状，decisions 与 rows 同序并保存原始贡献。内部对象含喜欢和目录，不缓存到其他用户，不写日志，不交给 LLM。运行时只允许 movie:synthetic 和 synthetic- 快照，命名检查用于防误接，不能授权数据。
@@ -176,3 +178,56 @@ print(json.dumps(rows[0], ensure_ascii=False, allow_nan=False))
 2. 由后端把授权证据投影成请求内短 ID 和允许的陈述类型，保留内部 ID 到 V3 路径映射。例如 r1 对应结构 shared.genres，c1 对应 comparisons 的共同主题，c2 对应不同设定，f1 对应片长与上限。只传白名单标签和占位符，过滤提示注入。隐藏真实身份、完整历史、原文、内部键、分数、推断和未获模型许可的字段。片名优先在服务端回填。
 3. 要求模型每句返回引用 ID 和句型，后端检查所指对象、支持关系、限定语、差值方向和数值。只接受能用已批准词表与句型重新构造的陈述。此例可写“你喜欢的《A》和《B》都属于冒险类。《B》长 98 分钟，符合 100 分钟的上限。两部简介都提到救援，《A》的场景在轨道上，《B》则在岛上。”不能写“因为你偏爱海岛救援，喜欢它的概率是 50%”。没有独立标注时，不能由余弦推出救援。
 4. 超时、无引用、越界、来源变化或不可验证时丢弃模型输出。仍有权限时只按已核事实套模板，证据不足就只报筛选或探索，撤权时整页重新请求。生成端无写入能力。上线前对同名、缺标注、撤销、分叉的通道赢家、恶意文本、旧版本、重放及引证准确率做后端回归。此处只交付提案与内部结构，无真实外发或跨团队改动。
+
+## Claude 离线验收
+
+从仓库根执行，标准库即可。[acceptance_cases](../../tests/ml/test_phase5.py#L234) 复用本文件上方示例所用的 experiment 和 project。返回按样例名索引的五条原始 V3 证据，每次重建，既不需要服务器也不读外部文件。只在测试中导入，服务运行时代码不依赖 tests。
+
+```python
+from tests.ml.test_phase5 import acceptance_cases
+
+cases = acceptance_cases()
+row = cases["split_references"]
+print([(f["channel"], f["reference_key"]) for f in row["ranking"]["factors"]])
+print([(c["dimension"], c["reference"]["item_key"]) for c in row["comparisons"]
+       if c["relation"] == "shared" and "uncertain" not in c["confidence"]])
+```
+
+预期输出
+
+```text
+[('structured', 'movie:synthetic:orbit'), ('semantic', 'movie:synthetic:rescue')]
+[('theme', 'movie:synthetic:rescue')]
+```
+
+直接取完整 JSON 与运行回归
+
+```powershell
+python -B -S -c "import json; from tests.ml.test_phase5 import acceptance_cases; print(json.dumps(acceptance_cases(), sort_keys=True, allow_nan=False))"
+python -B -S -m unittest tests.ml.test_phase5 -v
+```
+
+表中键省略 `movie:synthetic:`。每例只放一个候选，验收依据与降级，不比较榜单效果。除 genre_only 外候选都是 adventure 的 island，短句为 rescue on island。参考 orbit 是 adventure，短句为 memory in orbit。参考 rescue 是 drama，短句只有 rescue。四维词袋按 memory、orbit、rescue、island 排列。0.5 是既有合成实验的请求占比。以下小数为重排前相关性，取六位近似。
+
+|样例|实际排序依据|仅供对照|不能说|
+|---|---|---|---|
+|same_genre|orbit 的 genres 与 repetition，余弦为零，回到结构分 0.173516|设定为海岛与轨道，主题为救援与记忆。双方 tense 都是推断|两片都讲救援、同样紧张或设定相似加分|
+|shared_theme|仅 rescue 的正余弦，贡献 0.353553，无类型交集|两段文字都提到救援，参考缺设定，省略设定对照|两片类型相同、都发生在海岛，或主题标签直接加分|
+|split_references|orbit 支持类型与重复强度，rescue 支持余弦，总计 0.483690|只与 rescue 共享救援主题，和 orbit 有设定、主题差异。过滤掉不确定的共同情绪|把两个因素归给同一喜欢，或称用户喜欢紧张的救援故事|
+|genre_only|plain 与 bare 只有 adventure，缺向量，结构分 0.173516|无简介、无注释，comparisons 为空|补出共同剧情、场景、节奏或语义命中|
+|no_vectors|与 shared_theme 输入相同，仅清空向量。无正分，cold-start-1，相关性 0|即使保留双端注释也无获胜参考，factors 和 comparisons 均为空|沿用上次参考或主题、把探索名次当成喜欢概率|
+
+类型重复项按全部有效喜欢计算，单条也可以有正值，不能据此说用户多次喜欢。出现 `relation=shared` 时仍须核查双端来源。只要任一端是 inferred 或 uncertain，默认不进入文案。上面的最小示例只筛选合成输入，服务还须核验许可。不同类型由样例输入给出，V3 未提供双方完整类型表，不能从缺少正贡献反推类型不同。
+
+### 失效边界与现有回归
+
+以下位置均在 [test_phase5.py](../../tests/ml/test_phase5.py)，用上面的 unittest 命令即可复验。
+
+|负责位置|条件和结果|测试定位|
+|---|---|---|
+|project|活动喜欢集合改变，即使作品仍可见也整页抛 ValueError|[EvidenceTests.test_undo_even_when_the_title_is_still_visible](../../tests/ml/test_phase5.py#L201)|
+|project|任一候选或原始喜欢不在 allowed_keys，作品或注释快照不符，相关作品同维度主注释冲突，均抛 ValueError。完全相同的重复标注可折叠|[EvidenceTests.test_revoke_an_input_or_change_version](../../tests/ml/test_phase5.py#L185)|
+|experiment → project|先决定有效赢家或冷启，再按赢家取双端标注。整路无正余弦时混合回退结构，单项缺向量时无该项语义因素。strategy 和 space 仅记录请求配置，不证明命中|[Phase5Ranking.test_no_signal_and_partial_coverage](../../tests/ml/test_phase5.py#L90)、[AcceptanceTests.test_missing_vectors_drop_previous_reference_even_with_valid_annotations](../../tests/ml/test_phase5.py#L306)|
+|project 与评估函数|单边缺失则省略，双端推断仍可留作内部不确定对照，不能算作可信共同内容|[EvidenceTests.test_annotations_need_two_sides_and_do_not_change_ranking](../../tests/ml/test_phase5.py#L166)、[test_cosine_and_model_inference_are_insufficient](../../tests/ml/test_phase5.py#L178)|
+
+**服务端负责取可信输入并处理失败。** 测试辅助函数 proof 假设全部可见且喜欢有效。线上必须独立核对会话、snapshot_id、state_version、当前有效喜欢、片单及顺序、目录与向量版本、字段权限、注释来源和模型用途。project 不回查这些状态，也无法察觉调用方仍传旧集合或旧向量。撤权、向量失效或撤销时先作废旧缓存与解释，按当前合法输入重新排序和投影。不得只删掉报错字段继续用旧列表，不得把整个内部对象送给模型。公开接口与 structured-evidence-2 保持不变。
