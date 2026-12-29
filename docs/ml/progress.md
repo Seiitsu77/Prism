@@ -1,3 +1,61 @@
+# Phase 5 · 电影语义召回与 Evidence V3
+
+开始时 feature/recommendation 与远端均为 0cd6ebd，远端 main 为 a4171cb。merge-base 为 0cd6ebd，四个归属路径无差异。fetch 后分支左右差 0 / 0。保留已有动漫、交接与进度增量，当前只做本地提交。
+
+- [审计、来源和实施顺序](phase5.md)先行。历史统计不能证明线上覆盖。只查许可页和既有汇总，未获取、处理或导入真实记录。无模型服务、数据库、契约、线上开关或原排序变更。
+- [V3 后端提案与已运行样例](evidence_v3.md)和[分档对照](phase5_results.md)已交付。仅合成电影，词袋和物品协同为机制对照。相似度、事实、推断、排序贡献及展示对照分开。初版完整回归 268 项通过。复核后增加喜欢集合与展示权限独立校验、冻结筛选及撤销回归，全部 35 组和规模检查除计时外结果一致。5,000 个合成候选、10 次喜欢、混合加 MMR 的 40 次模块请求最终 P95 为 113.25 ms。端到端 P95 ≤ 300 ms、真实质量和证据准确性未验证。
+- **待签核**。产品与数据负责人逐字段确认权利、修订、许可期限及撤回，再决定是否评测真实向量与权重。Claude 需保留 pgvector 逐参考键、版本和授权校验，区分 active_likes 与 allowed_keys，复核字段和模型用途，并验证逐句引证、回退、快照重放。前端展示归属与差异待契约评审。保持 V2。未发送外部消息。
+- **验证与异常**。标准库专项 16 项通过。完整工作区 pytest 269 项及 1,697 个子测试通过，0 跳过，包含既有本地动漫测试。暂存版独立顶层 pytest 196 项及 1,689 个子测试通过，unittest 196 项通过，计数重叠。无测试失败。普通沙箱 status 对 pilot_quality 的 6 个文件误报删除，获准核对后无差异。Git 提示换行转换。范围与空白检查通过。离线完整回归使用已有研究虚拟环境及本工作区的 ML 依赖，仅合成测试，不读取研究语料。
+
+复现命令如下。V3 示例按 [Evidence V3](evidence_v3.md) 的 Python 代码块原样通过 PowerShell 单引号 here-string 管道传给 python -B -S -。
+
+```powershell
+git status -sb
+git branch --show-current
+git diff --stat
+git diff --cached --stat
+git ls-remote --heads origin refs/heads/main refs/heads/feature/recommendation
+git merge-base HEAD origin/main
+git diff --name-status HEAD..origin/main -- backend ml docs/ml tests/ml
+git fetch origin
+git rev-list --left-right --count HEAD...origin/feature/recommendation
+python -B -S -m unittest discover -s tests/ml -p 'test_phase5*.py'
+python -B -S -m ml.phase5_eval
+python -B -S -m ml.phase5_eval --scale
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -c "import sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git diff --cached --stat
+```
+
+独立回归在仅暂存本轮代码后进行。
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git", "ls-files", "-z", "--", "backend/*.py", "ml/*.py", "ml/*.json",
+                      "app/*.py", "tests/ml/*.py", "tests/ml/fixtures/cases.jsonl",
+                      "contracts/flow.json", "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase5-check-") as folder:
+    root = Path(folder).resolve()
+    run(["git", "checkout-index", "--prefix=" + root.as_posix() + "/", "-z", "--stdin"], input=paths, check=True)
+    suite = sorted(str(p) for p in (root/"tests/ml").glob("test_*.py"))
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    for args in (["pytest", "-q", "-p", "no:cacheprovider", *suite], ["unittest", "discover", "-s", "tests/ml"]):
+        run([sys.executable, "-B", "-m", *args], cwd=root, check=True)
+'@ | .\ml\.venv\Scripts\python.exe -B -
+```
+
 # Phase 4 合并前评审修复 · 推荐模块
 
 `feature/recommendation` 基线 9020b5f。只读对照本地 Git 对象 72299b4 的后端接口提案、记录解析、来源回归和 _closest。本次仅提交评审修复，前一轮动漫快照、测试、交接与进度增量留在本地。未改跨团队文件或契约。
