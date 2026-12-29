@@ -11,7 +11,7 @@ from importlib import import_module
 from typing import Any, NamedTuple, Protocol
 
 from app.engine.fake import FakeEngine
-from app.errors import EngineUnavailable, ServiceUnavailable
+from app.errors import CatalogUnavailable, EngineUnavailable, ServiceUnavailable
 from app.schemas import ITEM_MODEL, LENGTH_FIELD, AnimeFilters, Item, Locale, MovieFilters
 from app.session import Display, ServingIdentity, Signals
 from app.telemetry import note, timed
@@ -116,7 +116,7 @@ class EngineAdapter:
             items = tuple(ITEM_MODEL[filters.domain].model_validate(r) for r in raw)
             _check(items, filters, limit, excluded)
         except ServiceUnavailable:
-            raise  # An outage that was already logged.
+            raise CatalogUnavailable() from None  # An outage that was already logged.
         except Exception as exc:
             logger.exception("Recommendation engine failed for domain %s", filters.domain)
             raise EngineUnavailable() from exc

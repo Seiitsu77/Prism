@@ -95,5 +95,5 @@ def test_overflow_preserves_existing_feedback(make_app, helpers, parser, message
     assert before["feedback"]["active_events"]
     response = api.chat(message)
     assert response.status_code == 200
-    assert "20 个主题" in response.json()["reply"]
+    assert ("up to 20 themes" if message.isascii() else "20 个主题") in response.json()["reply"]
     assert session(api) == before

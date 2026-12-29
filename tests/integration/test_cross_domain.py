@@ -65,8 +65,9 @@ def test_length_of_the_wrong_domain_asks_and_keeps_the_state(talk):
 
 def test_empty_result_names_the_limits_that_can_be_relaxed(talk):
     empty = talk("想看心理博弈类动漫，最多3集")
-    assert empty["items"] == [] and "不限集数" in empty["reply"] and "不限主题" in empty["reply"]
-    assert keys(talk("不限集数")) == ["anime:demo:2"]
+    # Without the theme there is nothing that short either, so that is not suggested.
+    assert empty["items"] == [] and "说“12 集以内”" in empty["reply"] and "不限主题" not in empty["reply"]
+    assert keys(talk("12 集以内")) == ["anime:demo:2"]
 
 
 def test_page_domain_applies_when_the_user_switched_without_a_request(talk):

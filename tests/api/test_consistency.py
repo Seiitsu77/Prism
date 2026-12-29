@@ -164,7 +164,7 @@ def test_model_outage_writes_nothing_and_leaves_manual_controls_working(make_app
     assert api.feedback("save", "movie:demo:1").status_code == 200
 
     parser.error = None
-    assert api.chat("第二个看过了", request_id="retry").json()["reply"] == "已标记看过。"
+    assert api.chat("第二个看过了", request_id="retry").json()["reply"].startswith(("记下啦", "好，标记"))
 
 
 @pytest.mark.parametrize("proposal", [

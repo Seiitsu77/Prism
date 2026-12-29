@@ -2,7 +2,6 @@
 import hashlib
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +11,6 @@ from app.agent.telling import ModelComposer
 from app.config import Settings
 from app.library import work_of
 from app.main import create_app
-from app.schemas import make_filters
 from tests.agent import dialogues as d
 from tests.agent import world
 from tests.agent.scripted_streams import Stream
@@ -159,15 +157,6 @@ def test_every_version_of_the_prompts_stays_as_it_is():
     files = sorted(Path(prompts.__file__).parent.glob("*.md"))
     assert {path.stem: hashlib.sha256(path.read_text(encoding="utf-8").strip().encode()).hexdigest()[:16] for path in files} == DIGESTS
     assert {prompts.PERSONA, prompts.CHOOSE, prompts.ANSWER, prompts.CHAT} <= {*DIGESTS}
-
-
-def test_the_templates_do_not_always_open_the_same_way():
-    manner = voice.WarmVoice()
-    items = (SimpleNamespace(title="星门守卫"), SimpleNamespace(title="雾港来信"))
-    for lang in ("zh", "en"):
-        said = {manner.found(make_filters("movie", ["科幻"]), items, (), lang, str(seed)) for seed in range(30)}
-        assert len(said) >= 3 and len({text[:3] for text in said}) >= 2, said
-        assert all(text.isprintable() for text in said)
 
 
 @pytest.mark.parametrize("lang", ["zh", "en"])

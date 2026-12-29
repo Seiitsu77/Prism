@@ -165,7 +165,7 @@ def test_what_is_ruled_out_stays_out_however_well_it_fits(cinema, visit, setting
     like(api, "科幻")
     assert "恐怖" in cinema.genres(api.recommend(MOVIES))
     ruled_out = api.chat("不要恐怖片")
-    assert ruled_out.json()["reply"].startswith("已排除恐怖。") and len(cinema.genres(ruled_out)) == 10
+    assert ruled_out.json()["reply"].startswith("恐怖已经避开了。") and len(cinema.genres(ruled_out)) == 10
     assert "恐怖" not in cinema.genres(ruled_out) and "科幻" in cinema.genres(ruled_out)
     # Another like asks for a new list, and that one knows it too.
     assert "恐怖" not in cinema.genres(api.feedback("like", ruled_out.json()["items"][0]["item_key"]))
@@ -315,8 +315,8 @@ def test_an_empty_list_stays_empty(shop, browser, lines):
     api.recommend(MOVIES)
     assert names(api.feedback("like", "movie:synthetic:m1")) == ["m2"] and identity(shop, api)[0] == BY_LABELS
     said = api.chat("喜欢第一个")
-    assert names(said) == [] and said.json()["reply"] == (
-        "已记下你喜欢这部。暂时没有其他电影可推荐。可以换个频道，或说“撤销”取消最近一次反馈。")
+    assert names(said) == [] and said.json()["reply"].endswith(
+        "能推荐的电影，你都看过、跳过或标过喜欢了。说“撤销”可以拿回最近的一部，也可以说“换成动漫”。")
     assert names(api.recommend(MOVIES)) == [] == names(api.session())
     assert identity(shop, api)[0] == MODEL_VERSION and lines()[-1]["fallback"] == "no_match"
     assert names(api.chat("换成动漫")) == ["a1"]

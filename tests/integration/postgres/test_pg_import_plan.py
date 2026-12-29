@@ -220,7 +220,7 @@ def test_the_plan_from_the_first_permission_to_a_restart_and_back(operator, brow
     assert limited and all(item["minutes"] and item["minutes"] <= 120 for item in limited)
     api.recommend({"domain": "movie", "themes": []}, limit=50)
     before = api.chat("不要恐怖片")
-    assert before.json()["reply"].startswith("已排除恐怖。")
+    assert before.json()["reply"].startswith("恐怖已经避开了。")
     # Also without the one whose genres nobody knows.
     assert set(keys(before)) == {key for key, own in genres.items() if own and "恐怖" not in own}
 
@@ -250,7 +250,7 @@ def test_the_plan_from_the_first_permission_to_a_restart_and_back(operator, brow
     operator.run(f"app.db withdraw --item {first} --basis b")
     code, report = operator.run(command("app.db withdraw --source wikidata"))
     assert report["withdrawn"] == len(FILMS) - 1
-    assert api.chat("随便来几部").json()["reply"].startswith("没有符合条件的电影。")
+    assert api.chat("随便来几部").json()["reply"].startswith("电影频道现在没有可以展示的作品")
     assert len(operator.run(command("app.db approve --source"))[1]["refused"]) == len(FILMS)
     undo = command("app.db approve --withdrawn-in").replace("--withdrawn-in 2 ", f"--withdrawn-in {report['revision']} ")
     code, report = operator.run(undo)

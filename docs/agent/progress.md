@@ -1,6 +1,6 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-27，分支 `feature/agent-backend`。
+更新于 2026-12-28，分支 `feature/agent-backend`。
 
 Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)和[首批 5,000 部](catalog-5000-plan.md#取数结果)。真实数据只在本机，没有提交到仓库，只在临时数据库里[演练过一次导入](#用真实的-5000-部演练)。[导入方案](wikidata-import-plan.md)已写好并演练过，正式导入尚未执行。
 
@@ -8,7 +8,58 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 **以上内容已于 2026-12-23 合并到 `main`（`4270ee5`）**，推荐模块的 Wikidata 转换程序、签核过的词表和前端的 13 个电影类型也都在里面。没有部署。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
-用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都逐字一致，开启后也一致。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都一致，开启后也一致。只有 `reply` 的文字从 2026-12-28 起不再与示例逐字相同，见[契约说明](#需要配合)。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 5 联调后的修复
+
+2026-12-28，基线 `d7d4eeb`。`contracts/`、`backend/`、`ml/`、前端、部署设置、依赖和数据库结构都没有动，没有新迁移。没有推送、合并、部署，没有调用任何模型（包括本机的），没有读真实片库，没有碰本机正在用的数据库。
+
+### 完成了什么
+
+- **默认 `rules` 模式不再只说“找到十部电影。”** 现在给一部可以先看的，依据只有本轮命中的主题和长度，再给一个比较或追问。所有模式共用一套文字，[规则在这里](phase5-agent.md#改动列表时怎么说)。意图解析和排序没有改。
+- **空列表分开说明**：片库读不出来（503）、频道没有作品、都看过了、条件过严。条件过严时逐条试过，只说试出来有结果的办法。
+- **回放了联调的四句话**，默认模式，真实 HTTP，内存和 PostgreSQL 各一遍，命中和未命中都有：最后一问不改任何东西，都说明只代表片库。另外回放了“帮我找找回声湾的电影”、接着问“它多长”“那第二部呢”、撤销后重问。
+- **给前端的示例**：[21 组可复制的请求与响应](phase5-examples.md)，由测试生成并核对。里面列出了与前端现有类型的差别。
+- **V3 证据**只在隔离环境验证：[适配器、例子和最小接口提案](evidence-v3-adapter.md)。没有接入服务。
+- **Linux 压测分析**：[phase5-linux.md](phase5-linux.md)。4 个进程三次都在 300 毫秒以内（142、210、混合 229），2 个进程两次都超过（1,475、335）。
+
+### 测试
+
+| 通过的测试 | 数量 |
+|---|---|
+| `tests/agent` | 2,747，跳过 2 |
+| `tests/api`，12 种存储、目录、个性化和解析设置各一遍 | 每遍 397 |
+| `tests/integration`，44 个文件，临时的 PostgreSQL 16 | 1,712 |
+| 换上 main 的 `backend/`、`ml/` 后的临时副本：`tests/agent` / `tests/api` | 2,749 / 397 |
+| 同一副本：回放、示例、解释和搜索 | 224 |
+| 同一副本：`phase4 flow` 1 个进程，和评审附的 HTTP 测试 | 都通过 |
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/agent tests/api
+app\.venv\Scripts\python -B -m pytest -q tests/integration   # 需要 PRISM_TEST_DATABASE_URL
+app\.venv\Scripts\python -m tests.agent.converse rules        # 另有 simulated
+app\.venv\Scripts\python -m tests.integration.phase4 load --personalization structured --workers 1 --people 30 --seconds 20   # 另加 --mixed
+app\.venv\Scripts\python scripts/check_scope.py
+git diff --check
+```
+
+- 上表都是最终代码的结果。中途有 5 条集成测试失败，都是断言里写着旧文字，更正后全部重跑。
+- 对话集的结果与上一轮相同：规则 164、154、48 轮正确，脚本模型 445 轮全部正确。所以解析没有变化。
+- V3 的测试需要 git 里有提交 `3dcdfdb`，没有时跳过。
+
+### 没有验证的
+
+- Linux 压测（开发机没有环境）。本轮代码只在 Windows、1 个进程上各测了一次普通和混合负载，P95 为 212 和 218 毫秒。
+- 真实模型与新文字的配合。`agent` 模式改动列表时的文字也换了，但不经过模型。
+- V3 的真实标注、向量、许可和性能。
+- 前端按示例接入后的效果。
+
+### 需要配合
+
+- **契约负责人**：`contracts/README.md` 只要求有 `reply`，`flow.json` 里的文字是示例。本模块的测试现在只核对它是非空文字，其余字段仍逐项相同。请确认 `reply` 不作为固定文字。
+- **前端**：请不要按 `reply` 的文字判断状态。搜索筛选的字段名与前端现有类型不同，见[差别](phase5-examples.md#与前端现有类型的差别)。
+- **推荐模块**：希望 V3 带上喜欢集合的凭据和词表版本，见[说明](evidence-v3-adapter.md#希望推荐模块补充)。
+- **集成负责人**：用本轮的提交在 Linux 上再测，见[步骤](phase5-linux.md#仍需在-linux-上做的)。
 
 ## Phase 5：对话助手
 

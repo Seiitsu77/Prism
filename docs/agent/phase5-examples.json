@@ -1,0 +1,1310 @@
+{
+ "note": "由 tests/integration/postgres/test_pg_examples.py 生成，请勿手工修改。片库是虚构的，编号是测试用的固定值。",
+ "examples": [
+  {
+   "about": "推荐：一句具体的建议，依据是命中的条件和时长",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-1",
+     "state_version": 0,
+     "domain": "movie",
+     "message": "推荐科幻或犯罪电影",
+     "snapshot_id": null,
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 1,
+     "snapshot_id": "s1",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "拿不定主意的话，先试试《旧城疑案》：是你要的犯罪，片长 112 分钟。更想看科幻的话，列表里还有《星门守卫》，128 分钟。"
+    }
+   }
+  },
+  {
+   "about": "只换频道，主题保留",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-2",
+     "state_version": 1,
+     "domain": "movie",
+     "message": "换成动漫频道",
+     "snapshot_id": "s1",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 2,
+     "snapshot_id": "s2",
+     "filters": {
+      "domain": "anime",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "anime:wikidata:Q1",
+       "title": "放学后观测站",
+       "score": 0.0,
+       "evidence": [
+        "科幻"
+       ],
+       "episodes": 13
+      },
+      {
+       "item_key": "anime:wikidata:Q2",
+       "title": "银河邮差",
+       "score": 0.0,
+       "evidence": [
+        "科幻"
+       ],
+       "episodes": 26
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "可以从《放学后观测站》看起，是你要的科幻，一共 13 集。时间有限的话，再给我一个集数上限就行。"
+    }
+   }
+  },
+  {
+   "about": "换回来",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-3",
+     "state_version": 2,
+     "domain": "anime",
+     "message": "换成电影频道",
+     "snapshot_id": "s2",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 3,
+     "snapshot_id": "s3",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "拿不定主意的话，先试试《旧城疑案》：是你要的犯罪，片长 112 分钟。更想看科幻的话，列表里还有《星门守卫》，128 分钟。"
+    }
+   }
+  },
+  {
+   "about": "事实问题，片库里没有。除了 reply，响应与上一次相同。include=agent 才有 agent",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat?include=agent",
+    "body": {
+     "request_id": "chat-4",
+     "state_version": 3,
+     "domain": "movie",
+     "message": "复仇者联盟的最新电影是哪个",
+     "snapshot_id": "s3",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 3,
+     "snapshot_id": "s3",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "片库里没找到这个系列。已经上映的里面哪部最新、有没有还没上映的，都要联网才能确认，我现在查不了，就不随便报片名了。看官方公告最稳妥。",
+     "agent": {
+      "tool": "answer_question",
+      "source": "template",
+      "scope": [
+       "unknown",
+       "needs_live_check"
+      ],
+      "route": "rules"
+     }
+    }
+   }
+  },
+  {
+   "about": "事实问题，片库里有。同样说明只代表片库",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat?include=agent",
+    "body": {
+     "request_id": "chat-5",
+     "state_version": 3,
+     "domain": "movie",
+     "message": "星门守卫的最新电影是哪个",
+     "snapshot_id": "s3",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 3,
+     "snapshot_id": "s3",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "片库里已经上映的，最新是《星门守卫》（2019）。这只代表我们片库里的情况。我没法联网核实，所以不能保证它就是全球最新的一部。",
+     "agent": {
+      "tool": "answer_question",
+      "source": "template",
+      "scope": [
+       "catalogue",
+       "needs_live_check"
+      ],
+      "route": "rules"
+     }
+    }
+   }
+  },
+  {
+   "about": "找片名：catalog_search 里是可以直接交给搜索的片名和频道。列表不变",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-6",
+     "state_version": 3,
+     "domain": "movie",
+     "message": "帮我找找回声湾的电影",
+     "snapshot_id": "s3",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 3,
+     "snapshot_id": "s3",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "找到啦！《回声湾》，2013 年的电影，类型有惊悚，94 分钟。",
+     "catalog_search": {
+      "query": "回声湾",
+      "domain": "movie"
+     }
+    }
+   }
+  },
+  {
+   "about": "接着问：“它”是刚谈到的那一部，不在列表里也可以",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-7",
+     "state_version": 3,
+     "domain": "movie",
+     "message": "它多长",
+     "snapshot_id": "s3",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 3,
+     "snapshot_id": "s3",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻",
+       "犯罪"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q8",
+       "title": "旧城疑案",
+       "score": 1.0,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 112
+      },
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q4",
+       "title": "金色账本",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 118
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.25,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q3",
+       "title": "第九码头",
+       "score": 0.2,
+       "evidence": [
+        "犯罪"
+       ],
+       "minutes": 96
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.16666666666666666,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "《回声湾》片长 94 分钟。"
+    }
+   }
+  },
+  {
+   "about": "搜索：带 refine（可以为空对象）才有 facets",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/search",
+    "body": {
+     "query": "回声",
+     "domain": "movie",
+     "locale": "zh-CN",
+     "limit": 10,
+     "refine": {}
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "search_id": "q1",
+     "expires_in": 900,
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q6",
+       "title": "回声湾",
+       "release_year": 2013,
+       "minutes": 94
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "release_year": 2014,
+       "minutes": 110
+      }
+     ],
+     "next_cursor": null,
+     "facets": {
+      "themes": [
+       "剧情",
+       "惊悚",
+       "科幻"
+      ],
+      "years": [
+       2014,
+       2013
+      ],
+      "total": 2
+     }
+    }
+   }
+  },
+  {
+   "about": "搜索：再按类型筛选。facets 的 themes 和 years 仍是全部匹配的，total 是筛选后的",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/search",
+    "body": {
+     "query": "回声",
+     "domain": "movie",
+     "locale": "zh-CN",
+     "limit": 10,
+     "refine": {
+      "theme": "科幻",
+      "max_length": 120
+     }
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "search_id": "q2",
+     "expires_in": 900,
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "release_year": 2014,
+       "minutes": 110
+      }
+     ],
+     "next_cursor": null,
+     "facets": {
+      "themes": [
+       "剧情",
+       "惊悚",
+       "科幻"
+      ],
+      "years": [
+       2014,
+       2013
+      ],
+      "total": 1
+     }
+    }
+   }
+  },
+  {
+   "about": "筛选过严：逐条试过，只说试出来的",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-8",
+     "state_version": 3,
+     "domain": "movie",
+     "message": "推荐60分钟以内的科幻电影",
+     "snapshot_id": "s3",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 4,
+     "snapshot_id": "s4",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ],
+      "max_minutes": 60
+     },
+     "items": [],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "没有符合条件的电影。说“92 分钟以内”，就有《月球邮局》。"
+    }
+   }
+  },
+  {
+   "about": "放宽片长",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-9",
+     "state_version": 4,
+     "domain": "movie",
+     "message": "不限片长",
+     "snapshot_id": "s4",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 5,
+     "snapshot_id": "s5",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "拿不定主意的话，先试试《星门守卫》：是你要的科幻，片长 128 分钟。想要短一点的，列表里还有《月球邮局》，92 分钟。"
+    }
+   }
+  },
+  {
+   "about": "喜欢第一部。记录在前，新列表在后",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/feedback",
+    "body": {
+     "event_id": "like-1",
+     "state_version": 5,
+     "action": "like",
+     "item_key": "movie:wikidata:Q1",
+     "snapshot_id": "s5"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 6,
+     "snapshot_id": "s6",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.15092249020820445,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.14445836814257862,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "event_id": "like-1"
+    }
+   }
+  },
+  {
+   "about": "为什么推荐：comparison 只作对照，没有参与排序。prose.ranking 与 prose.viewing 要分开展示",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/explanations?include=comparison&include=prose",
+    "body": {
+     "snapshot_id": "s6",
+     "item_key": "movie:wikidata:Q5"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "snapshot_id": "s6",
+     "item_key": "movie:wikidata:Q5",
+     "category": "preference",
+     "reasons": [
+      {
+       "kind": "preference",
+       "reference": {
+        "item_key": "movie:wikidata:Q1",
+        "title": "星门守卫"
+       },
+       "evidence": [
+        {
+         "field": "genres",
+         "values": [
+          "科幻"
+         ]
+        },
+        {
+         "field": "release_year",
+         "values": [
+          2018,
+          2019
+         ]
+        }
+       ],
+       "comparison": {
+        "pick_only": [
+         "喜剧"
+        ],
+        "liked_only": [
+         "动作"
+        ],
+        "minutes_delta": -36
+       }
+      },
+      {
+       "kind": "filters",
+       "reference": null,
+       "evidence": [
+        {
+         "field": "themes",
+         "values": [
+          "科幻"
+         ]
+        }
+       ]
+      }
+     ],
+     "prose": {
+      "ranking": "《月球邮局》排在这里，是因为你喜欢过《星门守卫》：都有科幻，年代接近。它符合你现在的条件：科幻。",
+      "viewing": {
+       "text": "只有 92 分钟，时间不多也能看完。跟《星门守卫》比，它多了喜剧。",
+       "source": "template"
+      },
+      "version": "voice-2"
+     }
+    }
+   }
+  },
+  {
+   "about": "撤销这次喜欢",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/feedback",
+    "body": {
+     "event_id": "undo-1",
+     "state_version": 6,
+     "action": "undo",
+     "target_event_id": "like-1"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 7,
+     "snapshot_id": "s7",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q1",
+       "title": "星门守卫",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 128
+      },
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.3333333333333333,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "event_id": "undo-1"
+    }
+   }
+  },
+  {
+   "about": "撤销以后再问：不再提那部喜欢过的",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/explanations?include=comparison&include=prose",
+    "body": {
+     "snapshot_id": "s7",
+     "item_key": "movie:wikidata:Q1"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "snapshot_id": "s7",
+     "item_key": "movie:wikidata:Q1",
+     "category": "filters",
+     "reasons": [
+      {
+       "kind": "exploration",
+       "reference": null,
+       "evidence": [
+        {
+         "field": "genres",
+         "values": [
+          "动作",
+          "科幻"
+         ]
+        },
+        {
+         "field": "decade",
+         "values": [
+          2010
+         ]
+        }
+       ]
+      },
+      {
+       "kind": "filters",
+       "reference": null,
+       "evidence": [
+        {
+         "field": "themes",
+         "values": [
+          "科幻"
+         ]
+        }
+       ]
+      }
+     ],
+     "prose": {
+      "ranking": "现在还没有可以参考的喜欢，所以这份列表先照顾不同的类型和年代，《星门守卫》是其中 2010 年代的动作、科幻片。它符合你现在的条件：科幻。",
+      "viewing": null,
+      "version": "voice-2"
+     }
+    }
+   }
+  },
+  {
+   "about": "旧列表的解释：409，刷新后再问",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/explanations",
+    "body": {
+     "snapshot_id": "s6",
+     "item_key": "movie:wikidata:Q5"
+    }
+   },
+   "response": {
+    "status": 409,
+    "body": {
+     "error": {
+      "code": "STALE_STATE",
+      "message": "请刷新当前列表"
+     }
+    }
+   }
+  },
+  {
+   "about": "对话里的反馈：带 event_id，可以用它撤销",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-10",
+     "state_version": 7,
+     "domain": "movie",
+     "message": "第一部看过了",
+     "snapshot_id": "s7",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 8,
+     "snapshot_id": "s8",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "记下啦，这部你看过了。",
+     "event_id": "e1"
+    }
+   }
+  },
+  {
+   "about": "同一个请求重发：完全相同的响应，不会再记一次",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-10",
+     "state_version": 7,
+     "domain": "movie",
+     "message": "第一部看过了",
+     "snapshot_id": "s7",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 8,
+     "snapshot_id": "s8",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "记下啦，这部你看过了。",
+     "event_id": "e1"
+    }
+   }
+  },
+  {
+   "about": "默认模式听得懂英文提问",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-11",
+     "state_version": 8,
+     "domain": "movie",
+     "message": "how long is the first one?",
+     "snapshot_id": "s8",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 8,
+     "snapshot_id": "s8",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "“深空回声” runs 110 minutes."
+    }
+   }
+  },
+  {
+   "about": "默认模式听不懂英文指令，会如实说明，什么都不改",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-12",
+     "state_version": 8,
+     "domain": "movie",
+     "message": "sci-fi films under 120 minutes",
+     "snapshot_id": "s8",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 200,
+    "body": {
+     "state_version": 8,
+     "snapshot_id": "s8",
+     "filters": {
+      "domain": "movie",
+      "themes": [
+       "科幻"
+      ]
+     },
+     "items": [
+      {
+       "item_key": "movie:wikidata:Q2",
+       "title": "深空回声",
+       "score": 1.0,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 110
+      },
+      {
+       "item_key": "movie:wikidata:Q5",
+       "title": "月球邮局",
+       "score": 0.5,
+       "evidence": [
+        "科幻"
+       ],
+       "minutes": 92
+      }
+     ],
+     "display": {
+      "locale": "zh-CN",
+      "policy": "movie-title-1"
+     },
+     "reply": "I can answer questions about titles in English, like “how long is the second one?”. To change the list, please use the filters and the buttons on the titles: for now I only take instructions in Chinese."
+    }
+   }
+  },
+  {
+   "about": "片库读不出来：503，列表和条件都没有改动。不要当成空列表",
+   "request": {
+    "method": "POST",
+    "path": "/api/v2/chat",
+    "body": {
+     "request_id": "chat-13",
+     "state_version": 8,
+     "domain": "movie",
+     "message": "换成动漫频道",
+     "snapshot_id": "s8",
+     "locale": "zh-CN"
+    }
+   },
+   "response": {
+    "status": 503,
+    "body": {
+     "error": {
+      "code": "SERVICE_UNAVAILABLE",
+      "message": "片库暂时读不出来，列表和条件都没有改动，请稍后重试"
+     }
+    }
+   }
+  }
+ ]
+}

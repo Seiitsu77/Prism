@@ -72,7 +72,7 @@ def test_the_second_one_is_the_second_one_that_can_be_seen(films, browser):
     api = browser(films.boot())  # In the order of the item keys.
     assert [i["item_key"] for i in api.recommend(MOVIES, locale="en").json()["items"]] == [key("B"), key("D")]
     said = api.chat("第二部看过了")
-    assert said.json()["reply"] == "已标记看过。" and shown(said) == ("B", {"The Last Signal"})
+    assert "看过" in said.json()["reply"] and shown(said) == ("B", {"The Last Signal"})
     marked = api.http.get("/api/v2/session?include=feedback").json()["feedback"]["active_events"]
     assert [(e["item_key"], e["title"], e["action"]) for e in marked] == [(key("D"), "Quiet Harbor", "watched")]
 

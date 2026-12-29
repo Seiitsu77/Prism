@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from app import knowledge, telemetry
-from app.agent import offers, prompts, replies, voice
+from app.agent import offers, prompts, replies, report, voice
 from app.agent.asking import language
 from app.agent.evidence import ALL_THEMES
 from app.agent.intents import (
@@ -35,8 +35,7 @@ from app.agent.intents import (
 from app.agent.lexicon import THEMES
 from app.agent.memory import MISSING, Memory
 from app.agent.questions import NO_SIMILAR
-from app.agent.tools import Toolbox, ToolContext
-from app.agent.voice import PlainVoice
+from app.agent.tools import Shortage, Toolbox, ToolContext
 from app.errors import ItemUnavailable, ModelUnavailable
 from app.knowledge import MOST, Facts
 from app.library import Work
@@ -96,13 +95,14 @@ class _Turn:
 
 class Agent:
     def __init__(self, parser: IntentParser, toolbox: Toolbox, new_id: Callable[[str], str], *,
-                 manner: PlainVoice = PlainVoice(), composer: Composer | None = None) -> None:
-        """`manner` is how it reports changes. With a `composer`, a model may word answers that change nothing."""
+                 composer: Composer | None = None, takes_english: bool = True) -> None:
+        """With a `composer`, a model may word answers that change nothing. Changes are always reported by templates.
+        `takes_english` is whether the parser reads instructions in English."""
         self._parser = parser
         self._toolbox = toolbox
         self._new_id = new_id
-        self._manner = manner
         self._composer = composer
+        self._takes_english = takes_english
 
     def respond(self, state: SessionState, message: str, domain: str, seen: Snapshot | None,
                 locale: Locale | None = None, seed: str = "") -> Turn:
@@ -116,7 +116,7 @@ class Agent:
                 turn = self._respond(now, message)
             except _Clarify as question:
                 memory = Memory(works=question.works) if question.works else now.memory.asking(None)
-                turn = Turn(self._manner.question(str(question), now.lang), memory=memory, trace={"tool": "ask_user"})
+                turn = Turn(voice.question(str(question), now.lang, self._takes_english), memory=memory, trace={"tool": "ask_user"})
             trace = {"tool": None, "source": "template", "scope": [], **turn.trace, "route": telemetry.route()}
             return Turn(turn.reply, turn.proposal, turn.memory, turn.search, trace)
 
@@ -124,7 +124,7 @@ class Agent:
         state, filters, items, memory = now.context.state, now.context.filters, now.items, now.memory
         accepted = offers.answer(message, memory.offer) if memory.offer else None
         if accepted is False:
-            return Turn(self._manner.question(offers.LEFT_AS_IT_IS, now.lang), memory=memory.asking(None), trace={"tool": "chat"})
+            return Turn(voice.question(offers.LEFT_AS_IT_IS, now.lang), memory=memory.asking(None), trace={"tool": "chat"})
         if isinstance(accepted, offers.ConfirmFeedback):
             return self._confirmed(now, accepted)
         if isinstance(accepted, offers.ConfirmUndo):
@@ -134,7 +134,7 @@ class Agent:
         if accepted is None and all(message != item.title for item in items) and (
                 proposed := offers.propose(message, filters, state.current.avoided, bool(state.current.items))):
             question, offered = proposed
-            return Turn(self._manner.question(question, now.lang), memory=memory.asking(offered and offered.model_dump(mode="json", exclude_none=True)),
+            return Turn(voice.question(question, now.lang), memory=memory.asking(offered and offered.model_dump(mode="json", exclude_none=True)),
                         trace={"tool": "ask_user"})
         if not accepted and (memory.works or memory.topic == MISSING) and offers.similar(message):
             return self._similar(now, message)
@@ -180,7 +180,8 @@ class Agent:
         other = "movie" if filters.domain == "anime" else "anime"
         if other == "anime" and not {*filters.themes} <= {*THEMES}:
             return None
-        there = self._toolbox.run("recommend", now.context, filters=make_filters(other, filters.themes), limit=now.context.state.current.limit)
+        with telemetry.aside("elsewhere_ms"):
+            there = self._toolbox.run("recommend", now.context, filters=make_filters(other, filters.themes), limit=now.context.state.current.limit)
         if not there.items:
             return None
         return Turn(voice.elsewhere(other, filters.themes, now.lang), memory=now.memory.asking(_stored(SearchIntent(domain=other, themes=filters.themes))), trace={"tool": "ask_user"})
@@ -192,8 +193,10 @@ class Agent:
                                      avoided=current.avoided if intent.avoid is None else intent.avoid)
         if not proposal.items and (elsewhere := self._elsewhere(now, proposal.filters, message)):
             return elsewhere
-        reply = self._manner.found(proposal.filters, proposal.items, proposal.avoided, now.lang, now.seed)
-        return Turn(reply, proposal, trace={"tool": "recommend"})
+        return Turn(report.found(proposal, self._shortage(now, proposal), now.lang, now.seed), proposal, trace={"tool": "recommend"})
+
+    def _shortage(self, now: _Turn, proposal: Proposal) -> Shortage | None:
+        return None if proposal.items else self._toolbox.why_empty(now.context, proposal)
 
     def _record(self, now: _Turn, intent: FeedbackIntent) -> Turn:
         items = now.items
@@ -207,7 +210,7 @@ class Agent:
     def _write(self, now: _Turn, action: str, item: Item) -> Turn:
         proposal = self._toolbox.run("record_feedback", now.context, event_id=self._new_id("e"), action=action,
                                      item_key=item.item_key, title=item.title, snapshot_id=now.seen.snapshot_id)
-        reply = self._manner.recorded(action, proposal.filters, proposal.items, proposal.avoided, now.lang, now.seed)
+        reply = report.recorded(action, proposal, self._shortage(now, proposal), now.lang, now.seed)
         return Turn(reply, proposal, trace={"tool": "record_feedback"})
 
     def _undo(self, now: _Turn, intent: UndoIntent) -> Turn:
@@ -219,7 +222,7 @@ class Agent:
             raise _Clarify(f"最近一次反馈是“{name}”。要撤销它的话，请直接说“撤销”。")
         proposal = self._toolbox.run("undo_feedback", now.context, event_id=self._new_id("e"),
                                      target_event_id=active[-1].event_id)
-        reply = self._manner.recorded("undo", proposal.filters, proposal.items, proposal.avoided, now.lang, now.seed)
+        reply = report.recorded("undo", proposal, self._shortage(now, proposal), now.lang, now.seed)
         return Turn(reply, proposal, trace={"tool": "undo_feedback"})
 
     def _confirm(self, now: _Turn, intent: ConfirmIntent) -> Turn:

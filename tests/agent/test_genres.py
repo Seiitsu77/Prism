@@ -4,7 +4,6 @@ import time
 
 import pytest
 
-from app.agent import replies
 from app.agent.genres import _SYNONYMS, MOVIE_GENRES
 from app.agent.intents import ClarifyIntent, FeedbackIntent, IntentContext, SearchIntent, UndoIntent
 from app.agent.lexicon import MARKS, THEMES
@@ -185,16 +184,6 @@ def test_long_repetitive_messages_stay_cheap():
         started = time.perf_counter()
         parse((prefix + unit * 1000)[:1000], avoided=("恐怖",))
         assert time.perf_counter() - started < 1, (prefix, unit)
-
-
-def test_replies_say_what_is_left_out():
-    movies, anime = make_filters("movie", ["喜剧"]), make_filters("anime")
-    items = EngineAdapter(lambda **_: [
-        {"item_key": "movie:test:1", "title": "甲", "score": 0.5, "evidence": [], "minutes": 90}]).recommend(movies, 5, []).items
-    assert replies.found(movies, items, ("恐怖", "惊悚")) == "已排除恐怖、惊悚。试试《甲》。"
-    assert replies.found(movies, items) == "试试《甲》。"
-    assert "主题（喜剧，可以说“不限主题”），还是排除的类型（恐怖，可以说“取消排除”）" in replies.found(movies, (), ("恐怖",))
-    assert "排除" not in replies.found(anime, (), ("恐怖",))
 
 
 class Shelf:

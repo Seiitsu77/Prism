@@ -167,7 +167,7 @@ def test_genres_that_were_ruled_out_are_not_dropped_by_accident(shop, browser):
     assert shop.sql(recorded) == [(1, [])]
     command.downgrade(config, "0005")  # Nobody ruled out anything yet, so nothing is lost.
     command.upgrade(config, "head")
-    assert api.chat("不要恐怖片").json()["reply"] == "已排除恐怖。试试《片》。"
+    assert api.chat("不要恐怖片").json()["reply"].startswith("恐怖已经避开了。现在符合的只有《片》这一部。")
     assert shop.sql(recorded) == [(1, []), (2, ["恐怖"])]
     with pytest.raises(RuntimeError, match="has genres that people ruled out"):
         command.downgrade(config, "0005")

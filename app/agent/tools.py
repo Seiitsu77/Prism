@@ -16,13 +16,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import knowledge
 from app.agent.intents import CompareTopic, Name, SeriesTopic, Topic
 from app.engine import EngineAdapter
-from app.errors import EventNotFound, ItemUnavailable
+from app.engine.adapter import MAX_LIMIT
+from app.errors import EventNotFound, ItemUnavailable, ServiceUnavailable
 from app.explanations import Explainer
 from app.knowledge import MOST, Facts, KnowledgeSource
 from app.library import Library, MediaLibrary
-from app.schemas import AnimeFilters, Domain, FeedbackAction, Filters, Identifier, Limit, Locale, MovieFilters, Theme
+from app.schemas import LENGTH_FIELD, AnimeFilters, Domain, FeedbackAction, Filters, Identifier, Item, Limit, Locale, MovieFilters, Theme, make_filters
 from app.session import Exclusions, FeedbackEvent, Proposal, SessionState, Signals
-from app.telemetry import tool
+from app.telemetry import aside, tool
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,15 @@ class ToolContext:
     # The session's filters, carried over to the domain the user is looking at.
     filters: AnimeFilters | MovieFilters
     locale: Locale | None = None  # Of this request, or else the one that the session has kept.
+
+
+@dataclass(frozen=True)
+class Shortage:
+    """What was found out about an empty list. Each of these has been tried, and nothing else is known."""
+
+    bare: bool = False  # The channel has nothing to show, whatever is asked for.
+    hidden: bool = False  # There are works for the same conditions, and feedback hides all of them.
+    without: tuple[tuple[str, Item], ...] = ()  # "length", "themes" or "avoided", and a work that is there without it.
 
 
 class _Args(BaseModel):
@@ -115,6 +125,42 @@ class UndoFeedbackTool(_EngineTool):
             raise EventNotFound()
         event = FeedbackEvent(args.event_id, "undo", self._exclusions.clock(), target_event_id=args.target_event_id)
         return self._refresh(context, event, remaining)
+
+
+class WhyEmpty(_EngineTool):
+    """Tries the conditions of an empty list one by one. Not a tool to choose: it goes with the report."""
+
+    def run(self, context: ToolContext, empty: Proposal) -> Shortage | None:
+        """None if the catalogue cannot be asked. Then there is no reason to give either."""
+        try:
+            with tool("why_empty"), aside("why_empty_ms"):
+                return self._look(context, empty)
+        except ServiceUnavailable:
+            return None
+
+    def _look(self, context: ToolContext, empty: Proposal) -> Shortage:
+        filters, active, event = empty.filters, context.state.active, empty.event
+        if event and event.action == "undo":
+            active = [one for one in active if one.event_id != event.target_event_id]
+        elif event:
+            active = [*active, event]
+        domain, hides = filters.domain, self._exclusions.keys(filters.domain, active, empty.ranked_at)
+        avoided = empty.avoided if domain == "movie" else ()
+
+        def ask(wanted: AnimeFilters | MovieFilters, avoid: tuple[str, ...], excluded: Sequence[str], limit: int = 1) -> tuple[Item, ...]:
+            return self._engine.recommend(wanted, limit, excluded, Signals.of(active), avoid, context.locale).items
+
+        without: list[tuple[str, Item]] = []
+        if filters.length_limit is not None and (longer := ask(make_filters(domain, filters.themes), avoided, hides, MAX_LIMIT)):
+            # The one that takes the smallest step.
+            without.append(("length", min(longer, key=lambda item: getattr(item, LENGTH_FIELD[domain]) or float("inf"))))
+        if filters.themes and (others := ask(make_filters(domain, (), filters.length_limit), avoided, hides)):
+            without.append(("themes", others[0]))
+        if avoided and (others := ask(filters, (), hides)):
+            without.append(("avoided", others[0]))
+        hidden = bool(hides) and bool(ask(filters, avoided, ()))
+        bare = not without and not hidden and not ask(make_filters(domain), (), ())
+        return Shortage(bare, hidden, tuple(without))
 
 
 # --- Tools that only read ----------------------------------------------------------------------------------------
@@ -231,6 +277,7 @@ class Toolbox:
         readers = (SearchCatalogTool, GetItemDetailsTool, CompareItemsTool, ExplainRecommendationTool, AnswerQuestionTool)
         self._readers = {reader.name: reader(sources, exclusions.clock) for reader in readers}
         self.library = sources.library
+        self.why_empty = WhyEmpty(engine, exclusions).run
 
     def run(self, name: str, context: ToolContext, /, **args: Any) -> Proposal:
         wanted = self._tools[name]

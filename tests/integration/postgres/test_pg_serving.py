@@ -63,7 +63,9 @@ def test_the_contract_flow_replays_exactly(shop, sequential_ids, storage):
     for step in FLOW:
         body = step.get("request")
         response = http.post("/api/v2/" + step["path"], json=body) if body else http.get("/api/v2/" + step["path"])
-        assert response.json() == step["response"]
+        answer, expected = response.json(), dict(step["response"])
+        # The words are an example, everything else is not.
+        assert bool(answer.pop("reply", "")) == bool(expected.pop("reply", "")) and answer == expected
 
 
 @pytest.fixture

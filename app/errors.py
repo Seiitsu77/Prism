@@ -63,6 +63,11 @@ class EngineUnavailable(ServiceUnavailable):
     """The recommendation engine failed or broke its output contract."""
 
 
+class CatalogUnavailable(ServiceUnavailable):
+    """The catalogue could not be read for a list. An empty one would look as if nothing fitted."""
+    message = "片库暂时读不出来，列表和条件都没有改动，请稍后重试"
+
+
 class StorageUnavailable(ServiceUnavailable):
     """The database is down, overloaded or too slow. Nothing was written, or a retry will tell."""
 

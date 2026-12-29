@@ -425,7 +425,7 @@ def test_in_words_the_ranking_and_the_advice_stay_apart(films, browser, text, nu
     prose = extras(api, number, "prose")["prose"]
     assert "雾港" in prose["ranking"] and "科幻" in prose["ranking"] and prose["viewing"]["source"] == source
     assert not text or text in prose["viewing"]["text"] and text not in prose["ranking"]
-    assert prose["version"].startswith("voice-1") and ("persona" in prose["version"]) == (source == "model")
+    assert prose["version"].startswith("voice-2") and ("persona" in prose["version"]) == (source == "model")
     assert words.asked == [(f"片{number}", "雾港", "zh")]
     assert api.http.get("/api/v2/session?include=feedback").json() == before
     withdraw(films.engine, items=[key(1)], basis="test")  # What must not be shown any more is not told, either.

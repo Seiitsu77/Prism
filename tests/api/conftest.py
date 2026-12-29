@@ -86,8 +86,20 @@ UNRATED = PERSONALIZATION.startswith("structured")
 INTENT_MODE = os.environ.get("PRISM_TEST_INTENT_MODE", "rules")
 
 
+class _Words:
+    """Any answer in words. contracts/README.md asks for a `reply`, and what it says in flow.json is an example."""
+
+    def __eq__(self, other):
+        return isinstance(other, str) and bool(other.strip())
+
+    def __repr__(self):
+        return "<any words>"
+
+
 def contract(response):
-    """What contracts/flow.json expects. The scores of films are an example there, and all else is not."""
+    """What contracts/flow.json expects. The words and the scores of films are an example there, and all else is not."""
+    if "reply" in response:
+        response = {**response, "reply": _Words()}
     if not UNRATED or response["filters"]["domain"] != "movie":
         return response
     return {**response, "items": [{**item, "score": 1 / place} for place, item in enumerate(response["items"], 1)]}

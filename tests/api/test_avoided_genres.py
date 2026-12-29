@@ -21,7 +21,7 @@ class Mixed(Shelf):
 @pytest.fixture
 def api(make_app, helpers):
     api = helpers.Api(make_app(engine=Mixed(WORKS)))
-    assert api.chat("换成电影").json()["reply"] == "找到五部电影。"
+    assert len(api.chat("换成电影").json()["items"]) == 5
     return api
 
 
@@ -32,14 +32,14 @@ def numbers(response):
 
 def test_it_holds_until_it_is_taken_back(api):
     found = api.chat("不要恐怖片")
-    assert (numbers(found), found.json()["reply"]) == ([2, 4, 5], "已排除恐怖。找到三部电影。")
+    assert numbers(found) == [2, 4, 5] and found.json()["reply"].startswith("恐怖已经避开了。")
     found = api.chat("想看搞笑的")
-    assert (numbers(found), found.json()["reply"]) == ([2, 5], "已排除恐怖。找到两部电影。")
+    assert numbers(found) == [2, 5] and found.json()["reply"].startswith("恐怖已经避开了。")
     assert numbers(api.chat("也不要爱情片")) == [2]
     assert numbers(api.chat("爱情片也行")) == [2, 5]
     assert numbers(api.chat("不限主题")) == [2, 4, 5]
     found = api.chat("取消排除")
-    assert (numbers(found), found.json()["reply"]) == ([1, 2, 3, 4, 5], "找到五部电影。")
+    assert numbers(found) == [1, 2, 3, 4, 5] and "避开" not in found.json()["reply"]
 
 
 def test_the_contract_does_not_change(api):
@@ -66,7 +66,7 @@ def test_buttons_keep_it_too(api):
 def test_anime_never_loses_anything_to_it(api):
     api.chat("不要恐怖片")
     found = api.chat("换成动漫")
-    assert (numbers(found), found.json()["reply"]) == ([1], "试试《动漫》。")
+    assert numbers(found) == [1] and "《动漫》" in found.json()["reply"] and "避开" not in found.json()["reply"]
     assert numbers(api.chat("换成电影")) == [2, 4, 5]
 
 
@@ -75,7 +75,7 @@ def test_nothing_left_offers_to_take_it_back(api):
     reply = api.chat("不要恋爱")
     assert numbers(reply) == [3]
     reply = api.chat("也不要恐怖片").json()["reply"]
-    assert reply == "没有符合条件的电影。要放宽排除的类型（喜剧、恐怖、恋爱，可以说“取消排除”）？"
+    assert reply == "没有符合条件的电影。说“取消排除”，就有《movie:test:1》。"
     assert numbers(api.chat("取消排除")) == [1, 2, 3, 4, 5]
 
 

@@ -126,6 +126,17 @@ def timed(name: str) -> Iterator[None]:
 
 
 @contextmanager
+def aside(name: str) -> Iterator[None]:
+    """The engine is asked for something else than the list of this request, whose line only gets the time that it took."""
+    start, line = perf_counter(), _request.set(None)
+    try:
+        yield
+    finally:
+        _request.reset(line)
+        took(name, start)
+
+
+@contextmanager
 def measured(event: str) -> Iterator[dict[str, Any]]:
     """One line of its own for a request that is not about a list: how it ended, how long it took, and what is put
     into the dict, for which the rules above hold as well.

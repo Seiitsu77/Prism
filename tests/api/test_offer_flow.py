@@ -93,4 +93,4 @@ def test_no_answer_claims_what_did_not_happen(asked):
     for message in (TIRED, "不用了", "如果第二部我看过呢？", "你看过吗", "记住我喜欢科幻"):
         reply = asked.chat(message).json()["reply"]
         assert reply.count("？") <= 1, reply
-        assert not any(claim in reply for claim in ("已标记", "已记", "已收藏", "我看过", "我会记住", "亲", "宝"))
+        assert not any(claim in reply for claim in ("已标记", "已记", "已收藏", "标记成", "记下", "记住啦", "收藏好了", "收藏啦", "我看过", "我会记住", "亲", "宝"))

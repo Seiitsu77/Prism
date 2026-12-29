@@ -11,14 +11,13 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.agent import questions as q
-from app.agent import replies
 from app.agent.genres import MOVIE_GENRES
 from app.agent.lexicon import THEMES
 from app.knowledge import Facts
 from app.library import Work
-from app.schemas import MAX_THEMES, AnimeFilters, Item, MovieFilters
+from app.schemas import MAX_THEMES, AnimeFilters, MovieFilters
 
-VERSION = "voice-1"  # Goes with the templates below. A test fails if they change without a new one.
+VERSION = "voice-2"  # Goes with the templates here and in report.py.
 # What a question about a single work can go on with: "那第三部呢".
 SINGLE_TOPICS = ("overview", "plot", "length", "year", "people", "rating", "where", "other")
 
@@ -380,7 +379,7 @@ def _reason(reason: dict[str, Any], work: Work, lang: str) -> str | None:
         decade = found.get("decade")
         named = labels(found.get("genres", ())[:3], lang)
         if zh:
-            what = (f"{decade[0]} 年代的" if decade else "") + (f"{named}片" if named else "一部") if decade or named else ""
+            what = (f" {decade[0]} 年代的" if decade else "") + (f"{named}片" if named else "一部") if decade or named else ""
             return "现在还没有可以参考的喜欢，所以这份列表先照顾不同的类型和年代" + (f"，{title}是其中{what}。" if what else "。")
         what = joined([w for w in (f"the {decade[0]}s" if decade else "", named) if w], "en")
         return "There are no likes to go by yet, so this list covers different genres and decades" + (f". {title} stands for {what}." if what else ".")
@@ -514,68 +513,29 @@ def confirm(action: str, title: str, lang: str) -> str:
             "skip": f"Shall I skip “{title}”?", "undo": f"Shall I undo your last feedback, the one about “{title}”?"}[action]
 
 
-# --- Changes to the list, in the words of the persona ------------------------------------------------------------
+# --- Questions back, in English -----------------------------------------------------------------------------------
 
-class PlainVoice:
-    """The fixed answers to instructions, which contracts/flow.json shows and the frontend was built with."""
-
-    def found(self, filters, items, avoided, lang: str, seed: str) -> str:
-        return replies.found(filters, items, avoided)
-
-    def recorded(self, action: str, filters, items, avoided, lang: str, seed: str) -> str:
-        return replies.recorded(action, filters, items, avoided)
-
-    def question(self, text: str, lang: str) -> str:
-        return text
+def question(text: str, lang: str, takes_english: bool = True) -> str:
+    """The parsers only know Chinese questions. Without `takes_english` they only read English that asks for something,
+    and nobody is told to say what will not be understood."""
+    if lang == "zh" or not re.search("[\u3400-\u9fff]", re.sub("“[^”]*”", "", text)):
+        return text  # Already in the language of the answer, whatever the titles in it are called.
+    return _in_english(text) if takes_english else _ONLY_QUESTIONS if text == q.HELP else _in_english(text).replace(_CAN_DO, _FILTERS)
 
 
-class WarmVoice(PlainVoice):
-    """For the agent mode. It says what matters about the change, and not the conditions that the page shows anyway."""
-
-    def found(self, filters, items: tuple[Item, ...], avoided, lang: str, seed: str) -> str:
-        if not items:
-            return self._nothing(filters, avoided, lang)
-        zh, top, count, channel = lang == "zh", items[0].title, len(items), _CHANNEL[lang][filters.domain]
-        without = "" if not avoided or filters.domain != "movie" else f"{labels(avoided, lang)}已经避开了。" if zh else f"I've kept out {labels(avoided, lang)}. "
-        if count == 1:
-            return without + (pick(seed, f"符合的只有一部，但正好可以试试《{top}》。", f"就它啦：《{top}》。") if zh else f"Just one fits: “{top}”.")
-        if zh:
-            return without + pick(seed, f"挑好啦，{count} 部{channel}。可以先从《{top}》看起。", f"换了一批，{count} 部{channel}都在这儿了，《{top}》排在最前面。",
-                                  f"来啦，{count} 部{channel}～先看看《{top}》合不合胃口？", f"给你找了 {count} 部{channel}，《{top}》在第一个。")
-        many = channel + "s" * (channel == "film")
-        return without + pick(seed, f"Here are {count} {many}. You could start with “{top}”.", f"I found {count} {many} for you, with “{top}” at the top.",
-                              f"{count} {many}, fresh off the shelf. How about “{top}” first?")
-
-    def recorded(self, action: str, filters, items, avoided, lang: str, seed: str) -> str:
-        done = {
-            "zh": {"watched": ("记下啦，这部你看过了。", "好，标记成看过了。"), "save": ("帮你收藏好了。", "收藏啦，想看的时候再来找它。"),
-                   "like": ("记住啦，你喜欢这部。", "好眼光！记下你喜欢它了。"), "skip": ("好，这部先跳过。", "没问题，换掉它。"), "undo": ("撤销好了，跟刚才没点一样。", "好，已经撤销了。")},
-            "en": {"watched": ("Got it, marked as watched.",), "save": ("Saved for later.",), "like": ("Noted, you like this one.",), "skip": ("Okay, skipping it for now.",),
-                   "undo": ("Done, I've undone that.",)},
-        }[lang][action]
-        return pick(seed, *done) + ("" if items else (" " * (lang == "en") + self._nothing(filters, avoided, lang)))
-
-    def _nothing(self, filters, avoided, lang: str) -> str:
-        if lang == "zh":
-            return replies.nothing_found(filters, avoided)
-        options = ["the length limit"] * bool(filters.length_limit) + [f"the themes ({labels(filters.themes, lang)})"] * bool(filters.themes)
-        options += [f"what is left out ({labels(avoided, lang)})"] * bool(avoided and filters.domain == "movie")
-        if not options:
-            return "There's nothing else to recommend here right now. Try the other channel, or say “undo” to take back your last feedback."
-        return f"Nothing fits all of that. Shall we loosen {' or '.join(options)}?"
-
-    def question(self, text: str, lang: str) -> str:
-        if lang == "zh" or not re.search("[\u3400-\u9fff]", re.sub("“[^”]*”", "", text)):
-            return text  # Already in the language of the answer, whatever the titles in it are called.
-        if text in ENGLISH_QUESTIONS:
-            return ENGLISH_QUESTIONS[text]
-        for pattern, english in _ENGLISH_PATTERNS:
-            if found := pattern.fullmatch(text):
-                return english.format(**{name: _TERMS.get(value, value) for name, value in found.groupdict().items()})
-        return _UNCLEAR
+def _in_english(text: str) -> str:
+    if text in ENGLISH_QUESTIONS:
+        return ENGLISH_QUESTIONS[text]
+    for pattern, english in _ENGLISH_PATTERNS:
+        if found := pattern.fullmatch(text):
+            return english.format(**{name: _TERMS.get(value, value) for name, value in found.groupdict().items()})
+    return _UNCLEAR
 
 
 _CAN_DO = "You can ask by channel, genre and length, like “sci-fi films under 120 minutes”."
+_FILTERS = "You can narrow the list down with the filters."
+_ONLY_QUESTIONS = ("I can answer questions about titles in English, like “how long is the second one?”. To change the list, please use the filters and the "
+                   "buttons on the titles: for now I only take instructions in Chinese.")
 _UNCLEAR = f"I didn't quite get that, so I haven't changed anything. {_CAN_DO}"
 _GENRES = labels(MOVIE_GENRES, "en")
 _KINDS = {"year": "release year", "rating": "rating", "place": "country", "language": "language or subtitles", "people": "director or cast", "award": "awards", "popularity": "popularity",

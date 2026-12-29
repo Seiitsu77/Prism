@@ -20,7 +20,6 @@ from app.agent.intents import IntentParser
 from app.agent.orchestrator import Agent, Composer
 from app.agent.rules import RuleIntentParser
 from app.agent.tools import Sources, Toolbox
-from app.agent.voice import PlainVoice, WarmVoice
 from app.config import Settings
 from app.engine import EngineAdapter, RecommendFn, describe_engine, load_engine
 from app.errors import ServiceUnavailable, install_error_handlers
@@ -163,7 +162,7 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     explainer = Explainer(catalog, personal)
     toolbox = Toolbox(adapter, exclusions, Sources(library, explainer))
     parser, composer = parser or make_parser(settings), composer or make_composer(settings)
-    agent = Agent(parser, toolbox, new_id, manner=WarmVoice() if settings.intent_mode == "agent" else PlainVoice(), composer=composer)
+    agent = Agent(parser, toolbox, new_id, composer=composer, takes_english=settings.intent_mode != "rules")
     service = PrismService(sessions, agent, toolbox, new_id, search, explainer, clock)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
                 settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
