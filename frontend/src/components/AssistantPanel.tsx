@@ -7,7 +7,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { ChatRequest, ChatTranscriptEntry, Item, SessionState } from '../types/contract';
+import type { ChatRequest, ChatTranscriptEntry, Domain, Item, SessionState } from '../types/contract';
 import { useI18n } from '../i18n/I18nContext';
 import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages';
 import { SafeMessageContent } from './SafeMessageContent';
@@ -54,7 +54,7 @@ interface AssistantPanelProps {
   onRetryChat: (request: ChatRequest) => void;
   onUndoEvent: (eventId: string) => void;
   onOpenItem?: (item: Item) => void;
-  onTitleClick?: (title: string) => void;
+  onTitleClick?: (title: string, domain?: Domain) => void;
   onCloseMobile: () => void;
 }
 
@@ -271,7 +271,15 @@ export function AssistantPanel({
               <div className="msg-bubble">
                 <SafeMessageContent
                   text={renderedText}
-                  onTitleClick={onTitleClick}
+                  onTitleClick={
+                    onTitleClick
+                      ? (clickedTitle) =>
+                          onTitleClick(
+                            clickedTitle,
+                            msg.catalog_search?.domain ?? msg.domain,
+                          )
+                      : undefined
+                  }
                 />
               </div>
               {msg.role === 'assistant' && msg.items && msg.items.length > 0 && (

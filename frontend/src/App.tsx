@@ -325,6 +325,7 @@ export function App({
   >(new Map());
   const preSearchScrollRef = useRef<number>(0);
   const wasSearchingRef = useRef<boolean>(false);
+  const mobileSearchFocusPendingRef = useRef<boolean>(false);
   const detailItemRef = useRef<Item | null>(null);
   detailItemRef.current = detailItem;
   const lastRecommendLimitRef = useRef<number | null>(null);
@@ -930,6 +931,7 @@ export function App({
             wasUndoable: isUndoableChatEvent,
             listChanged,
             items: listChanged && data.items.length > 0 ? data.items : undefined,
+            catalog_search: data.catalog_search ?? null,
           },
         ]);
 
@@ -953,6 +955,15 @@ export function App({
           setSearchRefineSupported(true);
           setSearchRefineNotice(null);
           setSearchQuery(catalogSearch.query.trim());
+          // On narrow/mobile viewports, close the assistant drawer so results are immediately visible.
+          if (
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(max-width: 860px)').matches
+          ) {
+            mobileSearchFocusPendingRef.current = true;
+            setMobileDrawerOpen(false);
+          }
         }
       } catch (err) {
         if (
@@ -1408,6 +1419,10 @@ export function App({
           return { status: 'ok' };
         }
         const data = result.data;
+        const prevRecItems = sessionRef.current.items;
+        const wasInRecommendations = prevRecItems.some((it) => it.item_key === item.item_key);
+        const removedFromRecommendations =
+          wasInRecommendations && !data.items.some((it) => it.item_key === item.item_key);
         lastFeedbackRef.current = { payload, itemTitle: item.title };
         setHasLastFeedback(true);
         applySessionState(data);
@@ -1427,15 +1442,8 @@ export function App({
               (ev) => ev.event_id === data.event_id && isUndoableAction(ev.action),
             )
           : true;
-        const removedFromCurrentList = !data.items.some((it) => it.item_key === item.item_key);
         showToast(
-          {
-            kind: 'feedback',
-            action: 'like',
-            item_key: item.item_key,
-            title: item.title,
-            removed: removedFromCurrentList,
-          },
+          t.toasts.searchLike(item.title, removedFromRecommendations),
           isUndoable ? data.event_id : undefined,
         );
         return { status: 'ok' };
@@ -1912,12 +1920,22 @@ export function App({
       wasSearchingRef.current = true;
     } else if (!searchActive && wasSearchingRef.current) {
       wasSearchingRef.current = false;
+      mobileSearchFocusPendingRef.current = false;
       const restoreTop = preSearchScrollRef.current;
       window.requestAnimationFrame(() => {
         if (mainScrollRef.current) mainScrollRef.current.scrollTop = restoreTop;
       });
     }
-  }, [searchActive]);
+    if (searchActive && mobileSearchFocusPendingRef.current) {
+      mobileSearchFocusPendingRef.current = false;
+      window.requestAnimationFrame(() => {
+        const target =
+          document.querySelector<HTMLElement>('[data-testid="search-results-heading"]') ??
+          document.querySelector<HTMLElement>('[data-testid="catalog-search-input"]');
+        target?.focus({ preventScroll: true });
+      });
+    }
+  }, [searchActive, mobileDrawerOpen]);
 
   // Debounced full-page search with shared mock & HTTP refine/facets semantics,
   // AbortController race protection, and honest legacy degradation on 422/missing facets.
@@ -2261,32 +2279,41 @@ export function App({
   );
 
   const handleAssistantTitleClick = useCallback(
-    (title: string) => {
+    (title: string, contextDomain?: Domain) => {
       const normalized = title.trim();
       if (!normalized) return;
-      const hitCurrent = sessionRef.current.items.find(
-        (it) => it.title === normalized || displayEntries[it.item_key]?.title_zh_cn === normalized || displayEntries[it.item_key]?.title_en === normalized,
-      );
-      if (hitCurrent) {
-        openItemDetail(hitCurrent);
-        return;
+      // Plain-text 《Title》 carries no reliable item_key; NEVER guess uniqueness from
+      // current recommendations, history order, year text, or page 1 results.
+      // Always route to the full-page candidate search so users pick the exact card.
+      const targetDomain = contextDomain ?? searchDomainOverride ?? activeDomain;
+      const alreadyShowingSameSearch =
+        effectiveSearchDomain === targetDomain &&
+        searchQuery.trim().toLowerCase() === normalized.toLowerCase();
+
+      if (!alreadyShowingSameSearch) {
+        setSearchDomainOverride(targetDomain);
+        setSearchFilters({ theme: null, year: null, maxLength: null });
+        searchRefineSupportedRef.current = true;
+        setSearchRefineSupported(true);
+        setSearchRefineNotice(null);
+        setSearchQuery(normalized);
       }
-      const hitObserved = Object.values(observedItemsRef.current).find(
-        (o) => o.item.title === normalized,
-      );
-      if (hitObserved) {
-        openItemDetail(hitObserved.item);
-        return;
+
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(max-width: 860px)').matches
+      ) {
+        setMobileDrawerOpen(false);
+        window.requestAnimationFrame(() => {
+          const target =
+            document.querySelector<HTMLElement>('[data-testid="search-results-heading"]') ??
+            document.querySelector<HTMLElement>('[data-testid="catalog-search-input"]');
+          target?.focus({ preventScroll: true });
+        });
       }
-      // Fall back to opening full-page search for the clicked title
-      setSearchDomainOverride(null);
-      setSearchFilters({ theme: null, year: null, maxLength: null });
-      searchRefineSupportedRef.current = true;
-      setSearchRefineSupported(true);
-      setSearchRefineNotice(null);
-      setSearchQuery(normalized);
     },
-    [displayEntries, openItemDetail],
+    [activeDomain, effectiveSearchDomain, searchDomainOverride, searchQuery],
   );
 
   const isFreshSession =

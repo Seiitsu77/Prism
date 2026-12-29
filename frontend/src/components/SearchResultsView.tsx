@@ -161,7 +161,11 @@ export function SearchResultsView({
                 : `全片库搜索 · ${t.domain[domain].label}`}
             </span>
           </div>
-          <h1 className="search-view-title">
+          <h1
+            className="search-view-title"
+            tabIndex={-1}
+            data-testid="search-results-heading"
+          >
             {isEn ? `Results for “${query}”` : `“${query}”`}
           </h1>
           <p className="search-view-meta" data-testid="search-result-count">

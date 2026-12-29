@@ -318,6 +318,7 @@ export interface UiDictionary {
   };
   toasts: {
     feedback: (action: 'watched' | 'save' | 'like' | 'skip', title: string, removed: boolean) => string;
+    searchLike: (title: string, removedFromRecommendations: boolean) => string;
     undo: string;
     undoMessage: string;
     duplicate: string;
@@ -651,6 +652,9 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
           like: removed ? '已喜欢，已从当前推荐中移出' : '已喜欢，已加入明确偏好',
           skip: '已跳过，暂不出现在当前列表',
         }[action],
+      searchLike: (title, removedFromRecommendations) =>
+        (title ? '《' + title + '》' : '') +
+        (removedFromRecommendations ? '已喜欢，已从当前推荐列表中移出' : '已喜欢，已加入明确偏好'),
       undo: '已撤销上一步操作',
       undoMessage: '已撤销上一步操作，列表已更新。',
       duplicate: '重复请求未产生副作用',
@@ -986,6 +990,12 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
           like: 'Liked ' + name + (removed ? ' and removed it from this list.' : '.'),
           skip: 'Skipped ' + name + ' for now.',
         }[action];
+      },
+      searchLike: (title, removedFromRecommendations) => {
+        const name = title ? '“' + title + '”' : 'this title';
+        return removedFromRecommendations
+          ? 'Liked ' + name + ' and removed it from recommendations.'
+          : 'Liked ' + name + '.';
       },
       undo: 'Last action undone.',
       undoMessage: 'Last action undone. Your list is up to date.',

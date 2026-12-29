@@ -287,6 +287,8 @@ export interface ChatTranscriptEntry {
   listChanged?: boolean;
   /** UI-only: server-returned recommendation items attached to this assistant turn */
   items?: Item[];
+  /** UI-only: backend-directed catalog search metadata attached to this assistant turn */
+  catalog_search?: CatalogLookup | null;
   /** UI-only flag for retryable failed user messages */
   status?: 'sent' | 'error' | 'clarification' | 'stopped';
   /** UI-only: original request retained ONLY for retryable transient errors */

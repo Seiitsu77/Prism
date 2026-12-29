@@ -775,3 +775,36 @@
   - 本轮全部使用合成数据与 Vitest HTTP 桩验证，**未访问真实 FastAPI/PostgreSQL、Ollama 或 Gemini 服务**。
   - 真实联调下的 `agent` 模型措辞（`source: "model"`）延迟、中文/英文双语 `viewing` 引用原文与移动端真机软键盘交互待集成负责人复测。
   - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署**）。
+
+
+## 26. Phase 5 第二轮联调修复：同名片名直达候选搜索、移动端抽屉遮挡与搜索喜欢提示
+
+- **开发分支与基线**：`feature/frontend`（基线 `3659e5d`，与 `origin/feature/frontend` 同步；未修改共享 `contracts/`、`backend/`、`ml/` 或根配置文件；未触碰未跟踪的 `docs/frontend/HANDOFF.md`）。
+- **核心修复**：
+  1. **聊天纯文本同名片名点击（`App.tsx`, `AssistantPanel.tsx`, `contract.ts`）**：
+     - 取消 `handleAssistantTitleClick` 对推荐列表与历史观察列表的 `.find(...)` 盲匹配逻辑；无唯一 `item_key` 的纯文本 `《片名》` 链接统一进入对应频道（`msg.catalog_search?.domain ?? msg.domain ?? searchDomainOverride ?? activeDomain`）的全页候选搜索 `SearchResultsView`，完整展示年份与时长/集数供用户自行点选准确作品（避免 `Echo Bay` 2001/103 min 覆盖 2002/104 min 或同年同名作品）。
+     - 保留携带结构化 `item.item_key` 的推荐卡片（`msg.items`）直接打开对应详情抽屉；重复点击同一候选查询时不重复发请求；不写入偏好反馈、不改变 `snapshot_id` / `state_version`。
+     - `ChatTranscriptEntry` 补充可选纯前端记录字段 `catalog_search?: CatalogLookup | null`，保证点击跨频道消息内纯文本片名时维持触发频道。
+  2. **移动端 `390×844` 助手抽屉遮挡搜索结果（`App.tsx`, `SearchResultsView.tsx`）**：
+     - `SearchResultsView` 主标题 `<h1>` 增加 `tabIndex={-1}` 与 `data-testid="search-results-heading"`。
+     - 有效且非过期的 `catalog_search` 或聊天 `《片名》` 点击在窄屏（`matchMedia('(max-width: 860px)')`）下自动收起 `.prism-assistant-rail.is-mobile-open`，并通过 `mobileSearchFocusPendingRef` 将焦点移至可见搜索结果标题（兜底输入框）。
+     - 普通问答、请求失败及过期聊天响应保持抽屉打开；桌面端助手面板保持常驻不关闭；返回搜索前恢复原频道、筛选、滚动位置、输入草稿与已喜欢记录。
+  3. **搜索来源喜欢提示语（`i18n/messages.ts`, `App.tsx`）**：
+     - 新增 `toasts.searchLike(title, removedFromRecommendations)` 中英双语模板，修复 `handleSearchLike` 对不在推荐列表中的作品（如 `Q900024`）误报「已从当前列表移出 / removed it from this list」的问题；仅当 `wasInRecommendations && !inNewItems` 时说明已从**推荐列表**移出。
+- **TDD 先红后绿（`frontend/src/test/phase5Round2.test.tsx`）**：
+  - 在未修改的 `3659e5d` 基线上首次运行 3 项新增回归用例，复现 **2 failed / 1 passed**（Bug #1 误开 `movie:wikidata:Q900023` 详情抽屉；Bug #2 移动端 `.prism-assistant-rail` 仍保留 `is-mobile-open`）。
+  - 修复后 3/3 全部通过，覆盖：中/英同名 `Echo Bay`（`Q900023` 2001/103 min、`Q900024` 2002/104 min、`Q900025` 2002/118 min 跨页候选）、重复片名链接、第二页喜欢与撤销及英文 Toast 准确性；`390×844` 抽屉自动收起、焦点迁移、重开保留草稿与返回恢复；普通问答/失败/过期响应保留抽屉打开。
+- **真实浏览器命中测试与截图（Chrome Headless CDP，mock 模式）**：
+  - 视口 **`390×844`（移动端）**：点击助手消息中的纯文本片名后，`railHasMobileOpen: false`、`elementFromPoint` 命中返回按钮（`hitClosestBack: true`, `hitClosestAssistant: false`）、焦点位于 `search-results-heading`、`overflowX: false`。截图：[01-mobile-after-title-click-390x844.png](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase5-round2-screenshots/01-mobile-after-title-click-390x844.png)
+  - 视口 **`1440×900`（桌面端）**：进入候选搜索页（`hasSearchView: true`）、未自动打开详情抽屉（`autoOpenedDetailDrawer: false`）、右侧助手保持打开（`hasAssistantPanel: true`）、`overflowX: false`。截图：[02-desktop-candidates-1440x900.png](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase5-round2-screenshots/02-desktop-candidates-1440x900.png)
+  - 零控制台错误、零页面异常。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**24 个测试文件 / 142 项测试全部通过**（`48.24s`，零未捕获错误；其中 `phase5Round2.test.tsx` **3/3**、`phase26b.test.tsx` **6/6**、`1798ms`、`phase5.test.tsx` **8/8**、`phase3b.test.tsx` **3/3** 无 teardown 报错）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB` / `21.54 kB` gzip，`index-Dd54oFU9.js` `476.93 kB` / `141.20 kB` gzip，`5.63s`）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **诚实说明与未验证项**：
+  - 真实浏览器命中测试基于本地 **mock 模式**（验证《纸上迷宫》纯文本链接在 `390×844` 收起抽屉、`elementFromPoint` 命中与 `1440×900` 保持助手面板）；`Echo Bay`（`Q900023`/`Q900024`/`Q900025`）跨页候选、`catalog_search`、喜欢/撤销与英文 Toast 由 Vitest **HTTP fetch 桩**验证。
+  - **未连接真实 FastAPI + PostgreSQL 后端或真实模型服务**。
+  - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署**）。
