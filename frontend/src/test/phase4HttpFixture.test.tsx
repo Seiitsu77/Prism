@@ -183,7 +183,7 @@ describe('Phase 4 Integration Fixes — Real HTTP Contract (72299b4)', () => {
         }
       }
 
-      if (url === '/api/v2/explanations' && body) {
+      if (url.startsWith('/api/v2/explanations') && body) {
         explanationRequests.push(body);
         // Server strictly rejects extra locale field (422 INVALID_REQUEST)
         if ('locale' in body) {

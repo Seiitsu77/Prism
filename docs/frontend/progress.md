@@ -744,3 +744,34 @@
 - 注：保留 `genrePalette.ts` / `typographicPoster.ts` 与 `phase5.test.tsx` 既有断言不变（卡片内未授权占位海报仍以冷深色调与暖桃牙色形成冷暖影院反差）。
 - 校验：`typecheck`、Vitest **23 个测试文件 / 136 项通过**（`24.81s`，CSS 修复后二次执行 HTTP/默认双模式 `build`、`python scripts/check_scope.py`、`git diff --check` 全部通过）。
 - 实机截图：[phase6-screenshots](file:///C:/Users/QingH/.gemini/antigravity/brain/404cd8ff-a465-478f-a9a0-0116aec929fe/phase6-screenshots/)（零报错、零溢出、零青色残留）。
+
+## 25. Phase 5 真实后端契约对接（对齐 `d7d4eeb:docs/agent/phase5-agent.md`）
+
+- **开发分支与基线**：`feature/frontend`（基线 `d922fd1`，远端 `origin/feature/frontend` 与本地一致，未修改共享 `contracts/`）。
+- **核心改动**：
+  1. **真实 HTTP 全匹配集搜索（`refine` / `facets`）**（`contract.ts`, `client.ts`, `mockServer.ts`, `SearchResultsView.tsx`, `App.tsx`）：
+     - `client.search()` 在 `mock` 与 `http` 模式下使用同一套 `refine` 语义：首屏发送 `refine: {}` 读取 `facets: { themes, years, total }`；后续发送 `refine: { theme?, year?, max_length? }`（`theme` 单值，电影按分钟、动漫按集），切换条件清 `cursor`，翻页保留相同 `refine`，每张卡片绑定所在页 `search_id`。不再发送未约定的 `filters` 字段。
+     - 修复竞态与旧后端降级：`searchRefineSupportedRef` 移出搜索 `useEffect` 依赖，避免无 `facets` 返回时误触发重发清空结果；旧后端 `422` 拒绝 `refine` 或筛选响应缺 `facets` 时，明确降级并展示 `search-refine-unsupported-note`，绝不悄悄忽略筛选或将第一页当全集。
+  2. **聊天触发整页搜索（`catalog_search`）**（`contract.ts`, `App.tsx`）：
+     - `executeChat` 增加 `chatSeqRef` 与 `state_version` 守卫，过期响应绝不劫持页面；非过期响应含 `catalog_search: { query, domain }` 时，在不改动原会话 `filters`、`snapshot_id`、`liked` 与 `state_version` 的前提下打开对应频道独立整页搜索，返回时恢复原频道、列表与滚动位置。
+  3. **两段式推荐解释（`?include=comparison` / `?include=prose`）**（`contract.ts`, `client.ts`, `mockServer.ts`, `WhyThisPanel.tsx`, `ItemDetailDrawer.tsx`, `App.tsx`, `phase5.css`）：
+     - 打开「为什么推荐」先请求 `POST /api/v2/explanations?include=comparison`，渲染标注「仅作对照 · 未参与排序」的 `comparison`。
+     - 用户点击「展开看点」时按需请求 `?include=comparison&include=prose`（带 `9000ms` 超时）；区分模板生成的 `prose.ranking` 与 `prose.viewing`（标注来源与「未参与排序」）；`viewing === null` 时完全隐藏看点区块；失败/超时保留基础解释与对照。
+     - `client.requestJson` 保留并重抛 `AbortError`，确保超时文案准确；换片、换语言、撤销、关闭与快照变更时中止并丢弃旧响应。
+  4. **配色与移动端检查**（`docs/frontend/phase5-design.md`, `phase6.css`）：
+     - 保留最新 Movies `#ED9874` / `#E9EEB9` 与 Anime `#31e5ff` / `#ffc2ee` 及深/浅双主题，同步更新 `phase5-design.md` 中旧蓝青配色记载。
+     - 移动端 `390×844` 上移 `prism-toast`（`bottom: 84px`）并加大主区域底部留白（`104px`），在移动端助手抽屉及剧院详情浮层打开时自动隐藏提示条避免遮挡操作。
+- **测试更新与新增**（`phase5.test.tsx`, `phase4.test.tsx`, `phase4HttpFixture.test.tsx`）：
+  - 移除把「等待后端支持」当作成功的旧断言，新增完整 HTTP 请求体与渲染测试：33 条同名前缀 → 13 条科幻（单值 `theme`）→ 叠加 100 分钟后 2 条、翻页保留 `refine` 与第二页 `search_id` 喜欢/撤销、聊天 `catalog_search` 打开跨频道搜索且过期响应不劫持、`?include=comparison` 与 `?include=prose` 两段式（含 `viewing === null` 与超时保留基础解释）、旧后端 `422` 拒绝 `refine` 诚实降级。
+  - 更新 `phase4.test.tsx` 与 `phase4HttpFixture.test.tsx` 中 `/api/v2/explanations` URL 前缀匹配以兼容 `?include=comparison`。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**23 个测试文件 / 139 项测试全部通过**（`55.79s`，零未捕获错误）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`，`index-CGVUGyrY.js` `475.95 kB`，`5.85s`）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`，`index-BkFrEyjl.js` `475.95 kB`，`4.75s`）
+  - `python scripts/check_scope.py`：`Scope OK: feature/frontend`
+  - `git diff --check`：通过
+- **未验证项**：
+  - 本轮全部使用合成数据与 Vitest HTTP 桩验证，**未访问真实 FastAPI/PostgreSQL、Ollama 或 Gemini 服务**。
+  - 真实联调下的 `agent` 模型措辞（`source: "model"`）延迟、中文/英文双语 `viewing` 引用原文与移动端真机软键盘交互待集成负责人复测。
+  - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署**）。

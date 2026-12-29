@@ -50,6 +50,9 @@ interface ItemDetailDrawerProps {
   explanationData?: ExplanationResponse | null;
   explanationLoading?: boolean;
   explanationError?: 'stale' | 'unavailable' | null;
+  proseLoading?: boolean;
+  proseError?: string | null;
+  onRequestProse?: () => void;
   focusSection?: 'why' | null;
   openedFromSearch?: boolean;
   filters: Filters;
@@ -76,6 +79,9 @@ export function ItemDetailDrawer({
   explanationData = null,
   explanationLoading = false,
   explanationError = null,
+  proseLoading = false,
+  proseError = null,
+  onRequestProse,
   focusSection = null,
   openedFromSearch = false,
   filters,
@@ -434,12 +440,16 @@ export function ItemDetailDrawer({
                 <span>{t.detail.whyHeading}</span>
               </h3>
               <WhyThisPanel
+                key={`${item.item_key}-${locale}-${snapshotId ?? 'none'}`}
                 item={item}
                 filters={{ ...filters, domain }}
                 metadata={metadata}
                 explanationData={validExplanation}
                 explanationLoading={explanationLoading}
                 explanationError={explanationError}
+                proseLoading={proseLoading}
+                proseError={proseError}
+                onRequestProse={onRequestProse}
               />
             </section>
 

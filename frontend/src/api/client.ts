@@ -2,18 +2,41 @@ import type {
   ApiErrorBody,
   ChatRequest,
   ChatResponse,
+  ExplanationInclude,
   ExplanationRequest,
   ExplanationResponse,
   FeedbackRequest,
   FeedbackResponse,
   MockFaultMode,
   RecommendRequest,
+  SearchRefinement,
   SearchRequest,
   SearchResponse,
   SessionState,
 } from '../types/contract';
 import { PrismApiError } from '../types/contract';
 import { PrismMockServer } from '../mocks/mockServer';
+
+function normalizeWireRefine(
+  refine: SearchRefinement | null | undefined,
+): SearchRefinement | undefined {
+  if (refine === undefined || refine === null) return undefined;
+  const out: SearchRefinement = {};
+  if (typeof refine.theme === 'string' && refine.theme.trim()) {
+    out.theme = refine.theme.trim();
+  }
+  if (typeof refine.year === 'number' && Number.isInteger(refine.year) && refine.year > 0) {
+    out.year = refine.year;
+  }
+  if (
+    typeof refine.max_length === 'number' &&
+    Number.isInteger(refine.max_length) &&
+    refine.max_length > 0
+  ) {
+    out.max_length = refine.max_length;
+  }
+  return out;
+}
 
 export type ClientMode = 'mock' | 'http';
 
@@ -115,7 +138,10 @@ export class PrismApiClient {
         },
         ...init,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
       throw new PrismApiError(0, 'NETWORK_ERROR', '网络连接失败，请稍后重试');
     }
 
@@ -196,26 +222,25 @@ export class PrismApiClient {
 
   /**
    * Full-catalog bilingual title search (POST /api/v2/search).
-   * Enforces backend limit range (1-20). Does not modify session state.
+   * Sends optional `refine` (`{}` requests facets) in BOTH mock and HTTP modes.
+   * Does not modify session state.
    */
   async search(
     payload: SearchRequest,
     options?: { signal?: AbortSignal },
   ): Promise<SearchResponse> {
+    const wireRefine = normalizeWireRefine(payload.refine);
     const normalized: SearchRequest = {
       query: payload.query,
       domain: payload.domain,
       locale: payload.locale,
       limit: Math.min(Math.max(1, payload.limit ?? 10), 20),
       cursor: payload.cursor ?? null,
+      ...(wireRefine !== undefined ? { refine: wireRefine } : {}),
     };
     if (this.mode === 'mock') {
-      return this.mockServer.postSearch({
-        ...normalized,
-        filters: payload.filters,
-      });
+      return this.mockServer.postSearch(normalized);
     }
-    // HTTP mode strictly sends only the agreed a4171cb search fields until backend extends the contract.
     return this.requestJson<SearchResponse>('/search', {
       method: 'POST',
       body: JSON.stringify(normalized),
@@ -225,20 +250,50 @@ export class PrismApiClient {
 
   /**
    * On-demand grounded explanation lookup (POST /api/v2/explanations).
-   * Strictly sends ONLY snapshot_id and item_key (extra fields like locale return 422).
+   * Strictly sends ONLY snapshot_id and item_key in body (extra fields return 422).
+   * Optional query flags: `?include=comparison` and/or `?include=prose`.
    */
   async explanations(
     payload: ExplanationRequest,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; include?: ExplanationInclude[]; timeoutMs?: number },
   ): Promise<ExplanationResponse> {
     const wire: ExplanationRequest = {
       snapshot_id: payload.snapshot_id,
       item_key: payload.item_key,
     };
+    const include = options?.include ?? [];
     if (this.mode === 'mock') {
-      return this.mockServer.postExplanations(wire);
+      return this.mockServer.postExplanations(wire, { include });
     }
-    return this.requestJson<ExplanationResponse>('/explanations', {
+    const params = new URLSearchParams();
+    for (const flag of include) {
+      params.append('include', flag);
+    }
+    const path = params.toString() ? `/explanations?${params.toString()}` : '/explanations';
+
+    const timeoutMs = options?.timeoutMs;
+    if (timeoutMs && timeoutMs > 0) {
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (options?.signal?.aborted) {
+        controller.abort();
+      } else {
+        options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await this.requestJson<ExplanationResponse>(path, {
+          method: 'POST',
+          body: JSON.stringify(wire),
+          signal: controller.signal,
+        });
+      } finally {
+        globalThis.clearTimeout(timer);
+        options?.signal?.removeEventListener('abort', onExternalAbort);
+      }
+    }
+
+    return this.requestJson<ExplanationResponse>(path, {
       method: 'POST',
       body: JSON.stringify(wire),
       signal: options?.signal,

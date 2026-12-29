@@ -66,8 +66,15 @@ export interface ChatRequest {
   locale?: DisplayLocale;
 }
 
+/** Optional chat directive from backend when user asks to search by title. */
+export interface CatalogLookup {
+  query: string;
+  domain: Domain;
+}
+
 export interface ChatResponse extends SessionState {
   reply: string;
+  catalog_search?: CatalogLookup | null;
   event_id?: string;
 }
 
@@ -112,23 +119,30 @@ export type FeedbackRequest =
   | UndoFeedbackRequest
   | SearchLikeFeedbackRequest;
 
-/** Phase 5 optional full-set search filter proposal (used in mock mode only until backend supports it). */
-export interface SearchFilterParams {
-  genres?: string[];
+/** Phase 5 optional full-set search refinement (aligned with d7d4eeb phase5-agent.md). */
+export interface SearchRefinement {
+  theme?: string | null;
   year?: number | null;
-  max_minutes?: number | null;
-  max_episodes?: number | null;
+  /** Movies: max minutes; Anime: max episodes. Unknown length excluded by backend. */
+  max_length?: number | null;
 }
 
-/** Phase 4 full-catalog search contract types (aligned with 72299b4 phase4-api-proposal.md). */
+export interface SearchFacets {
+  themes: string[];
+  years: number[];
+  /** Total matched items after applying refine (across all pages, not just current page). */
+  total: number;
+}
+
+/** Phase 4/5 full-catalog search contract types (aligned with a4171cb + d7d4eeb). */
 export interface SearchRequest {
   query: string;
   domain: Domain;
   locale: DisplayLocale;
   limit?: number;
   cursor?: string | null;
-  /** Optional Phase 5 proposal: sent ONLY in mock mode until backend extends POST /api/v2/search. */
-  filters?: SearchFilterParams;
+  /** Optional refinement; even an empty `{}` asks backend to return `facets`. */
+  refine?: SearchRefinement | null;
 }
 
 export interface SearchResultItem {
@@ -147,15 +161,13 @@ export interface SearchResponse {
   expires_in: number | null;
   items: SearchResultItem[];
   next_cursor: string | null;
-  /** Optional Phase 5 proposal fields (mock mode / future backend). */
-  total_count?: number;
-  facets?: {
-    genres: string[];
-    years: number[];
-  };
+  /** Returned when request includes `refine` (including `{}`). */
+  facets?: SearchFacets | null;
 }
 
-/** Phase 4 on-demand explanation contract types (strictly NO locale in request). */
+/** Phase 4/5 on-demand explanation contract types (strictly NO locale in request body). */
+export type ExplanationInclude = 'comparison' | 'prose';
+
 export interface ExplanationRequest {
   snapshot_id: string;
   item_key: string;
@@ -174,10 +186,30 @@ export interface ExplanationEvidenceField {
   values: Array<string | number>;
 }
 
+/** Contrast-only metadata (returned with ?include=comparison for movies). Not used in ranking. */
+export interface ExplanationComparison {
+  pick_only: string[];
+  liked_only: string[];
+  minutes_delta: number | null;
+}
+
 export interface ExplanationReason {
   kind: ExplanationKind;
   reference: ExplanationReference | null;
   evidence: ExplanationEvidenceField[];
+  comparison?: ExplanationComparison | null;
+}
+
+export interface ExplanationViewing {
+  text: string;
+  source: 'model' | 'template';
+}
+
+/** Two-stage explanation prose (returned with ?include=prose). */
+export interface ExplanationProse {
+  ranking: string;
+  viewing: ExplanationViewing | null;
+  version: string;
 }
 
 export interface ExplanationResponse {
@@ -185,6 +217,7 @@ export interface ExplanationResponse {
   item_key: string;
   category: ExplanationCategory;
   reasons: ExplanationReason[];
+  prose?: ExplanationProse | null;
 }
 
 export interface FeedbackResponse extends SessionState {

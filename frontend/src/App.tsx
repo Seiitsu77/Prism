@@ -249,6 +249,8 @@ export function App({
   const [explanationData, setExplanationData] = useState<ExplanationResponse | null>(null);
   const [explanationLoading, setExplanationLoading] = useState<boolean>(false);
   const [explanationError, setExplanationError] = useState<'stale' | 'unavailable' | null>(null);
+  const [proseLoading, setProseLoading] = useState<boolean>(false);
+  const [proseError, setProseError] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<LibraryTab>('saved');
   const [labOpen, setLabOpen] = useState<boolean>(false);
@@ -279,19 +281,22 @@ export function App({
   const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
-  // Phase 5 dedicated full-page search view state (keeps discovery filters & scroll intact)
+  // Phase 5 dedicated full-page search view state (keeps discovery filters, domain & scroll intact)
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchDomainOverride, setSearchDomainOverride] = useState<Domain | null>(null);
   const [searchFilters, setSearchFilters] = useState<SearchViewFilters>({
-    genres: [],
+    theme: null,
     year: null,
-    maxMinutes: null,
+    maxLength: null,
   });
   const [searchEntries, setSearchEntries] = useState<SearchHitEntry[]>([]);
   const [searchTotalCount, setSearchTotalCount] = useState<number | null>(null);
-  const [searchFacets, setSearchFacets] = useState<{ genres: string[]; years: number[] }>({
-    genres: [],
+  const [searchFacets, setSearchFacets] = useState<{ themes: string[]; years: number[] }>({
+    themes: [],
     years: [],
   });
+  const [searchRefineSupported, setSearchRefineSupported] = useState<boolean>(true);
+  const [searchRefineNotice, setSearchRefineNotice] = useState<string | null>(null);
   const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
   const [searchLoading, setSearchLoading] = useState<boolean>(false);
   const [searchLoadingMore, setSearchLoadingMore] = useState<boolean>(false);
@@ -307,10 +312,13 @@ export function App({
   const lookupSeqRef = useRef<number>(0);
   const explanationSeqRef = useRef<number>(0);
   const explanationAbortRef = useRef<AbortController | null>(null);
+  const proseAbortRef = useRef<AbortController | null>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
+  const chatSeqRef = useRef<number>(0);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchPageAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef<number>(0);
+  const searchRefineSupportedRef = useRef<boolean>(true);
   const searchLikeInFlightRef = useRef<boolean>(false);
   const pendingSearchLikesRef = useRef<
     Map<string, { item: SearchResultItem; searchId: string; eventId: string; stateVersion: number }>
@@ -491,6 +499,7 @@ export function App({
         window.clearTimeout(highlightTimerRef.current);
       }
       explanationAbortRef.current?.abort();
+      proseAbortRef.current?.abort();
     };
   }, []);
 
@@ -530,10 +539,13 @@ export function App({
     // immediately invalidate any cached or in-flight explanation for the old snapshot.
     if (next.snapshot_id !== sessionRef.current.snapshot_id) {
       explanationAbortRef.current?.abort();
+      proseAbortRef.current?.abort();
       explanationSeqRef.current += 1;
       setExplanationData(null);
       setExplanationLoading(false);
       setExplanationError(null);
+      setProseLoading(false);
+      setProseError(null);
     }
   }, []);
 
@@ -745,10 +757,13 @@ export function App({
 
     // Immediately drop any cached or in-flight explanation tied to the previous language.
     explanationAbortRef.current?.abort();
+    proseAbortRef.current?.abort();
     explanationSeqRef.current += 1;
     setExplanationData(null);
     setExplanationLoading(false);
     setExplanationError(null);
+    setProseLoading(false);
+    setProseError(null);
 
     const latest = sessionRef.current;
     const shouldRefreshForLocale =
@@ -796,6 +811,7 @@ export function App({
       setErrorSource(null);
 
       const prevSession = sessionRef.current;
+      const myChatSeq = (chatSeqRef.current += 1);
       chatAbortRef.current?.abort();
       const chatController = new AbortController();
       chatAbortRef.current = chatController;
@@ -816,7 +832,7 @@ export function App({
 
       try {
         const result = await client.chat(payload, { signal: chatController.signal });
-        if (chatController.signal.aborted) return;
+        if (chatController.signal.aborted || chatSeqRef.current !== myChatSeq) return;
         setPendingRetry(null);
 
         if (result.staleIgnored) {
@@ -825,6 +841,10 @@ export function App({
         }
 
         const data = result.data;
+        if (data.state_version < sessionRef.current.state_version) {
+          showToast({ kind: 'staleChat' });
+          return;
+        }
         const prevFilters = prevSession.filters;
         const nextFilters = data.filters;
 
@@ -917,6 +937,23 @@ export function App({
         if (data.event_id) {
           showToast(data.reply, isUndoableChatEvent ? data.event_id : undefined);
         }
+
+        // Phase 5: backend-directed catalog search opens the full-page search view
+        // while leaving the session's domain, list, snapshot, likes, and state_version intact.
+        const catalogSearch = data.catalog_search;
+        if (
+          catalogSearch &&
+          typeof catalogSearch.query === 'string' &&
+          catalogSearch.query.trim().length > 0 &&
+          (catalogSearch.domain === 'movie' || catalogSearch.domain === 'anime')
+        ) {
+          setSearchDomainOverride(catalogSearch.domain);
+          setSearchFilters({ theme: null, year: null, maxLength: null });
+          searchRefineSupportedRef.current = true;
+          setSearchRefineSupported(true);
+          setSearchRefineNotice(null);
+          setSearchQuery(catalogSearch.query.trim());
+        }
       } catch (err) {
         if (
           chatController.signal.aborted ||
@@ -982,6 +1019,7 @@ export function App({
   );
 
   const handleStopChat = useCallback(() => {
+    chatSeqRef.current += 1;
     chatAbortRef.current?.abort();
     chatAbortRef.current = null;
     chatInFlightRef.current = false;
@@ -1252,8 +1290,11 @@ export function App({
       setDetailOpenedFromSearch(Boolean(options?.fromSearch));
       setExplanationData(null);
       setExplanationError(null);
+      setProseLoading(false);
+      setProseError(null);
 
       explanationAbortRef.current?.abort();
+      proseAbortRef.current?.abort();
       explanationSeqRef.current += 1;
 
       if (options?.fromSearch) {
@@ -1283,7 +1324,7 @@ export function App({
       void client
         .explanations(
           { snapshot_id: reqSnapshotId, item_key: reqItemKey },
-          { signal: controller.signal },
+          { signal: controller.signal, include: ['comparison'] },
         )
         .then((res) => {
           // Strict anti-stale guards: snapshot, item, and sequence must all still match.
@@ -1457,11 +1498,73 @@ export function App({
     [executeFeedback, resolveSnapshotForItem, session.state_version, showToast],
   );
 
+  const handleRequestExplanationProse = useCallback(() => {
+    const activeItem = detailItemRef.current;
+    if (!activeItem) return;
+    const reqSnapshotId = resolveSnapshotForItem(activeItem.item_key);
+    if (!reqSnapshotId) return;
+    const reqItemKey = activeItem.item_key;
+    const mySeq = explanationSeqRef.current;
+
+    proseAbortRef.current?.abort();
+    const controller = new AbortController();
+    proseAbortRef.current = controller;
+    setProseLoading(true);
+    setProseError(null);
+
+    void client
+      .explanations(
+        { snapshot_id: reqSnapshotId, item_key: reqItemKey },
+        { signal: controller.signal, include: ['comparison', 'prose'], timeoutMs: 9000 },
+      )
+      .then((res) => {
+        if (controller.signal.aborted || explanationSeqRef.current !== mySeq) return;
+        if (detailItemRef.current?.item_key !== reqItemKey) return;
+        if (sessionRef.current.snapshot_id !== reqSnapshotId) return;
+        if (res.snapshot_id !== reqSnapshotId || res.item_key !== reqItemKey) return;
+        setExplanationData(res);
+        setProseLoading(false);
+        setProseError(null);
+      })
+      .catch((err) => {
+        if (explanationSeqRef.current !== mySeq) return;
+        if (detailItemRef.current?.item_key !== reqItemKey) return;
+        if (sessionRef.current.snapshot_id !== reqSnapshotId) return;
+        setProseLoading(false);
+        // Preserve base explanation & comparison on prose timeout/failure.
+        if (err instanceof PrismApiError && (err.status === 409 || err.code === 'STALE_STATE')) {
+          setExplanationData(null);
+          setExplanationError('stale');
+          return;
+        }
+        const isAbort = err instanceof Error && err.name === 'AbortError';
+        setProseError(
+          isAbort
+            ? locale === 'en'
+              ? 'Highlights timed out. Showing base ranking reasons only.'
+              : '看点加载超时，已保留基础推荐理由。'
+            : locale === 'en'
+              ? 'Could not load highlights right now. Showing base ranking reasons only.'
+              : '暂未能加载看点，已保留基础推荐理由。',
+        );
+      });
+  }, [client, locale, resolveSnapshotForItem]);
+
   const handleUndoEvent = useCallback(
     (targetEventId: string) => {
       if (!activeEventIds.includes(targetEventId)) {
         return;
       }
+      // Discard any in-flight/cached comparison or prose before undo mutates feedback state.
+      explanationAbortRef.current?.abort();
+      proseAbortRef.current?.abort();
+      explanationSeqRef.current += 1;
+      setExplanationData(null);
+      setExplanationLoading(false);
+      setExplanationError(null);
+      setProseLoading(false);
+      setProseError(null);
+
       const payload: FeedbackRequest = {
         event_id: createId(),
         state_version: session.state_version,
@@ -1766,11 +1869,15 @@ export function App({
     setDisplayLookupPending(false);
     setDisplayLookupFailed(false);
     explanationAbortRef.current?.abort();
+    proseAbortRef.current?.abort();
+    chatSeqRef.current += 1;
     legacyDisplayRefreshRef.current = null;
     lastRecommendLimitRef.current = null;
     setExplanationData(null);
     setExplanationLoading(false);
     setExplanationError(null);
+    setProseLoading(false);
+    setProseError(null);
     setDetailFocusSection(null);
     setDetailOpenedFromSearch(false);
     setOnboardingInProgress(false);
@@ -1794,6 +1901,7 @@ export function App({
   }, [client, showToast]);
 
   const activeDomain = session.filters.domain;
+  const effectiveSearchDomain = searchDomainOverride ?? activeDomain;
   const searchActive = searchQuery.trim().length > 0;
 
   // Preserve pre-search scroll position and restore on exit without altering discovery filters.
@@ -1811,7 +1919,8 @@ export function App({
     }
   }, [searchActive]);
 
-  // Debounced full-page search with AbortController & monotonic sequence drop.
+  // Debounced full-page search with shared mock & HTTP refine/facets semantics,
+  // AbortController race protection, and honest legacy degradation on 422/missing facets.
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -1835,6 +1944,20 @@ export function App({
     const controller = new AbortController();
     searchAbortRef.current = controller;
 
+    const hasActiveRefine =
+      searchFilters.theme !== null ||
+      searchFilters.year !== null ||
+      searchFilters.maxLength !== null;
+    const wireRefine = {
+      ...(searchFilters.theme ? { theme: searchFilters.theme } : {}),
+      ...(searchFilters.year != null ? { year: searchFilters.year } : {}),
+      ...(searchFilters.maxLength != null ? { max_length: searchFilters.maxLength } : {}),
+    };
+    const unsupportedMsg =
+      locale === 'en'
+        ? 'This backend does not support full-match-set refinement (refine/facets). Showing unfiltered server pages instead of filtering only page 1.'
+        : '当前后端不支持全匹配集筛选（refine/facets）；已明确降级为服务端未筛选分页，不对单页做误导性局部过滤。';
+
     setSearchLoading(true);
     setSearchLoadingMore(false);
     setSearchErrorState('none');
@@ -1846,24 +1969,28 @@ export function App({
         .search(
           {
             query: trimmed,
-            domain: activeDomain,
+            domain: effectiveSearchDomain,
             locale,
             limit: 10,
             cursor: null,
-            ...(client.mode === 'mock'
-              ? {
-                  filters: {
-                    genres: searchFilters.genres,
-                    year: searchFilters.year,
-                    max_minutes: searchFilters.maxMinutes,
-                  },
-                }
-              : {}),
+            refine: searchRefineSupportedRef.current ? wireRefine : undefined,
           },
           { signal: controller.signal },
         )
         .then((res) => {
           if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+          if (searchRefineSupportedRef.current && !res.facets) {
+            searchRefineSupportedRef.current = false;
+            setSearchRefineSupported(false);
+            setSearchRefineNotice(unsupportedMsg);
+            if (hasActiveRefine) {
+              setSearchEntries([]);
+              setSearchTotalCount(null);
+              setSearchNextCursor(null);
+              setSearchLoading(false);
+              return;
+            }
+          }
           const sid = res.search_id;
           const expiresAt =
             res.expires_in != null && Number.isFinite(res.expires_in)
@@ -1874,13 +2001,62 @@ export function App({
               ? res.items.map((item) => ({ item, searchId: sid, expiresAt }))
               : [],
           );
-          setSearchTotalCount(res.total_count ?? null);
-          if (res.facets) setSearchFacets(res.facets);
+          if (res.facets) {
+            setSearchFacets({ themes: res.facets.themes, years: res.facets.years });
+            setSearchTotalCount(res.facets.total);
+            searchRefineSupportedRef.current = true;
+            setSearchRefineSupported(true);
+            setSearchRefineNotice(null);
+          } else {
+            setSearchTotalCount(null);
+          }
           setSearchNextCursor(res.next_cursor ?? null);
           setSearchLoading(false);
         })
-        .catch((err) => {
+        .catch(async (err) => {
           if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+          if (err instanceof PrismApiError && err.status === 422 && searchRefineSupportedRef.current) {
+            searchRefineSupportedRef.current = false;
+            setSearchRefineSupported(false);
+            setSearchRefineNotice(unsupportedMsg);
+            if (hasActiveRefine) {
+              setSearchEntries([]);
+              setSearchTotalCount(null);
+              setSearchNextCursor(null);
+              setSearchLoading(false);
+              return;
+            }
+            // Retry once without `refine` so legacy search still renders honestly.
+            try {
+              const fallbackRes = await client.search(
+                {
+                  query: trimmed,
+                  domain: effectiveSearchDomain,
+                  locale,
+                  limit: 10,
+                  cursor: null,
+                },
+                { signal: controller.signal },
+              );
+              if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+              const sid = fallbackRes.search_id;
+              const expiresAt =
+                fallbackRes.expires_in != null && Number.isFinite(fallbackRes.expires_in)
+                  ? Date.now() + fallbackRes.expires_in * 1000
+                  : null;
+              setSearchEntries(
+                sid && fallbackRes.items.length > 0
+                  ? fallbackRes.items.map((item) => ({ item, searchId: sid, expiresAt }))
+                  : [],
+              );
+              setSearchTotalCount(null);
+              setSearchNextCursor(fallbackRes.next_cursor ?? null);
+              setSearchLoading(false);
+              return;
+            } catch {
+              if (controller.signal.aborted || searchSeqRef.current !== mySeq) return;
+            }
+          }
           if (err instanceof PrismApiError) {
             if (err.status === 404 || err.status === 405 || err.status === 501) {
               setSearchErrorState('unavailable');
@@ -1908,8 +2084,8 @@ export function App({
       controller.abort();
     };
   }, [
-    activeDomain,
     client,
+    effectiveSearchDomain,
     locale,
     searchFilters,
     searchQuery,
@@ -1927,23 +2103,23 @@ export function App({
     searchPageAbortRef.current = controller;
     setSearchLoadingMore(true);
 
+    const wireRefine = searchRefineSupported
+      ? {
+          ...(searchFilters.theme ? { theme: searchFilters.theme } : {}),
+          ...(searchFilters.year != null ? { year: searchFilters.year } : {}),
+          ...(searchFilters.maxLength != null ? { max_length: searchFilters.maxLength } : {}),
+        }
+      : undefined;
+
     void client
       .search(
         {
           query: trimmed,
-          domain: activeDomain,
+          domain: effectiveSearchDomain,
           locale,
           limit: 10,
           cursor: searchNextCursor,
-          ...(client.mode === 'mock'
-            ? {
-                filters: {
-                  genres: searchFilters.genres,
-                  year: searchFilters.year,
-                  max_minutes: searchFilters.maxMinutes,
-                },
-              }
-            : {}),
+          ...(wireRefine !== undefined ? { refine: wireRefine } : {}),
         },
         { signal: controller.signal },
       )
@@ -1967,6 +2143,9 @@ export function App({
             return next;
           });
         }
+        if (res.facets) {
+          setSearchTotalCount(res.facets.total);
+        }
         setSearchNextCursor(res.next_cursor ?? null);
         setSearchLoadingMore(false);
       })
@@ -1978,14 +2157,30 @@ export function App({
           message: err instanceof PrismApiError ? err.message : t.search.errorGeneric,
         });
       });
-  }, [activeDomain, client, locale, searchFilters, searchLoading, searchLoadingMore, searchNextCursor, searchQuery, t.search.errorGeneric]);
+  }, [
+    client,
+    effectiveSearchDomain,
+    locale,
+    searchFilters,
+    searchLoading,
+    searchLoadingMore,
+    searchNextCursor,
+    searchQuery,
+    searchRefineSupported,
+    t.search.errorGeneric,
+  ]);
 
   const handleClearSearch = useCallback(() => {
     searchAbortRef.current?.abort();
     searchPageAbortRef.current?.abort();
     searchSeqRef.current += 1;
     setSearchQuery('');
-    setSearchFilters({ genres: [], year: null, maxMinutes: null });
+    setSearchDomainOverride(null);
+    setSearchFilters({ theme: null, year: null, maxLength: null });
+    setSearchFacets({ themes: [], years: [] });
+    searchRefineSupportedRef.current = true;
+    setSearchRefineSupported(true);
+    setSearchRefineNotice(null);
     setSearchLikeNotice(null);
   }, []);
 
@@ -2084,7 +2279,11 @@ export function App({
         return;
       }
       // Fall back to opening full-page search for the clicked title
-      setSearchFilters({ genres: [], year: null, maxMinutes: null });
+      setSearchDomainOverride(null);
+      setSearchFilters({ theme: null, year: null, maxLength: null });
+      searchRefineSupportedRef.current = true;
+      setSearchRefineSupported(true);
+      setSearchRefineNotice(null);
       setSearchQuery(normalized);
     },
     [displayEntries, openItemDetail],
@@ -2134,7 +2333,16 @@ export function App({
         onSearchQueryChange={(next) => {
           setSearchQuery(next);
           if (!next.trim()) {
-            setSearchFilters({ genres: [], year: null, maxMinutes: null });
+            setSearchDomainOverride(null);
+            setSearchFilters({ theme: null, year: null, maxLength: null });
+            setSearchFacets({ themes: [], years: [] });
+            searchRefineSupportedRef.current = true;
+            setSearchRefineSupported(true);
+            setSearchRefineNotice(null);
+          } else {
+            searchRefineSupportedRef.current = true;
+            setSearchRefineSupported(true);
+            setSearchRefineNotice(null);
           }
         }}
         onClearSearch={handleClearSearch}
@@ -2204,13 +2412,14 @@ export function App({
             <div className="prism-main-inner">
               <SearchResultsView
                 query={searchQuery.trim()}
-                domain={activeDomain}
-                isMockMode={client.mode === 'mock'}
+                domain={effectiveSearchDomain}
+                refineSupported={searchRefineSupported}
+                refineNotice={searchRefineNotice}
                 loading={searchLoading}
                 loadingMore={searchLoadingMore}
                 entries={searchEntries}
                 totalCount={searchTotalCount}
-                availableGenres={searchFacets.genres}
+                availableThemes={searchFacets.themes}
                 availableYears={searchFacets.years}
                 filters={searchFilters}
                 nextCursor={searchNextCursor}
@@ -2221,7 +2430,10 @@ export function App({
                 activeEvents={serverFeedback?.active_events ?? []}
                 submittingKey={searchSubmittingKey}
                 busy={loading}
-                onUpdateFilters={setSearchFilters}
+                onUpdateFilters={(next) => {
+                  setSearchNextCursor(null);
+                  setSearchFilters(next);
+                }}
                 onLoadMore={handleSearchLoadMore}
                 onSearchLike={(entry) => executeSearchViewLike(entry)}
                 onRetryLike={(retryKey) => {
@@ -2366,6 +2578,9 @@ export function App({
         explanationData={explanationData}
         explanationLoading={explanationLoading}
         explanationError={explanationError}
+        proseLoading={proseLoading}
+        proseError={proseError}
+        onRequestProse={handleRequestExplanationProse}
         focusSection={detailFocusSection}
         openedFromSearch={detailOpenedFromSearch}
         filters={detailItem ? resolveFiltersForItem(detailItem) : session.filters}
@@ -2382,6 +2597,8 @@ export function App({
         activeLikeEventId={detailLikeEventId}
         onClose={() => {
           explanationAbortRef.current?.abort();
+          proseAbortRef.current?.abort();
+          explanationSeqRef.current += 1;
           setDetailItem(null);
           setDetailOriginRect(null);
           setDetailFocusSection(null);
@@ -2389,6 +2606,8 @@ export function App({
           setExplanationData(null);
           setExplanationLoading(false);
           setExplanationError(null);
+          setProseLoading(false);
+          setProseError(null);
         }}
         onFeedback={handleCardFeedback}
         onUndoEvent={handleUndoEvent}

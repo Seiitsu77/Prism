@@ -6,7 +6,10 @@ import {
   type DirectFeedbackAction,
   type DisplayLocale,
   type Domain,
+  type ExplanationComparison,
   type ExplanationEvidenceField,
+  type ExplanationInclude,
+  type ExplanationProse,
   type ExplanationReason,
   type ExplanationRequest,
   type ExplanationResponse,
@@ -891,9 +894,16 @@ export class PrismMockServer {
 
   async postSearch(request: SearchRequest): Promise<SearchResponse> {
     await this.applyLatencyAndFault();
+    const includeFacets = request.refine !== undefined && request.refine !== null;
     const q = (request.query ?? '').trim().toLowerCase();
     if (!q) {
-      return { search_id: null, expires_in: null, items: [], next_cursor: null, total_count: 0, facets: { genres: [], years: [] } };
+      return {
+        search_id: null,
+        expires_in: null,
+        items: [],
+        next_cursor: null,
+        ...(includeFacets ? { facets: { themes: [], years: [], total: 0 } } : {}),
+      };
     }
     const limit = Math.min(Math.max(1, request.limit ?? 10), 20);
     const offset = request.cursor ? Number.parseInt(request.cursor, 10) || 0 : 0;
@@ -915,9 +925,9 @@ export class PrismMockServer {
       }
     }
 
-    // Build facets from the FULL matched set before applying filters/pagination.
-    const facetGenres = Array.from(
-      new Set(baseMatches.flatMap((m) => m.entry.genres ?? [])),
+    // Build facets from the FULL matched set before applying refine/pagination.
+    const facetThemes = Array.from(
+      new Set(baseMatches.flatMap((m) => [...(m.entry.genres ?? []), ...(m.entry.evidence ?? [])])),
     );
     const facetYears = Array.from(
       new Set(
@@ -927,21 +937,19 @@ export class PrismMockServer {
       ),
     ).sort((a, b) => b - a);
 
-    // Apply optional filters against the FULL matched set BEFORE pagination.
-    const filters = request.filters;
+    // Apply optional refine against the FULL matched set BEFORE pagination.
+    const refine = request.refine ?? undefined;
     const filtered = baseMatches.filter(({ entry }) => {
-      if (filters?.genres && filters.genres.length > 0) {
-        const entryGenres = entry.genres ?? [];
-        if (!filters.genres.some((g) => entryGenres.includes(g))) return false;
+      if (refine?.theme) {
+        const entryTags = new Set([...(entry.genres ?? []), ...(entry.evidence ?? [])]);
+        if (!entryTags.has(refine.theme)) return false;
       }
-      if (filters?.year != null && entry.release_year !== filters.year) {
+      if (refine?.year != null && entry.release_year !== refine.year) {
         return false;
       }
-      if (filters?.max_minutes != null && (entry.minutes == null || entry.minutes > filters.max_minutes)) {
-        return false;
-      }
-      if (filters?.max_episodes != null && (entry.episodes == null || entry.episodes > filters.max_episodes)) {
-        return false;
+      if (refine?.max_length != null) {
+        const len = request.domain === 'movie' ? entry.minutes : entry.episodes;
+        if (len == null || len > refine.max_length) return false;
       }
       return true;
     });
@@ -958,8 +966,9 @@ export class PrismMockServer {
         expires_in: null,
         items: [],
         next_cursor: null,
-        total_count: filtered.length,
-        facets: { genres: facetGenres, years: facetYears },
+        ...(includeFacets
+          ? { facets: { themes: facetThemes, years: facetYears, total: filtered.length } }
+          : {}),
       };
     }
 
@@ -981,8 +990,9 @@ export class PrismMockServer {
     return {
       search_id: searchId,
       expires_in: SEARCH_RESULT_TTL_SECONDS,
-      total_count: filtered.length,
-      facets: { genres: facetGenres, years: facetYears },
+      ...(includeFacets
+        ? { facets: { themes: facetThemes, years: facetYears, total: filtered.length } }
+        : {}),
       items: sliced.map(({ entry, displayTitle }) => ({
         item_key: entry.item_key,
         title: displayTitle,
@@ -997,8 +1007,14 @@ export class PrismMockServer {
     };
   }
 
-  async postExplanations(request: ExplanationRequest): Promise<ExplanationResponse> {
+  async postExplanations(
+    request: ExplanationRequest,
+    options?: { include?: ExplanationInclude[] },
+  ): Promise<ExplanationResponse> {
     await this.applyLatencyAndFault();
+    const include = options?.include ?? [];
+    const wantComparison = include.includes('comparison');
+    const wantProse = include.includes('prose');
     if (!this.state.snapshots[request.snapshot_id]) {
       throw new PrismApiError(404, 'SNAPSHOT_NOT_FOUND', '快照不存在或不属于当前会话');
     }
@@ -1034,10 +1050,24 @@ export class PrismMockServer {
         ) {
           evList.push({ field: 'minutes', values: [item.minutes, liked.minutes] });
         }
+        let comparison: ExplanationComparison | undefined;
+        if (wantComparison && item.item_key.startsWith('movie:')) {
+          const pickTags = new Set(item.evidence ?? []);
+          const likedTags = new Set(liked.evidence ?? []);
+          comparison = {
+            pick_only: [...pickTags].filter((t) => !likedTags.has(t)),
+            liked_only: [...likedTags].filter((t) => !pickTags.has(t)),
+            minutes_delta:
+              item.minutes != null && liked.minutes != null
+                ? item.minutes - liked.minutes
+                : null,
+          };
+        }
         reasons.push({
           kind: 'preference',
           reference: { item_key: liked.item_key, title: refName },
           evidence: evList,
+          ...(comparison ? { comparison } : {}),
         });
         break;
       }
@@ -1074,11 +1104,43 @@ export class PrismMockServer {
             ? 'exploration'
             : 'none';
 
+    let prose: ExplanationProse | undefined;
+    if (wantProse) {
+      const rankingText =
+        reasons[0].kind === 'preference' && reasons[0].reference
+          ? locale === 'en'
+            ? `Ranked because it shares verified tags with "${reasons[0].reference.title}".`
+            : `因为与你喜欢的《${reasons[0].reference.title}》具有共同标签而出现在列表中。`
+          : reasons[0].kind === 'filters'
+            ? locale === 'en'
+              ? 'Ranked because it matches your active filter conditions.'
+              : '因为符合你当前的筛选条件而出现在列表中。'
+            : locale === 'en'
+              ? 'Shown as catalog exploration based on available tags.'
+              : '按现有标签作为目录探索展示。';
+      const viewing =
+        item.minutes != null || item.episodes != null
+          ? {
+              text:
+                locale === 'en'
+                  ? item.minutes != null
+                    ? `Runtime is ${item.minutes} min (template note from item facts; not used in ranking).`
+                    : `Total ${item.episodes} episodes (template note from item facts; not used in ranking).`
+                  : item.minutes != null
+                    ? `片长 ${item.minutes} 分钟（基于作品资料生成的模板说明，未参与排序）。`
+                    : `共 ${item.episodes} 集（基于作品资料生成的模板说明，未参与排序）。`,
+              source: 'template' as const,
+            }
+          : null;
+      prose = { ranking: rankingText, viewing, version: 'voice-1' };
+    }
+
     return {
       snapshot_id: request.snapshot_id,
       item_key: request.item_key,
       category,
       reasons,
+      ...(prose ? { prose } : {}),
     };
   }
 

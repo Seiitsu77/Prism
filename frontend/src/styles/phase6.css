@@ -931,7 +931,19 @@
   }
 
   .prism-main {
-    padding: 168px 14px 86px !important;
+    padding: 168px 14px 104px !important;
+  }
+
+  .prism-toast {
+    bottom: 84px !important;
+    max-width: calc(100vw - 24px) !important;
+    border-radius: 14px !important;
+  }
+
+  .prism-body.has-mobile-drawer ~ .prism-toast,
+  .theatre-overlay ~ .prism-toast {
+    opacity: 0 !important;
+    pointer-events: none !important;
   }
 
   .prism-assistant-rail {

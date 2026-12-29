@@ -113,7 +113,7 @@ describe('Phase 4 — Dark Theme, Full-Catalog Search, Disambiguation, Explanati
           ],
         });
       }
-      if (url === '/api/v2/explanations') {
+      if (url.startsWith('/api/v2/explanations')) {
         return jsonResponse({
           snapshot_id: 'snap-p4',
           item_key: 'movie:wikidata:Q4242',

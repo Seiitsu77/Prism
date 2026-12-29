@@ -10,16 +10,16 @@
 
 参考 Apple TV 的留白与呼吸感、Netflix 的沉浸式暗黑片单层级、Letterboxd 的克制印刷质感，以及爱奇艺成熟的搜索与筛选动线，避免后台管理系统观感、廉价霓虹光污染、重玻璃拟态、嵌套边框与冗余按钮堆砌。
 
-### 核心配色（严格执行，清除旧金色/棕色/橙色/紫红遗留）
+### 核心配色（最新已审定，区分冷暖频道，支持深色 / 浅色双主题）
 
 | 角色 | Movies (`data-domain='movie'`) | Anime (`data-domain='anime'`) |
 | --- | --- | --- |
-| Primary | `#0088af` | `#31e5ff` |
-| Highlight | `#6dfaff` | `#ffc2ee` |
-| Deep Canvas | `#06090e` / `#0a0f16` | `#060a0f` / `#0a1018` |
-| Surface / Elevated | `#0e151f` / `#131c28` | `#0d151f` / `#121c29` |
-| Hairline | `rgba(109, 250, 255, 0.14)` / `rgba(255, 255, 255, 0.08)` | `rgba(49, 229, 255, 0.16)` / `rgba(255, 255, 255, 0.08)` |
-| Light Button Ink | `#041419` | `#05131a` / `#1a0a16` |
+| Primary | `#ED9874`（酡颜色） | `#31e5ff`（冰蓝） |
+| Highlight | `#E9EEB9`（牙色） | `#ffc2ee`（樱粉） |
+| Dark Canvas | `#21100a → #3d1d13 → #2e2b14` | `#062133 → #1c1842 → #301633` |
+| Light Canvas | `#ed9874 → #f5c8a2 → #e9eeb9` | `#9ee4ff → #d4cbff → #ffbae8` |
+
+> 注：Phase 5 初始基线曾使用 Movies `#0088af`/`#6dfaff`；在 Phase 6.2（`d922fd1`）中经产品负责人确认调整为 **酡颜色 `#ED9874` × 牙色 `#E9EEB9`**，彻底与 Anime 蓝色区分。`genrePalette.ts` / `typographicPoster.ts` 中占位海报仍保持冷深色调与旧色禁用规则。
 
 - **清理项**：彻底替换 `tokens.css`、`PrismLogo.tsx`、`ItemArtwork.tsx`（含 mock SVG 插画）与 `genrePalette.ts` 中遗留的 `#f59e0b`、`#fde68a`、`#d97706`、`#b45309`、`#1a1103`、`#140e07`、`#1b1409`、`#818cf8`、`#a78bfa`、`#f472b6`、`#38bdf8`。
 - **排版与密度**：
@@ -74,28 +74,27 @@
 
 ---
 
-## 3. 待后端评审的新增 / 扩展接口需求
+## 3. 已对接 `d7d4eeb` 后端可选字段与契约边界
 
-现有 `a4171cb` 后端接口（`/session`、`/chat`、`/recommend`、`/feedback`、`/search`、`/explanations`、`/presentations/lookup`）继续作为真实 HTTP 基准。以下为 Phase 5 完整体验所需的增量契约提案（**评审通过前前端仅预留类型与诚实降级，不在 HTTP 模式强行发送未支持字段**）：
+已按 `git show d7d4eeb:docs/agent/phase5-agent.md` 与 `app/schemas.py` 对接以下可选字段（未修改共享 `contracts/`）：
 
-1. **全匹配集搜索筛选（扩展 `POST /api/v2/search`）**
-   - 请求可选增加：`filters?: { genres?: string[]; year_from?: number; year_to?: number; max_minutes?: number; max_episodes?: number }`
-   - 响应可选增加：`total_count?: number`、`facets?: { genres: string[]; years: number[] }`
-   - 语义：筛选必须作用于服务端**完整匹配集**（在分页 `cursor` 之前），而非仅过滤当前页。
-2. **分层 / 流式推荐解释（扩展 `POST /api/v2/explanations` 或新增 SSE 端点）**
-   - 可选流式事件：`summary`、`fit`、`commonalities`、`differences`、`experience`、`done`、`error`（`text/event-stream`），支持客户端 `AbortController` 断流停止。
-   - 若服务端继续返回 JSON 结构化对象，新增可选字段（`highlights`、`experience_note`）前需先评审许可与来源。
-3. **流式聊天与结构化工具结果卡片（扩展 `POST /api/v2/chat` 或 SSE）**
-   - 可选流式阶段事件：`status`（`thinking | querying | generating`）、`delta`、`items`（本轮推荐作品卡片）、`done`、`cancelled`、`error`。
-   - 需要取消支持时，确保断流后不产生部分状态写入或提供幂等 `request_id` 状态核对。
-4. **授权海报与简介元数据（延续 `metadata-proposal.md`）**
-   - 待独立来源许可与署名审批完成后，由服务端返回已获批 `poster_url`、`poster_alt`、`synopsis` 与 `attribution`。
+1. **`POST /api/v2/search` 全匹配集筛选（`refine` / `facets`）**
+   - 首屏请求发送 `refine: {}`，读取响应 `facets: { themes, years, total }`。
+   - 后续筛选发送 `refine: { theme?, year?, max_length? }`（`theme` 为单值；电影按分钟、动漫按集），切换条件清 `cursor`，翻页保留同一 `refine`，每张卡片绑定所在页 `search_id`。
+   - 若旧后端以 `422` 拒绝 `refine` 或筛选响应缺少 `facets`，前端明确降级并提示不支持全匹配集筛选（绝不悄悄忽略筛选或把第一页当全集）。
+2. **`POST /api/v2/chat` 附带 `catalog_search: { query, domain }`**
+   - 仅在非过期响应下打开目标频道独立全页搜索，保留原会话推荐条件、快照、喜欢与 `state_version`；返回时恢复原频道、列表与滚动位置。
+3. **`POST /api/v2/explanations` 两段式解释**
+   - 打开「为什么推荐」先请求 `?include=comparison`，展示标注「仅作对照 · 未参与排序」的 `comparison`。
+   - 用户展开「看点」后按需请求 `?include=comparison&include=prose`，区分模板生成的 `prose.ranking` 与 `prose.viewing`；`viewing` 为 `null` 时完全隐藏；失败/超时保留基础解释；换片、换语言、撤销与快照变更时丢弃旧响应。
+4. **授权海报与简介元数据（待审批）**
+   - `APPROVED_POSTER_HOSTS` 默认为空，严禁未获批接入 TMDB 或外部图片源。
 
 ---
 
 ## 4. 本轮可独立实施范围（Phase 5 前端交付）
 
-- 完整双主题深色视觉系统重构与旧色清理（Movies `#0088af`/`#6dfaff`，Anime `#31e5ff`/`#ffc2ee`）。
+- 双频道高辨识度配色（Movies `#ED9874`/`#E9EEB9`，Anime `#31e5ff`/`#ffc2ee`）与深/浅双主题悬浮液态玻璃界面。
 - 清除普通用户界面中所有 Wikidata QID、原始 `item_key` 与 `Title unavailable` 卡片。
 - 独立 `SearchResultsView`（含海报网格、同名年份/片长区分、返回恢复原筛选与滚动、分页加载更多、喜欢与基于 `event_id` 的真实 `undo` 取消喜欢、`mock` 模式全集类型/年份/时长筛选及 `http` 模式诚实待后端支持说明）。
 - 全新分层 `WhyThisPanel`（含折叠推荐依据、证据不足自然降级、支持流式属性与停止控制、严格无编造）。

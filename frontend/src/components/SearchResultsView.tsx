@@ -22,9 +22,10 @@ import { formatEpisodes, formatMinutes, translateTheme } from '../i18n/messages'
 import { ItemArtwork } from './ItemArtwork';
 
 export interface SearchViewFilters {
-  genres: string[];
+  theme: string | null;
   year: number | null;
-  maxMinutes: number | null;
+  /** Movie: max minutes; Anime: max episodes. */
+  maxLength: number | null;
 }
 
 export interface SearchHitEntry {
@@ -36,12 +37,13 @@ export interface SearchHitEntry {
 interface SearchResultsViewProps {
   query: string;
   domain: Domain;
-  isMockMode: boolean;
+  refineSupported: boolean;
+  refineNotice: string | null;
   loading: boolean;
   loadingMore: boolean;
   entries: SearchHitEntry[];
   totalCount: number | null;
-  availableGenres: string[];
+  availableThemes: string[];
   availableYears: number[];
   filters: SearchViewFilters;
   nextCursor: string | null;
@@ -66,7 +68,8 @@ interface SearchResultsViewProps {
   onRefreshSession: () => void;
 }
 
-const RUNTIME_OPTIONS = [90, 120, 150] as const;
+const MOVIE_RUNTIME_OPTIONS = [90, 100, 120, 150] as const;
+const ANIME_EPISODE_OPTIONS = [12, 24, 50] as const;
 
 function isDisplayableTitle(title: string | undefined | null): boolean {
   if (!title) return false;
@@ -77,22 +80,24 @@ function isDisplayableTitle(title: string | undefined | null): boolean {
 
 /**
  * Full-page Phase 5 Search Results View.
- * - Replaces the discovery grid cleanly while preserving pre-search filters & scroll on back.
- * - Displays poster grid, keyword, result count, homonym year+runtime disambiguation.
+ * - Uses identical `refine` / `facets` semantics in BOTH mock and HTTP modes.
+ * - Switching any refine condition clears cursor and queries the full match set server-side.
+ * - Pagination preserves the exact `refine` and tags every card with its own page's `search_id`.
+ * - If a legacy backend rejects `refine` or omits `facets`, degrades honestly with an explicit
+ *   notice instead of silently ignoring filters or filtering only page 1.
  * - Never exposes raw Wikidata QID, item_key, or "Title unavailable" cards.
- * - Full-match-set filtering works directly in mock mode; HTTP mode honestly notes
- *   backend filter contract is pending instead of misleadingly filtering only page 1.
- * - Unlike ALWAYS calls server `undo` via real active `event_id` (never local toggle).
+ * - Unlike ALWAYS calls server `undo` via real active `event_id`.
  */
 export function SearchResultsView({
   query,
   domain,
-  isMockMode,
+  refineSupported,
+  refineNotice,
   loading,
   loadingMore,
   entries,
   totalCount,
-  availableGenres,
+  availableThemes,
   availableYears,
   filters,
   nextCursor,
@@ -118,8 +123,9 @@ export function SearchResultsView({
 
   const visibleEntries = entries.filter((e) => isDisplayableTitle(e.item.title));
   const hasFilters =
-    filters.genres.length > 0 || filters.year !== null || filters.maxMinutes !== null;
+    filters.theme !== null || filters.year !== null || filters.maxLength !== null;
   const shownCount = totalCount ?? visibleEntries.length;
+  const lengthOptions = isMovie ? MOVIE_RUNTIME_OPTIONS : ANIME_EPISODE_OPTIONS;
 
   const findActiveLikeEventId = (itemKey: string): string | undefined => {
     const matches = activeEvents.filter(
@@ -133,6 +139,7 @@ export function SearchResultsView({
       className="search-view"
       aria-label={isEn ? `Search results for ${query}` : `“${query}”的全片库搜索结果`}
       data-testid="search-results-view"
+      data-search-domain={domain}
     >
       <div className="search-view-header">
         <button
@@ -148,7 +155,11 @@ export function SearchResultsView({
         <div className="search-view-copy">
           <div className="search-view-eyebrow">
             <Search size={12} aria-hidden="true" />
-            <span>{isEn ? 'Full catalog search' : '全片库搜索'}</span>
+            <span>
+              {isEn
+                ? `Full catalog search · ${t.domain[domain].label}`
+                : `全片库搜索 · ${t.domain[domain].label}`}
+            </span>
           </div>
           <h1 className="search-view-title">
             {isEn ? `Results for “${query}”` : `“${query}”`}
@@ -163,51 +174,51 @@ export function SearchResultsView({
         </div>
       </div>
 
-      {/* Full-match-set Filter Bar */}
+      {/* Full-match-set Filter Bar (shared mock & HTTP refine/facets semantics) */}
       <div className="search-filter-bar" data-testid="search-filter-bar">
         <div className="search-filter-head">
           <SlidersHorizontal size={13} aria-hidden="true" />
           <span>{isEn ? 'Filter full results' : '筛选完整匹配结果'}</span>
-          {hasFilters && isMockMode && (
+          {hasFilters && refineSupported && (
             <button
               type="button"
               className="search-filter-clear"
-              onClick={() => onUpdateFilters({ genres: [], year: null, maxMinutes: null })}
+              data-testid="search-filter-clear"
+              onClick={() => onUpdateFilters({ theme: null, year: null, maxLength: null })}
             >
               {isEn ? 'Clear' : '重置筛选'}
             </button>
           )}
         </div>
 
-        {!isMockMode ? (
-          <p className="search-filter-honest-note" data-testid="search-filter-pending-note">
-            {isEn
-              ? 'Server-side filtering across the full match set (genre, year, runtime) awaits backend contract extension. Showing server-ranked pages without filtering only page 1.'
-              : '全匹配集的服务端类型、年份、时长筛选待后端接口扩展；当前按服务端完整分页返回，不对单页做误导性局部过滤。'}
+        {!refineSupported ? (
+          <p className="search-filter-honest-note" role="status" data-testid="search-refine-unsupported-note">
+            {refineNotice ||
+              (isEn
+                ? 'This backend does not yet support full-match-set refinement (refine/facets). Showing unfiltered server pages without filtering only page 1.'
+                : '当前后端不支持全匹配集筛选（refine/facets）；已明确降级为服务端未筛选分页，不对单页做误导性局部过滤。')}
           </p>
         ) : (
           <div className="search-filter-controls">
-            {availableGenres.length > 0 && (
-              <div className="search-filter-group" role="group" aria-label={isEn ? 'Filter by genre' : '按类型筛选'}>
-                {availableGenres.map((genre) => {
-                  const active = filters.genres.includes(genre);
+            {availableThemes.length > 0 && (
+              <div className="search-filter-group" role="group" aria-label={isEn ? 'Filter by theme' : '按主题/类型筛选'}>
+                {availableThemes.map((theme) => {
+                  const active = filters.theme === theme;
                   return (
                     <button
-                      key={genre}
+                      key={theme}
                       type="button"
                       className={`filter-chip ${active ? 'is-selected' : ''}`}
                       aria-pressed={active}
-                      data-testid={`search-filter-genre-${genre}`}
+                      data-testid={`search-filter-theme-${theme}`}
                       onClick={() =>
                         onUpdateFilters({
                           ...filters,
-                          genres: active
-                            ? filters.genres.filter((g) => g !== genre)
-                            : [...filters.genres, genre],
+                          theme: active ? null : theme,
                         })
                       }
                     >
-                      {translateTheme(genre, locale)}
+                      {translateTheme(theme, locale)}
                     </button>
                   );
                 })}
@@ -239,29 +250,37 @@ export function SearchResultsView({
                 </label>
               )}
 
-              {isMovie && (
-                <label className="search-select-wrap">
-                  <span>{isEn ? 'Max runtime' : '时长上限'}</span>
-                  <select
-                    aria-label={isEn ? 'Filter by max runtime' : '按时长筛选'}
-                    data-testid="search-filter-runtime"
-                    value={filters.maxMinutes ?? ''}
-                    onChange={(ev) =>
-                      onUpdateFilters({
-                        ...filters,
-                        maxMinutes: ev.target.value ? Number(ev.target.value) : null,
-                      })
-                    }
-                  >
-                    <option value="">{isEn ? 'Any runtime' : '不限时长'}</option>
-                    {RUNTIME_OPTIONS.map((mins) => (
-                      <option key={mins} value={mins}>
-                        {isEn ? `≤ ${mins} min` : `≤ ${mins} 分钟`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              <label className="search-select-wrap">
+                <span>
+                  {isMovie
+                    ? isEn ? 'Max runtime' : '时长上限'
+                    : isEn ? 'Max episodes' : '集数上限'}
+                </span>
+                <select
+                  aria-label={isMovie ? (isEn ? 'Filter by max runtime' : '按时长筛选') : (isEn ? 'Filter by max episodes' : '按集数筛选')}
+                  data-testid="search-filter-length"
+                  value={filters.maxLength ?? ''}
+                  onChange={(ev) =>
+                    onUpdateFilters({
+                      ...filters,
+                      maxLength: ev.target.value ? Number(ev.target.value) : null,
+                    })
+                  }
+                >
+                  <option value="">
+                    {isMovie
+                      ? isEn ? 'Any runtime' : '不限时长'
+                      : isEn ? 'Any episodes' : '不限集数'}
+                  </option>
+                  {lengthOptions.map((val) => (
+                    <option key={val} value={val}>
+                      {isMovie
+                        ? isEn ? `≤ ${val} min` : `≤ ${val} 分钟`
+                        : isEn ? `≤ ${val} eps` : `≤ ${val} 集`}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
         )}
@@ -350,17 +369,17 @@ export function SearchResultsView({
           <p className="empty-desc">
             {hasFilters
               ? isEn
-                ? 'Try clearing genre, year, or runtime filters.'
-                : '试试放宽类型、年份或时长筛选条件。'
+                ? 'Try clearing theme, year, or length filters.'
+                : '试试放宽主题、年份或时长/集数筛选条件。'
               : isEn
                 ? 'Try another Chinese or English title keyword.'
                 : '试试换一个中文或英文片名关键词。'}
           </p>
-          {hasFilters && isMockMode && (
+          {hasFilters && refineSupported && (
             <button
               type="button"
               className="accent-btn"
-              onClick={() => onUpdateFilters({ genres: [], year: null, maxMinutes: null })}
+              onClick={() => onUpdateFilters({ theme: null, year: null, maxLength: null })}
             >
               {isEn ? 'Clear search filters' : '清空搜索筛选'}
             </button>
