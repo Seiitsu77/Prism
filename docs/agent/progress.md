@@ -1,6 +1,6 @@
 # Agent 与 API · 进展
 
-更新于 2026-12-29，分支 `feature/agent-backend`。
+更新于 2026-12-30，分支 `feature/agent-backend`。
 
 Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表和 [Wikidata 取数命令](wikidata-acquisition.md)。**没有登记过的来源不能导入、审核或导出。** 取数命令经批准[试取过 5 部电影](wikidata-acquisition.md#五部试取)，据此修正后又[取了 500 部](wikidata-acquisition.md#试运行结果)和[首批 5,000 部](catalog-5000-plan.md#取数结果)。真实数据只在本机，没有提交到仓库，只在临时数据库里[演练过一次导入](#用真实的-5000-部演练)。[导入方案](wikidata-import-plan.md)已写好并演练过，正式导入尚未执行。
 
@@ -9,6 +9,86 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 **以上内容已于 2026-12-23 合并到 `main`（`4270ee5`）**，推荐模块的 Wikidata 转换程序、签核过的词表和前端的 13 个电影类型也都在里面。没有部署。[输入与输出格式](wikidata-adapter-handoff.md)已按试取的发现更新。
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都一致，开启后也一致。只有 `reply` 的文字从 2026-12-28 起不再与示例逐字相同，见[契约说明](#需要配合)。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
+
+## Phase 6A：来源许可与证据复核
+
+2026-12-30，基线 `928ab74`。结论、来源依据和决策过程都在 **[phase6a-permissions.md](phase6a-permissions.md)**，这里只记进度。
+
+只加了文档和测试，`app/` 没有改动。没有动契约、数据库结构、生产开关、推荐策略和其他模块。没有下载或处理真实影评、条目、导出包和用户记录，没有执行登记或导入命令，没有调用模型。
+
+### 完成了什么
+
+- **现有许可的执行点**：逐用途列出哪些会强制检查、哪些只是登记，找到 8 处缺口，在临时数据库里用虚构影片实测过。
+- **来源核对**：十类内容、九种用途，只看官方说明和条款。**除 Wikidata 的存储和展示外，没有一项获得项目批准。**
+- **决策提案**：`tests/agent/` 里的纯函数，用 `prism-6a-synth-v1` 的 R1 到 R10 重放，全部符合预期。服务没有引用它。
+- 更正了 [title-review.md](title-review.md) 里“服务用不到模型”的旧说法。
+
+### 测试
+
+全部是合成数据，不代表真实覆盖率、质量提升或可以上线。
+
+| 通过的测试 | 数量 |
+|---|---|
+| 新增：决策重放 `tests/agent/test_evidence_permissions.py` | 286 |
+| 新增：现有许可的边界 `tests/integration/postgres/test_pg_permission_reach.py` | 15 |
+| `tests/agent`，含新增 | 3,033，跳过 2 |
+| `tests/api`，12 种存储、目录、个性化和解析设置各一遍 | 每遍 397 |
+| `tests/integration`，45 个文件，临时的 PostgreSQL 16，含新增 | 1,727 |
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/agent/test_evidence_permissions.py   # 一条命令复现 R1 到 R10，不需要数据库
+app\.venv\Scripts\python -B -m pytest -q tests/integration/postgres/test_pg_permission_reach.py   # 需要 PRISM_TEST_DATABASE_URL
+app\.venv\Scripts\python -B -m pytest -q tests/agent tests/api
+app\.venv\Scripts\python -B -m pytest -q tests/integration   # 需要 PRISM_TEST_DATABASE_URL
+app\.venv\Scripts\python scripts/check_scope.py
+git diff --check
+```
+
+### 没有验证的
+
+- 真实资料的匹配、抽取和许可。作品匹配与评论含义都由案例给定。
+- 并发、事务、备份恢复和跨进程缓存里的撤销。
+- Letterboxd 的导出格式、API 条款和隐私说明，外部模型供应商的条款，Wikimedia 以外语言版本的规则。
+- 没有用 main 的 `backend/`、`ml/` 副本重跑，因为 `app/` 没有改动。
+- **Phase 5 的 Linux P95 ≤ 300 毫秒仍未通过**，等合格的机器重测。
+
+### Evidence V3 的对接建议
+
+可以复用：
+
+- 严格的行格式，未知版本整体拒绝。
+- 每次请求重读当前状态，返回前再核对一次。
+- 字段级的 `cleared`，区分排序和展示。
+- 标注的 `snapshot`、`origin`、`locator` 和 `method_version`，用来追溯。
+- 只留原因代码，不带片名和用户信息。
+
+还缺少：
+
+- 来源记录的版本和正文摘要值，用来发现内容被替换。
+- 代表谁：观众、本人、百科或商品评价。
+- 条款、批准、同意三种依据的编号，以及有效期、使用者和会话范围。
+- 必要署名和剧透标记。
+- 去重键：来源、上游记录键、版本、正文。
+- 排序和展示以外的用途，例如聚合、交给模型、向量化。
+- 撤销后让缓存、摘要和偏好一起失效。
+
+评论不应放进 V3 现有的 `Mark`。它的 `fact`、`extracted`、`inferred` 说的是怎么得到，不说是谁的看法。建议以后单独加一类，默认不参与排序。
+
+### 下一轮最小审批项
+
+按顺序，前一项没有结论时后一项不必开始：
+
+1. **产品负责人**：第一个试点来源选哪个。建议先做**本人直接写的短评，只在当次会话使用**。它没有第三方条款，范围最小，也最接近目标体验。
+2. **产品负责人**：为这个试点批准一句话的同意文字、保存期限（建议会话结束即删除）和撤回方式。
+3. **产品负责人**：在真实片库上打开 `agent` 之前，是否批准本机模型接收片名、年份、标签和时长。现有批准只写了片名。
+4. **后端与数据库**：是否补上“拒绝后仍在列表和向量检索里”的缺口，以及是否扩展登记的粒度。前者改变线上行为，后者需要迁移。
+5. **后端**：是否把 `ml-32m`、`tag-genome` 等别名加进禁用名单。
+
+Wikipedia 建议放在后面：要先做好署名和剧透折叠，才能满足条款。Amazon Reviews 和 Tag Genome 不建议投入。
+
+### 待定的契约
+
+没有改 `contracts/`。以后若采用，需要评审的有：解释里区分“资料”“观众意见”“你说过的话”；署名与剧透折叠的字段；用户查看和撤回同意的接口。
 
 ## Phase 5 联调后的修复
 
