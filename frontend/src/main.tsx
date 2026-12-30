@@ -20,12 +20,28 @@ import { I18nProvider } from './i18n/I18nContext';
 import { ThemeProvider } from './theme/ThemeContext';
 import App from './App';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ThemeProvider>
-      <I18nProvider>
-        <App />
-      </I18nProvider>
-    </ThemeProvider>
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById('root')!);
+
+if (
+  import.meta.env.DEV &&
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('preview') === 'phase6a'
+) {
+  void import('./dev/phase6a/Phase6aPreview').then(({ Phase6aPreview }) => {
+    root.render(
+      <StrictMode>
+        <Phase6aPreview />
+      </StrictMode>,
+    );
+  });
+} else {
+  root.render(
+    <StrictMode>
+      <ThemeProvider>
+        <I18nProvider>
+          <App />
+        </I18nProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  );
+}

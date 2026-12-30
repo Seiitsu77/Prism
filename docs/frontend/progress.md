@@ -808,3 +808,33 @@
   - 真实浏览器命中测试基于本地 **mock 模式**（验证《纸上迷宫》纯文本链接在 `390×844` 收起抽屉、`elementFromPoint` 命中与 `1440×900` 保持助手面板）；`Echo Bay`（`Q900023`/`Q900024`/`Q900025`）跨页候选、`catalog_search`、喜欢/撤销与英文 Toast 由 Vitest **HTTP fetch 桩**验证。
   - **未连接真实 FastAPI + PostgreSQL 后端或真实模型服务**。
   - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署**）。
+
+
+## 27. Phase 6A 完成：影评与个人偏好的独立合成交互预览（`prism-6a-synth-v1`）
+
+- **开发分支与基线**：`feature/frontend`（基线 `525a58a`，远端 `origin/feature/frontend` 同步于 `525a58a`，协调基线 `origin/main` `a4171cb`；未修改 `app/`、`backend/`、`ml/`、`contracts/`、锁文件或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **交付内容**：
+  - 新增仅本地开发与测试可用的独立预览入口 `http://127.0.0.1:5173/?preview=phase6a`（[main.tsx](../../frontend/src/main.tsx) 通过 `import.meta.env.DEV` 动态导入隔离，默认 `/` 首页与真实用户流程零改动）。
+  - 新增模块：[fixtures.ts](../../frontend/src/dev/phase6a/fixtures.ts)、[Phase6aPreview.tsx](../../frontend/src/dev/phase6a/Phase6aPreview.tsx)、[phase6a.css](../../frontend/src/dev/phase6a/phase6a.css)、[phase6a.test.tsx](../../frontend/src/test/phase6a.test.tsx) 与说明文档 [phase6a-preview.md](./phase6a-preview.md)。
+  - 复用 `PrismLogo`、`ItemArtwork`（确定性 `TypographicPoster`）与最新双频道配色（Movies `#ED9874` / `#E9EEB9`、Anime `#31e5ff` / `#ffc2ee`，深浅双主题与中英双语全部纯内存切换）。
+- **逐项验收（全部基于合成样例 `prism-6a-synth-v1`，非真实数据/线上结论）**：
+  - **隐私与无副作用**：页面醒目提示「演示数据，仅本次预览有效」；零真实文本录入框、零文件上传、零第三方授权、零 Agent、零 `/api/v2` 运行时请求、零 `localStorage`/`sessionStorage` 写入、零埋点。
+  - **三类来源清晰分离**：「你刚刚说过」（R9）、「观众反馈」（R1/R2）、「剧情资料」（R10）。
+  - **R1 / R2**：同源同键同版去重为 `1` 条有效样本（收到 `2`、忽略重复 `1`）；禁止渲染 R1 原文，不宣称口碑共识或推断本人偏好。
+  - **R3 / R4**：支持片名歧义消歧弹窗（`R4` 以 `92 分钟` vs `109 分钟` 区分同年同名 `F3` / `F4`），支持选择、返回、取消、跳过、`Escape` 关闭与焦点回归触发按钮；选择候选仅确认身份，不自动喜欢或学习。
+  - **R5 / R6 / R7 / R8**：冲突隔离（不改标 `F2`）、套装商品评价排除、未匹配不补造、无权第三方评论仅匹配 `F5` 且正文完全不入 DOM（非 CSS 隐藏）。
+  - **R9**：确认前分别展示「你喜欢的细节」「今晚的要求」两个独立勾选项；合并顾问回复仅在两项同时勾选时展示；确认前零生效；确认后支持撤销、清除与重置；撤销/清除仅清除 R9 派生状态，完整保留已有 Like（`F1`/`F2`）与手动筛选（`≤ 110 分钟`）。
+  - **R10**：合成署名「虚构资料馆 · 潮汐档案 · v1」；剧透默认折叠；展开可见「最后一卷录音来自未来的灯塔」与派生说明；点击「模拟撤权」后署名、剧透正文与派生说明全部从 DOM 卸载（非 CSS 隐藏）。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**25 个测试文件 / 149 项测试全部通过**（`63.30s`，含新增 `phase6a.test.tsx` 7/7、全页搜索与同名点击回归 `phase5.test.tsx` 8/8 & `phase5Round2.test.tsx` 3/3）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`，`index-D4EESN-m.js` `476.94 kB`，`RecommendationLab-CXZrJaRX.js` `582.36 kB`；无 `Phase6aPreview` 分包）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`，`index-BZ4i2ysA.js` `476.94 kB`，`RecommendationLab-BA9eHrtU.js` `582.36 kB`；无 `Phase6aPreview` 分包）
+  - **真实浏览器检查（Chrome Headless CDP，`1440×900` 与 `390×844`）**：零控制台错误、零页面异常、零横向溢出、`localStorage.length === 0`、`sessionStorage.length === 0`、`freeTextCount === 0`、`R4` 区分 `92 分钟` / `109 分钟`、`Escape` 焦点回归 `p6a-open-R4`、撤权后 DOM 零残留、撤销 R9 保留 `F1、F2` 与 `≤ 110 分钟`、移动端 `hitConfirmBtn: true`。截图见 [phase6a-preview.md](./phase6a-preview.md)。
+  - **注**：在 `390×844` 初版截图中发现 `.p6a-brand-title` 末字「览」孤行换行，已补充 `flex: 1 1 220px` 与移动端 `font-size: 14px` 样式微调（未影响生产构建）。
+- **仍需的后端契约与阻塞（待后续阶段评审）**：
+  1. 评论/短评身份核验与消歧只读接口（返回冲突状态、套装标记与同年同片长候选列表，不得将无权正文传入前端）。
+  2. 许可与撤权状态模型（`allow_display` / `allow_aggregate` / `allow_model` / `revoked_at`），撤权后前端缓存与派生说明同步失效契约。
+  3. 个人短评两项拆分确认与独立撤销契约（持久化偏好 vs 会话级临时限制分别确认、分别/联合撤销，且不修改现有 Like 与手动筛选）。
+  4. **Phase 5 Linux P95 ≤ 300 ms 验收仍待合格环境重测，本轮未标为通过**；本轮仅使用合成数据，未获真实影评数据来源许可（TMDB 与旧 MAL 数据维持禁用）。
+- **Git 状态**：仅本地提交至 `feature/frontend`（**不推送、不新建分支、不合并、不部署**）。
