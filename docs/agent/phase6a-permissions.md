@@ -28,7 +28,7 @@
 
 ### 缺口
 
-都在临时数据库里用虚构影片实测过，见 [`test_pg_permission_reach.py`](../../tests/integration/postgres/test_pg_permission_reach.py)。这些测试记录的是现状，不是目标，补上缺口时要一起改。
+都在临时数据库里用虚构影片实测过，见 [`test_pg_permission_reach.py`](../../tests/integration/postgres/test_pg_permission_reach.py)。这些测试记录的是现状，不是目标，补上缺口时要一起改。第 1 和第 3 项已有[待批准的方案](permission-enforcement-plan.md)，第 2 项[也有](past-lists-plan.md)。
 
 1. **推荐列表不查影片自己的来源。** 带语言时查片名的来源，所以列表变空。不带语言时照常推荐，重启后也一样。助手查资料走同一条路径。
 2. **会话里已经给过的列表**保留原来的片名。
