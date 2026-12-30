@@ -1,3 +1,69 @@
+# Phase 6A · 评论来源与作品匹配
+
+**重放入口**　`python -B -S -m ml.phase6a_audit`。仅在仓库根运行内置 prism-6a-synth-v1，标准库输出无正文、无个人标识的 JSON。见[来源清单、案例和待批协议](phase6a-sources.md)、[实现](../../ml/phase6a_audit.py)及[回归](../../tests/ml/test_phase6a_audit.py)。
+
+- 只读核对基线 main a4171cb、Claude 928ab74、推荐 3a54fac、Gemini 525a58a，推荐本地和远端相同。保留既有动漫、交接与本文件旧增量，只暂存本轮内容。未修改公开接口、解释、排序、权重、历史协议或验收线。
+- 10 行合成投递去重后 9 条。身份匹配 4，歧义 2，冲突、商品排除、未匹配各 1。5 部虚构电影中身份覆盖 3/5，允许合成社区聚合 1/5。R9 限会话，R10 仅署名展示，均不进入社区。相同输入乱序和两种哈希种子输出一致，重复批次不增加有效计数，撤权重放清除对应用途。
+- 只查官方说明与仓库材料，未取数、导入、训练真实模型、联网推理或连接数据库。真实匹配率、每片评论分布、剧透与噪声、语言分层、推荐收益均未测。Linux P95 ≤ 300 ms 仍待合格环境重测。建议先评审本人确认作品键的原创会话短评。待 Claude 复核来源、各用途和撤回，产品批准前无真实接入。无新增公共契约请求。
+- 初版 9 项专项及工作区完整 280 项、1,708 个子测试通过。复核发现未授权输入仍会经过正文规范化，已先判断用途并增加隔离回归。最终 10 项专项通过。最终完整工作区 281 项和 1,708 个子测试通过，0 失败、0 跳过。独立暂存版顶层 208 项及 1,700 个子测试通过，重放与工作区逐字节一致。完整工作区含原有本地动漫测试，各组数字不相加。scope 与空白检查通过，Git 提示换行转换。
+
+仓库根 PowerShell 命令如下。完整回归使用已有 ML 环境，只运行合成测试。首轮未限定线程，最终复验设置以下线程数。
+
+```powershell
+git status -sb
+git branch --show-current
+git log -1 --oneline
+git diff --stat
+git diff --cached --stat
+git ls-remote --heads origin refs/heads/main refs/heads/feature/agent-backend refs/heads/feature/recommendation refs/heads/feature/frontend
+git fetch origin --no-write-fetch-head --no-tags --refmap= refs/heads/feature/recommendation refs/heads/main
+python -B -S -m unittest tests.ml.test_phase6a_audit -v
+if ($LASTEXITCODE) {exit $LASTEXITCODE}
+$env:PYTHONHASHSEED = '1'
+$first = python -B -S -m ml.phase6a_audit
+if ($LASTEXITCODE) {exit $LASTEXITCODE}
+$env:PYTHONHASHSEED = '97'
+$second = python -B -S -m ml.phase6a_audit
+if ($LASTEXITCODE -or !$first -or ($first -join "`n") -cne ($second -join "`n")) {throw 'Replay mismatch'}
+($first -join "`n" | ConvertFrom-Json).summary | ConvertTo-Json -Depth 4
+$env:OMP_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -c "import sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git diff --cached --name-only
+```
+
+独立暂存版复验
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git","ls-files","-z","--","backend/*.py","ml/*.py","ml/*.json","app/*.py",
+                      "tests/ml/*.py","tests/ml/fixtures/cases.jsonl","contracts/flow.json",
+                      "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase6a-check-") as folder:
+    root = Path(folder).resolve()
+    run(["git","checkout-index","--prefix=" + root.as_posix() + "/","-z","--stdin"],input=paths,check=True)
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    cmd = [sys.executable,"-B","-S","-m","ml.phase6a_audit"]
+    assert check_output(cmd,cwd=root) == check_output(cmd)
+    suite = sorted(str(p) for p in (root/"tests/ml").glob("test_*.py"))
+    run([sys.executable,"-B","-m","pytest","-q","-p","no:cacheprovider",*suite],cwd=root,check=True)
+'@ | .\ml\.venv\Scripts\python.exe -B -
+```
+
 # Evidence V3 · Claude 合成验收
 
 基于 feature/recommendation 的 3dcdfdb，fetch 后与远端差异 0 / 0。复用 [已有测试与辅助函数](../../tests/ml/test_phase5.py)，新增 [5 个命名样例、调用及预期边界](evidence_v3.md#claude-离线验收) 与两项回归。未改引擎、权重、structured-evidence-2 或公开接口。保留既有动漫、交接和进度增量。
