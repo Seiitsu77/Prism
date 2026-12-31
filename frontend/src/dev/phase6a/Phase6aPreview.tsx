@@ -108,6 +108,7 @@ export function Phase6aPreview() {
   const [decisions, setDecisions] =
     useState<Record<'R3' | 'R4', DisambiguationDecision>>(INITIAL_DISAMBIGUATION);
   const [activeCaseId, setActiveCaseId] = useState<'R3' | 'R4' | null>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstCandidateBtnRef = useRef<HTMLButtonElement>(null);
   const triggerRefs = useRef<Partial<Record<'R3' | 'R4', HTMLButtonElement | null>>>({});
@@ -150,22 +151,69 @@ export function Phase6aPreview() {
     setActiveCaseId(caseId);
   };
 
-  // Focus first candidate & handle Escape inside disambiguation dialog.
+  // Lock background inertness, focus first candidate, trap Tab/Shift+Tab, and handle Escape.
   useEffect(() => {
+    const bgEl = innerRef.current;
+    if (bgEl) {
+      if (activeCaseId) {
+        bgEl.setAttribute('inert', '');
+      } else {
+        bgEl.removeAttribute('inert');
+      }
+    }
     if (!activeCaseId) return;
+
     const raf = window.requestAnimationFrame(() => {
       firstCandidateBtnRef.current?.focus();
     });
+
+    const getFocusable = (): HTMLElement[] => {
+      const root = dialogRef.current;
+      if (!root) return [];
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    };
+
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
         closeDisambiguation(true);
+        return;
+      }
+      if (ev.key === 'Tab') {
+        const focusables = getFocusable();
+        if (focusables.length === 0) {
+          ev.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !dialogRef.current?.contains(active)) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+          return;
+        }
+        if (ev.shiftKey && active === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && active === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (bgEl) {
+        bgEl.removeAttribute('inert');
+      }
     };
   }, [activeCaseId]);
 
@@ -258,7 +306,11 @@ export function Phase6aPreview() {
       data-theme={theme}
       data-testid="phase6a-preview"
     >
-      <div className="p6a-inner">
+      <div
+        ref={innerRef}
+        className="p6a-inner"
+        aria-hidden={activeCase !== null ? true : undefined}
+      >
         {/* Header */}
         <header className="p6a-header">
           <div className="p6a-brand">
@@ -690,7 +742,15 @@ export function Phase6aPreview() {
                 <strong data-testid="p6a-r1r2-unique">
                   {audienceSummary.uniqueSampleCount}
                 </strong>
-                <span>{isEn ? 'Unique audience sample' : '去重后有效样本'}</span>
+                <span>
+                  {audienceSummary.uniqueSampleCount === 1
+                    ? isEn
+                      ? 'Valid comment record'
+                      : '有效评论记录'
+                    : isEn
+                      ? 'Valid comment records'
+                      : '有效评论记录'}
+                </span>
               </div>
               <div className="p6a-stat">
                 <strong data-testid="p6a-r1r2-dropped">
@@ -700,11 +760,19 @@ export function Phase6aPreview() {
               </div>
             </div>
 
-            <p className="p6a-body">
-              {isEn
-                ? 'R2 shares the same source, upstream record key, and version as R1, so it is counted only once. Raw review text is withheld; a single sample is NOT audience consensus and does NOT represent your taste.'
-                : 'R2 与 R1 同来源、同上游记录键与版本，已按重复投递去重，仅计 1 条观众意见。页面不展示评论原文；单个样本既不等于口碑共识，也不代表你的个人偏好。'}
-            </p>
+            {audienceSummary.canShowConclusion ? (
+              <p className="p6a-body" data-testid="p6a-r1r2-note">
+                {isEn
+                  ? 'Grouped by source, upstream record key, and revision. Matching deliveries deduplicate to 1 comment record (viewer count is not inferred). Raw review text is withheld; a single record is NOT consensus and does NOT represent your taste.'
+                  : '按来源、上游记录键与修订分组，内容指纹一致时去重为 1 条评论（不推断观众人数）。页面不展示评论原文；单个样本既不等于口碑共识，也不代表你的个人偏好。'}
+              </p>
+            ) : (
+              <p className="p6a-body" role="status" data-testid="p6a-r1r2-quarantined">
+                {isEn
+                  ? `Conflict detected: quarantined ${audienceSummary.quarantinedGroupCount} group(s) with 0 valid samples. No conclusions are shown.`
+                  : `检测到冲突：已整组隔离 ${audienceSummary.quarantinedGroupCount} 组，有效样本为 0，不展示任何依赖该组的结论。`}
+              </p>
+            )}
           </section>
 
           {/* Source 3: 剧情资料 (R10) */}

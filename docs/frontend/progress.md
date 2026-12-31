@@ -838,3 +838,32 @@
   3. 个人短评两项拆分确认与独立撤销契约（持久化偏好 vs 会话级临时限制分别确认、分别/联合撤销，且不修改现有 Like 与手动筛选）。
   4. **Phase 5 Linux P95 ≤ 300 ms 验收仍待合格环境重测，本轮未标为通过**；本轮仅使用合成数据，未获真实影评数据来源许可（TMDB 与旧 MAL 数据维持禁用）。
 - **Git 状态**：仅本地提交至 `feature/frontend`（**不推送、不新建分支、不合并、不部署**）。
+
+
+## 28. Phase 6A 复验修复完成（双独立提交：`applySessionState`/停用缓存撤下 + 合成预览 C1–C5 与焦点循环）
+
+- **开发分支与基线**：`feature/frontend`（起点 `0502c8b`，远端 `origin/feature/frontend` `0502c8b`，隔离复验基线 `main a4171cb` + 后端 `b3a061a` + 推荐 `929759f`；未修改 `contracts/`、后端、推荐、锁文件或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **提交 1（独立缓存与停用兼容性修复，SHA：`19d3f62`）**：
+  - 改动：[App.tsx](../../frontend/src/App.tsx)、[LibraryDrawer.tsx](../../frontend/src/components/LibraryDrawer.tsx)、[DashboardView.tsx](../../frontend/src/components/DashboardView.tsx)、[messages.ts](../../frontend/src/i18n/messages.ts)、[phase6aCacheRegression.test.tsx](../../frontend/src/test/phase6aCacheRegression.test.tsx)。
+  - 修复 `applySessionState` 先覆盖 `sessionRef.current` 再比对 `snapshot_id` 的既有缺陷；在 `snapshotChanged`、`sameSnapshotEmptied` 或显式撤权（`active_events[].title === ''`）时立即中止在途解释/看点请求、清空旧理由并按需关闭非搜索来源的旧详情（**不误关正常搜索详情**）。
+  - 定向将明确撤权或同快照清空的键写入 `withdrawnKeysRef`，从 `observedItemsRef` / `observedItemsMap`、`displayEntries`、`movieLookupKeySignature` 及迟到的 `lookupPresentations.then(...)` 中剔除，彻底消除 `Echo Bay` / `103 min` 残留与复活；正常历史收藏完整保留；后端重新返回非空条目/片名时自动恢复。
+  - 修复 `DashboardView.tsx` 近期记录空片名输出 `已收藏《》` / `Saved “”` 的缺陷（改用中性 `actionPhrasesNoTitle`）；空状态补充中性 `重新推荐 / Recommend again` 按钮；片库抽屉区分 `title === ''`（`作品暂时不能展示` / `Title temporarily unavailable`）与 `undefined`（`作品详情暂未同步`）。
+  - TDD 先红后绿：在 `0502c8b` 上复现 `Echo Bay / 103 分钟` 残留；修复后 `phase6aCacheRegression.test.tsx` 与定向 7 个测试文件 **36/36 通过**。
+- **提交 2（合成预览去重/隔离、焦点陷阱、兼容评审与文档）**：
+  - 改动：[fixtures.ts](../../frontend/src/dev/phase6a/fixtures.ts)、[Phase6aPreview.tsx](../../frontend/src/dev/phase6a/Phase6aPreview.tsx)、[phase6a.test.tsx](../../frontend/src/test/phase6a.test.tsx)、[phase6a-preview.md](./phase6a-preview.md)、[past-lists-compat-review.md](./past-lists-compat-review.md)、`docs/frontend/progress.md`。
+  - 修复 `aggregateAudienceSamples`：按 `(sourceId, upstreamRecordKey, upstreamVersion)` 分组（不再拼接 `dedupeFingerprint`）；组内出现不同指纹、作品键或年份时**整组隔离，有效样本为 0**（顺序无关、分批无关、重放无关）；有效样本为 `0` 时不展示任何依赖该组的结论；无作者核验依据时仅称「评论记录」而不推断观众人数（C5）。
+  - 新增独立反例纯逻辑校验（不混入原 R1–R10 分母）：C1、C2（拒绝改写载荷/改标 `F5` / `2023` 继承旧授权）、C3（第二条短评默认无同意，单项确认不串味）、C4（作品/署名/剧透标记/哈希篡改逐项拦截）、C5（两独立记录不推断两位观众）。
+  - 修复 `R3` / `R4` 弹窗焦点陷阱：打开期间背景 `.p6a-inner` 设置 `inert` 与 `aria-hidden="true"`，捕获 `Tab` / `Shift+Tab` 在弹窗首尾循环，`Escape` 关闭并恢复焦点至触发按钮。
+  - 移除 `docs/frontend/phase6a-preview.md` 中所有个人电脑 `file:///` 链接，改为可复现步骤与生产构建 `?preview=phase6a` 检查说明。
+  - 只读对照 `b3a061a:docs/agent/past-lists-frontend.md` 编写 [past-lists-compat-review.md](./past-lists-compat-review.md)，明确四项语义变化兼容结论与内存/片库/详情/聊天四处撤下机制（标注后端尚未实施）。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**26 个测试文件 / 153 项测试全部通过**（`41.55s`）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-cpZXSdf9.js` `479.30 kB`、`RecommendationLab-CPXFHYmU.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-CiWKwHgs.js` `479.30 kB`、`RecommendationLab-DqySq85a.js` `582.36 kB`），`frontend/dist/` 关键词扫描 **`hitCount: 0`**
+  - **真实 Chromium（dev `?preview=phase6a`，`1440×900` 与 `390×844`）**：`bgInert: true`、`overflowX: false`、`Tab`（7 次）与 `Shift+Tab`（6 次）全部留在弹窗内、`Escape` 关闭且焦点回归 `p6a-open-R4`、`apiRequests: []`、`localStorage.length === 0`、`sessionStorage.length === 0`、零控制台错误/页面异常。
+  - **真实 Chromium（prod `vite preview --port 4173/?preview=phase6a`）**：`hasPhase6aPreview: false`、`hasNormalAppHeader: true`、`bodyHasFixture: false`、`pageErrors: []`。
+- **未测与限制**：
+  - `b3a061a` 旧列表停用语义在后端尚未实施，前端仅完成**模拟 HTTP 响应兼容性测试**，未宣称已联调。
+  - Phase 5 Linux P95 ≤ 300 ms 验收与真实影评许可审批仍另行安排。
+  - 本轮仅本地提交（**未推送、未新建分支、未合并、未部署**）。

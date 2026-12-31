@@ -61,16 +61,18 @@ export const SYNTH_FILMS: Record<SynthFilm['key'], SynthFilm> = {
 };
 
 export interface AudienceSampleDelivery {
-  recordId: 'R1' | 'R2';
-  filmKey: 'F1';
-  releaseYear: 2001;
+  recordId: string;
+  filmKey: SynthFilm['key'];
+  releaseYear: number;
   sourceId: string;
   upstreamRecordKey: string;
   upstreamVersion: string;
-  /** Used strictly for synthetic dedup hashing; NEVER displayed in the UI. */
+  /** Used strictly for synthetic conflict & dedup checks; NEVER displayed in the UI. */
   dedupeFingerprint: string;
-  permittedForSyntheticAggregate: true;
+  permittedForSyntheticAggregate: boolean;
   allowRawTextDisplay: false;
+  /** True only when a verified distinct author identity exists. */
+  authorVerified?: boolean;
 }
 
 export const AUDIENCE_DELIVERIES: readonly AudienceSampleDelivery[] = [
@@ -99,41 +101,208 @@ export const AUDIENCE_DELIVERIES: readonly AudienceSampleDelivery[] = [
 ];
 
 export interface AudienceAggregateSummary {
-  filmKey: 'F1';
   receivedDeliveries: number;
   uniqueSampleCount: number;
   duplicateDroppedCount: number;
+  quarantinedGroupCount: number;
+  quarantinedDeliveryCount: number;
+  /** Null unless distinct verified author IDs exist — prevents inferring viewer counts from comment counts. */
+  inferredViewerCount: number | null;
+  canShowConclusion: boolean;
   allowRawTextDisplay: false;
   isConsensus: false;
   representsCurrentUser: false;
 }
 
+/**
+ * Groups deliveries by (sourceId, upstreamRecordKey, upstreamVersion) WITHOUT the fingerprint.
+ * - Identical fingerprint + filmKey + releaseYear inside a group deduplicates to 1 comment.
+ * - Any divergent fingerprint, filmKey, or releaseYear inside the same group quarantines
+ *   the ENTIRE group (0 valid samples; order-independent, batch-independent, replay-independent).
+ * - Distinct upstreamRecordKeys with matching text count as separate comments (C5),
+ *   never as inferred distinct viewers when authorVerified is absent.
+ */
 export function aggregateAudienceSamples(
   deliveries: readonly AudienceSampleDelivery[],
 ): AudienceAggregateSummary {
-  const seen = new Set<string>();
-  let uniqueSampleCount = 0;
-  let duplicateDroppedCount = 0;
+  interface GroupBucket {
+    deliveries: number;
+    fingerprints: Set<string>;
+    filmKeys: Set<string>;
+    releaseYears: Set<number>;
+  }
+
+  const groups = new Map<string, GroupBucket>();
 
   for (const item of deliveries) {
     if (!item.permittedForSyntheticAggregate) continue;
-    const dedupeKey = `${item.sourceId}|${item.upstreamRecordKey}|${item.upstreamVersion}|${item.dedupeFingerprint}`;
-    if (seen.has(dedupeKey)) {
-      duplicateDroppedCount += 1;
-    } else {
-      seen.add(dedupeKey);
-      uniqueSampleCount += 1;
+    const groupKey = `${item.sourceId}|${item.upstreamRecordKey}|${item.upstreamVersion}`;
+    let bucket = groups.get(groupKey);
+    if (!bucket) {
+      bucket = {
+        deliveries: 0,
+        fingerprints: new Set(),
+        filmKeys: new Set(),
+        releaseYears: new Set(),
+      };
+      groups.set(groupKey, bucket);
     }
+    bucket.deliveries += 1;
+    bucket.fingerprints.add(item.dedupeFingerprint);
+    bucket.filmKeys.add(item.filmKey);
+    bucket.releaseYears.add(item.releaseYear);
+  }
+
+  let uniqueSampleCount = 0;
+  let duplicateDroppedCount = 0;
+  let quarantinedGroupCount = 0;
+  let quarantinedDeliveryCount = 0;
+
+  for (const bucket of groups.values()) {
+    const hasConflict =
+      bucket.fingerprints.size > 1 ||
+      bucket.filmKeys.size > 1 ||
+      bucket.releaseYears.size > 1;
+    if (hasConflict) {
+      quarantinedGroupCount += 1;
+      quarantinedDeliveryCount += bucket.deliveries;
+      continue;
+    }
+    uniqueSampleCount += 1;
+    duplicateDroppedCount += Math.max(0, bucket.deliveries - 1);
   }
 
   return {
-    filmKey: 'F1',
     receivedDeliveries: deliveries.length,
     uniqueSampleCount,
     duplicateDroppedCount,
+    quarantinedGroupCount,
+    quarantinedDeliveryCount,
+    inferredViewerCount: null,
+    canShowConclusion: uniqueSampleCount > 0,
     allowRawTextDisplay: false,
     isConsensus: false,
     representsCurrentUser: false,
+  };
+}
+
+export interface TrustedRecordBinding {
+  sourceId: string;
+  upstreamRecordKey: string;
+  upstreamVersion: string;
+  filmKey: SynthFilm['key'];
+  releaseYear: number;
+  dedupeFingerprint: string;
+}
+
+/**
+ * C2 guard: a replayed/rewritten delivery or remapped film/year cannot inherit prior authorization.
+ */
+export function validateAuthorizedRecordC2(
+  incoming: AudienceSampleDelivery,
+  trustedBinding: TrustedRecordBinding,
+): { allowed: boolean; reason: 'ok' | 'identity_mismatch' | 'payload_tampered' | 'year_mismatch' | 'film_mismatch' } {
+  if (
+    incoming.sourceId !== trustedBinding.sourceId ||
+    incoming.upstreamRecordKey !== trustedBinding.upstreamRecordKey ||
+    incoming.upstreamVersion !== trustedBinding.upstreamVersion
+  ) {
+    return { allowed: false, reason: 'identity_mismatch' };
+  }
+  if (incoming.filmKey !== trustedBinding.filmKey) {
+    return { allowed: false, reason: 'film_mismatch' };
+  }
+  if (incoming.releaseYear !== trustedBinding.releaseYear) {
+    return { allowed: false, reason: 'year_mismatch' };
+  }
+  if (incoming.dedupeFingerprint !== trustedBinding.dedupeFingerprint) {
+    return { allowed: false, reason: 'payload_tampered' };
+  }
+  return { allowed: true, reason: 'ok' };
+}
+
+export interface PlotMaterialPayload {
+  filmKey: SynthFilm['key'];
+  attributionZh: string;
+  attributionEn: string;
+  isSpoiler: boolean;
+  textHash: string;
+}
+
+/**
+ * C4 guard: plot excerpts must match verified filmKey, attribution, and spoiler flag.
+ */
+export function validatePlotMaterialC4(
+  incoming: PlotMaterialPayload,
+  verified: PlotMaterialPayload,
+): {
+  allowed: boolean;
+  reason: 'ok' | 'film_key_mismatch' | 'attribution_mismatch' | 'spoiler_flag_tampered' | 'content_hash_mismatch';
+} {
+  if (incoming.filmKey !== verified.filmKey) {
+    return { allowed: false, reason: 'film_key_mismatch' };
+  }
+  if (
+    incoming.attributionZh !== verified.attributionZh ||
+    incoming.attributionEn !== verified.attributionEn
+  ) {
+    return { allowed: false, reason: 'attribution_mismatch' };
+  }
+  if (incoming.isSpoiler !== verified.isSpoiler) {
+    return { allowed: false, reason: 'spoiler_flag_tampered' };
+  }
+  if (incoming.textHash !== verified.textHash) {
+    return { allowed: false, reason: 'content_hash_mismatch' };
+  }
+  return { allowed: true, reason: 'ok' };
+}
+
+export interface NoteConsentItem {
+  noteId: string;
+  filmKey: SynthFilm['key'];
+  stateVersion: number;
+  detailText: string;
+  tonightText: string;
+  consentGranted: boolean;
+  detailApplied: boolean;
+  tonightApplied: boolean;
+}
+
+/**
+ * C3 helper: a second short note arriving after R9 consent defaults to NO consent.
+ */
+export function createSecondNoteC3(stateVersion = 1): NoteConsentItem {
+  return {
+    noteId: 'C3-note-2',
+    filmKey: 'F2',
+    stateVersion,
+    detailText: '喜欢伏笔回收',
+    tonightText: '今晚想看节奏快的',
+    consentGranted: false,
+    detailApplied: false,
+    tonightApplied: false,
+  };
+}
+
+export function applyNoteConsent(
+  note: NoteConsentItem,
+  selection: { detail: boolean; tonight: boolean },
+): NoteConsentItem {
+  const granted = selection.detail || selection.tonight;
+  return {
+    ...note,
+    consentGranted: granted,
+    detailApplied: granted && selection.detail,
+    tonightApplied: granted && selection.tonight,
+  };
+}
+
+export function revokeNoteConsent(note: NoteConsentItem): NoteConsentItem {
+  return {
+    ...note,
+    consentGranted: false,
+    detailApplied: false,
+    tonightApplied: false,
   };
 }
 

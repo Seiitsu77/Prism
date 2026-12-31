@@ -9,6 +9,12 @@ import {
   R10_PLOT_MATERIAL,
   R9_RECORD,
   aggregateAudienceSamples,
+  applyNoteConsent,
+  createSecondNoteC3,
+  revokeNoteConsent,
+  validateAuthorizedRecordC2,
+  validatePlotMaterialC4,
+  type AudienceSampleDelivery,
 } from '../dev/phase6a/fixtures';
 
 describe('Phase 6A standalone synthetic preview (prism-6a-synth-v1)', () => {
@@ -246,5 +252,144 @@ describe('Phase 6A standalone synthetic preview (prism-6a-synth-v1)', () => {
     const appSource = fs.readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
     expect(appSource).not.toContain('phase6a');
     expect(appSource).not.toContain('Phase6aPreview');
+  });
+
+  it('traps Tab and Shift+Tab strictly inside R4 dialog and makes background inert', async () => {
+    const user = userEvent.setup();
+    render(<Phase6aPreview />);
+
+    const openR4 = screen.getByTestId('p6a-open-R4');
+    const bgMovieBtn = screen.getByTestId('p6a-domain-movie');
+    await user.click(openR4);
+
+    const dialog = screen.getByTestId('p6a-disambig-dialog');
+    const bgContainer = dialog.parentElement?.previousElementSibling as HTMLElement | null;
+    expect(bgContainer).toHaveAttribute('inert');
+    expect(bgContainer).toHaveAttribute('aria-hidden', 'true');
+
+    await waitFor(() => expect(screen.getByTestId('p6a-select-F3')).toHaveFocus());
+
+    // 7 consecutive Tab presses must cycle strictly inside the dialog and never leak to background.
+    for (let i = 0; i < 7; i += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(bgMovieBtn);
+      expect(document.activeElement).not.toBe(document.body);
+    }
+
+    // 7 consecutive Shift+Tab presses must also stay strictly inside the dialog.
+    for (let i = 0; i < 7; i += 1) {
+      await user.tab({ shift: true });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(bgMovieBtn);
+    }
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('p6a-disambig-dialog')).toBeNull();
+    expect(bgContainer).not.toHaveAttribute('inert');
+    await waitFor(() => expect(openR4).toHaveFocus());
+  });
+
+  it('enforces independent counter-examples C1–C5 without altering R1–R10 denominator', () => {
+    const baseR1: AudienceSampleDelivery = { ...AUDIENCE_DELIVERIES[0] };
+
+    // C1: same source/key/revision with DIFFERENT fingerprint -> entire group quarantined (0 valid).
+    const conflictR2: AudienceSampleDelivery = {
+      ...baseR1,
+      recordId: 'R2',
+      dedupeFingerprint: 'sha256:synth-r2-tampered-different-body',
+    };
+    const c1Forward = aggregateAudienceSamples([baseR1, conflictR2]);
+    const c1Swapped = aggregateAudienceSamples([conflictR2, baseR1]);
+    const c1Replayed = aggregateAudienceSamples([baseR1, baseR1, conflictR2]);
+    for (const res of [c1Forward, c1Swapped, c1Replayed]) {
+      expect(res.uniqueSampleCount).toBe(0);
+      expect(res.quarantinedGroupCount).toBe(1);
+      expect(res.quarantinedDeliveryCount).toBeGreaterThanOrEqual(2);
+      expect(res.canShowConclusion).toBe(false);
+    }
+
+    // Also quarantine when filmKey conflicts inside the same group.
+    const c1FilmMismatch = aggregateAudienceSamples([
+      baseR1,
+      { ...baseR1, recordId: 'R2', filmKey: 'F2', releaseYear: 2019 },
+    ]);
+    expect(c1FilmMismatch.uniqueSampleCount).toBe(0);
+    expect(c1FilmMismatch.quarantinedGroupCount).toBe(1);
+
+    // C2: replayed rewritten R1 or remapped F1->F5 / 2001->2023 cannot inherit old binding.
+    const trusted = {
+      sourceId: baseR1.sourceId,
+      upstreamRecordKey: baseR1.upstreamRecordKey,
+      upstreamVersion: baseR1.upstreamVersion,
+      filmKey: baseR1.filmKey,
+      releaseYear: baseR1.releaseYear,
+      dedupeFingerprint: baseR1.dedupeFingerprint,
+    };
+    expect(validateAuthorizedRecordC2(baseR1, trusted)).toEqual({ allowed: true, reason: 'ok' });
+    expect(
+      validateAuthorizedRecordC2({ ...baseR1, dedupeFingerprint: 'sha256:rewritten' }, trusted)
+        .allowed,
+    ).toBe(false);
+    expect(
+      validateAuthorizedRecordC2({ ...baseR1, filmKey: 'F5', releaseYear: 2023 }, trusted).allowed,
+    ).toBe(false);
+    expect(
+      validateAuthorizedRecordC2({ ...baseR1, releaseYear: 2023 }, trusted).allowed,
+    ).toBe(false);
+
+    // C3: second short note after R9 consent defaults to NO consent; single confirm applies only one item.
+    const note2 = createSecondNoteC3(1);
+    expect(note2.consentGranted).toBe(false);
+    expect(note2.detailApplied).toBe(false);
+    expect(note2.tonightApplied).toBe(false);
+    const detailOnly = applyNoteConsent(note2, { detail: true, tonight: false });
+    expect(detailOnly.consentGranted).toBe(true);
+    expect(detailOnly.detailApplied).toBe(true);
+    expect(detailOnly.tonightApplied).toBe(false);
+    const revoked = revokeNoteConsent(detailOnly);
+    expect(revoked.consentGranted).toBe(false);
+    expect(revoked.detailApplied).toBe(false);
+    expect(revoked.tonightApplied).toBe(false);
+
+    // C4: tampered filmKey / attribution / spoiler flag / hash individually rejected.
+    const verifiedPlot = {
+      filmKey: 'F1' as const,
+      attributionZh: R10_PLOT_MATERIAL.attributionZh,
+      attributionEn: R10_PLOT_MATERIAL.attributionEn,
+      isSpoiler: true,
+      textHash: 'sha256:synth-r10-v1',
+    };
+    expect(validatePlotMaterialC4(verifiedPlot, verifiedPlot).allowed).toBe(true);
+    expect(validatePlotMaterialC4({ ...verifiedPlot, filmKey: 'F5' }, verifiedPlot)).toEqual({
+      allowed: false,
+      reason: 'film_key_mismatch',
+    });
+    expect(
+      validatePlotMaterialC4({ ...verifiedPlot, attributionZh: '伪造来源' }, verifiedPlot),
+    ).toEqual({
+      allowed: false,
+      reason: 'attribution_mismatch',
+    });
+    expect(validatePlotMaterialC4({ ...verifiedPlot, isSpoiler: false }, verifiedPlot)).toEqual({
+      allowed: false,
+      reason: 'spoiler_flag_tampered',
+    });
+    expect(
+      validatePlotMaterialC4({ ...verifiedPlot, textHash: 'sha256:changed' }, verifiedPlot),
+    ).toEqual({
+      allowed: false,
+      reason: 'content_hash_mismatch',
+    });
+
+    // C5: two distinct upstreamRecordKeys with matching text count as 2 comments, NOT 2 viewers.
+    const c5 = aggregateAudienceSamples([
+      baseR1,
+      { ...baseR1, recordId: 'R2-alt', upstreamRecordKey: 'synth-rev-002' },
+    ]);
+    expect(c5.uniqueSampleCount).toBe(2);
+    expect(c5.duplicateDroppedCount).toBe(0);
+    expect(c5.inferredViewerCount).toBeNull();
+    expect(c5.canShowConclusion).toBe(true);
   });
 });
