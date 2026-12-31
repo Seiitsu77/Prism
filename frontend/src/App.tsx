@@ -278,6 +278,7 @@ export function App({
   const [hasLastFeedback, setHasLastFeedback] = useState<boolean>(false);
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
   const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
+  const [withdrawnKeys, setWithdrawnKeys] = useState<string[]>([]);
   const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
@@ -328,6 +329,9 @@ export function App({
   const mobileSearchFocusPendingRef = useRef<boolean>(false);
   const detailItemRef = useRef<Item | null>(null);
   detailItemRef.current = detailItem;
+  const detailOpenedFromSearchRef = useRef<boolean>(false);
+  detailOpenedFromSearchRef.current = detailOpenedFromSearch;
+  const withdrawnKeysRef = useRef<Set<string>>(new Set());
   const lastRecommendLimitRef = useRef<number | null>(null);
   const legacyDisplayRefreshRef = useRef<string | null>(null);
   const prevLocaleRef = useRef<'zh-CN' | 'en'>(locale);
@@ -408,6 +412,8 @@ export function App({
     [observedItemsMap, session.filters, session.items],
   );
 
+  const withdrawnKeySet = useMemo(() => new Set(withdrawnKeys), [withdrawnKeys]);
+
   const libraryEntries: LibraryEntryView[] = useMemo(() => {
     const keys = Array.from(new Set([...savedKeys, ...likedKeys]));
     const activeList = displayedHistory.filter(
@@ -415,8 +421,11 @@ export function App({
     );
 
     return keys.map((itemKey) => {
-      const currentMatch = session.items.find((it) => it.item_key === itemKey);
-      const observed = observedItemsMap[itemKey];
+      const isWithdrawn = withdrawnKeySet.has(itemKey);
+      const currentMatch = isWithdrawn
+        ? undefined
+        : session.items.find((it) => it.item_key === itemKey);
+      const observed = isWithdrawn ? undefined : observedItemsMap[itemKey];
       const item = currentMatch ?? observed?.item;
       const snapshotId = currentMatch
         ? session.snapshot_id
@@ -434,8 +443,8 @@ export function App({
       return {
         item_key: itemKey,
         domain: parseDomainFromItemKey(itemKey),
-        // Never fabricate a title if neither items nor server active_events provide one.
-        title: item?.title ?? fallbackTitle,
+        // Never fabricate a title or leak cached metadata when the server withdrew this item.
+        title: isWithdrawn ? '' : (item?.title ?? fallbackTitle),
         item,
         snapshotId,
         isSaved: savedKeys.includes(itemKey),
@@ -452,6 +461,7 @@ export function App({
     savedKeys,
     session.items,
     session.snapshot_id,
+    withdrawnKeySet,
   ]);
 
   const libraryCount = libraryEntries.length;
@@ -511,34 +521,132 @@ export function App({
   }, [client]);
 
   const applySessionState = useCallback((next: SessionState) => {
+    const prev = sessionRef.current;
+    const snapshotChanged = next.snapshot_id !== prev.snapshot_id;
+    const sameSnapshotEmptied =
+      next.snapshot_id === prev.snapshot_id &&
+      prev.items.length > 0 &&
+      next.items.length === 0;
+
+    // Identify explicitly withdrawn keys without touching unrelated healthy historical saves.
+    const nextWithdrawn = new Set(withdrawnKeysRef.current);
+    let withdrawnChanged = false;
+    const prevObserved = observedItemsRef.current;
+
+    if (next.items.length > 0) {
+      for (const item of next.items) {
+        if (nextWithdrawn.delete(item.item_key)) {
+          withdrawnChanged = true;
+        }
+      }
+    }
+    if (next.feedback) {
+      for (const ev of next.feedback.active_events ?? []) {
+        if (!ev.item_key) continue;
+        if (ev.title === '') {
+          if (!nextWithdrawn.has(ev.item_key)) {
+            nextWithdrawn.add(ev.item_key);
+            withdrawnChanged = true;
+          }
+        } else if (ev.title.trim() !== '') {
+          if (nextWithdrawn.delete(ev.item_key)) {
+            withdrawnChanged = true;
+          }
+        }
+      }
+    }
+    if (sameSnapshotEmptied) {
+      for (const item of prev.items) {
+        if (!nextWithdrawn.has(item.item_key)) {
+          nextWithdrawn.add(item.item_key);
+          withdrawnChanged = true;
+        }
+      }
+      for (const [key, entry] of Object.entries(prevObserved)) {
+        if (entry.snapshotId === next.snapshot_id && !nextWithdrawn.has(key)) {
+          nextWithdrawn.add(key);
+          withdrawnChanged = true;
+        }
+      }
+    }
+
+    if (withdrawnChanged) {
+      withdrawnKeysRef.current = nextWithdrawn;
+      setWithdrawnKeys(Array.from(nextWithdrawn).sort());
+    }
+
     sessionRef.current = next;
-    setSession((prev) => {
-      if (next.filters.domain !== prev.filters.domain && mainScrollRef.current) {
-        scrollPositionsRef.current[prev.filters.domain] = mainScrollRef.current.scrollTop;
+    setSession((prevState) => {
+      if (next.filters.domain !== prevState.filters.domain && mainScrollRef.current) {
+        scrollPositionsRef.current[prevState.filters.domain] = mainScrollRef.current.scrollTop;
       }
       return next;
     });
+
+    // Update observedItemsRef: evict explicitly withdrawn / emptied-snapshot items,
+    // preserve unrelated healthy historical items, and store newly returned items.
+    let observedChanged = false;
+    const updatedObserved: Record<string, ObservedItemEntry> = {};
+    for (const [key, entry] of Object.entries(prevObserved)) {
+      if (nextWithdrawn.has(key)) {
+        observedChanged = true;
+        continue;
+      }
+      updatedObserved[key] = entry;
+    }
     if (next.items.length > 0) {
-      // Pure in-memory session cache preserving each item's originating snapshot_id and filters.
       const snapshotCopy = cloneFilters(next.filters);
-      const updatedObserved = { ...observedItemsRef.current };
       for (const item of next.items) {
         updatedObserved[item.item_key] = {
           item,
           snapshotId: next.snapshot_id,
           filters: snapshotCopy,
         };
+        observedChanged = true;
       }
+    }
+    if (observedChanged) {
       observedItemsRef.current = updatedObserved;
       setObservedItemsMap(updatedObserved);
     }
+
+    // Immediately scrub withdrawn entries from presentation lookup cache.
+    if (nextWithdrawn.size > 0) {
+      setDisplayEntries((prevEntries) => {
+        let pruned = false;
+        const cleaned: Record<string, DisplayItem> = {};
+        for (const [k, v] of Object.entries(prevEntries)) {
+          if (nextWithdrawn.has(k)) {
+            pruned = true;
+            continue;
+          }
+          cleaned[k] = v;
+        }
+        return pruned ? cleaned : prevEntries;
+      });
+    }
+
     if (next.feedback) {
       // Server feedback is authoritative: replace wholesale instead of merging.
       setServerFeedback(sanitizeServerFeedback(next.feedback));
     }
-    // Whenever the snapshot changes (undo, feedback, language switch, refresh),
-    // immediately invalidate any cached or in-flight explanation for the old snapshot.
-    if (next.snapshot_id !== sessionRef.current.snapshot_id) {
+
+    const activeDetail = detailItemRef.current;
+    const activeDetailWithdrawn =
+      activeDetail !== null && nextWithdrawn.has(activeDetail.item_key);
+    const activeDetailFromPrevSnap =
+      activeDetail !== null &&
+      !detailOpenedFromSearchRef.current &&
+      ((sameSnapshotEmptied &&
+        prev.items.some((it) => it.item_key === activeDetail.item_key)) ||
+        (snapshotChanged &&
+          !next.items.some((it) => it.item_key === activeDetail.item_key) &&
+          (prev.items.some((it) => it.item_key === activeDetail.item_key) ||
+            prevObserved[activeDetail.item_key]?.snapshotId === prev.snapshot_id)));
+
+    // Whenever the snapshot changes, the same snapshot empties, or the active item is withdrawn,
+    // immediately abort in-flight requests and clear cached explanations.
+    if (snapshotChanged || sameSnapshotEmptied || activeDetailWithdrawn) {
       explanationAbortRef.current?.abort();
       proseAbortRef.current?.abort();
       explanationSeqRef.current += 1;
@@ -547,6 +655,13 @@ export function App({
       setExplanationError(null);
       setProseLoading(false);
       setProseError(null);
+    }
+
+    // Close stale recommendation detail (never close a healthy search-opened detail).
+    if (activeDetailWithdrawn || activeDetailFromPrevSnap) {
+      setDetailItem(null);
+      setDetailFocusSection(null);
+      setDetailOpenedFromSearch(false);
     }
   }, []);
 
@@ -708,8 +823,11 @@ export function App({
         keys.add(k);
       }
     }
+    for (const wk of withdrawnKeySet) {
+      keys.delete(wk);
+    }
     return Array.from(keys).sort().join('|');
-  }, [hasSupportedServerDisplay, likedKeys, observedItemsMap, savedKeys, session.items]);
+  }, [hasSupportedServerDisplay, likedKeys, observedItemsMap, savedKeys, session.items, withdrawnKeySet]);
 
   useEffect(() => {
     if (!movieLookupKeySignature) {
@@ -732,8 +850,14 @@ export function App({
         return;
       }
       // Lookup covers the full requested set. Omitted entries may have been withdrawn.
-      // Failed batches fall back to the existing recommendation title.
-      setDisplayEntries(result.entries);
+      // Never let a late lookup resurrect keys explicitly marked withdrawn in the meantime.
+      const filteredEntries: Record<string, DisplayItem> = {};
+      for (const [k, v] of Object.entries(result.entries)) {
+        if (!withdrawnKeysRef.current.has(k)) {
+          filteredEntries[k] = v;
+        }
+      }
+      setDisplayEntries(filteredEntries);
       setDisplayLookupPending(false);
       setDisplayLookupFailed(result.failed);
     });
@@ -1863,6 +1987,8 @@ export function App({
     lastFeedbackRef.current = null;
     sessionRef.current = fresh;
     observedItemsRef.current = {};
+    withdrawnKeysRef.current = new Set();
+    setWithdrawnKeys([]);
     onboardingQueueEpochRef.current += 1;
     onboardingQueueAbortedEpochRef.current = -1;
     onboardingInFlightCountRef.current = 0;

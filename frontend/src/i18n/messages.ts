@@ -157,6 +157,13 @@ export interface UiDictionary {
       undone: string;
       chatEvent: string;
     };
+    actionPhrasesNoTitle: {
+      saved: string;
+      liked: string;
+      watched: string;
+      skipped: string;
+    };
+    reRecommendBtn: string;
   };
   card: {
     viewDetailAria: (title: string) => string;
@@ -217,6 +224,7 @@ export interface UiDictionary {
     emptySaved: string;
     emptyLiked: string;
     titlePending: string;
+    titleUnavailable: string;
     viewDetail: string;
     undo: string;
     undone: string;
@@ -478,6 +486,13 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
         undone: '已撤销一次操作',
         chatEvent: '已完成一次对话操作',
       },
+      actionPhrasesNoTitle: {
+        saved: '已收藏一部作品',
+        liked: '已喜欢一部作品',
+        watched: '已标记看过一部作品',
+        skipped: '已跳过一部作品',
+      },
+      reRecommendBtn: '重新推荐',
     },
     card: {
       viewDetailAria: (t) => `查看《${t}》详情`,
@@ -538,6 +553,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       emptySaved: '还没有收藏的作品。点击卡片上的「收藏」即可加入片库。',
       emptyLiked: '还没有标记喜欢的作品。点击「喜欢」记录你的明确偏好。',
       titlePending: '作品详情暂未同步',
+      titleUnavailable: '作品暂时不能展示',
       viewDetail: '查看详情',
       undo: '撤销',
       undone: '已撤销',
@@ -815,6 +831,13 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
         undone: 'Undid an action',
         chatEvent: 'Completed a chat action',
       },
+      actionPhrasesNoTitle: {
+        saved: 'Saved a title',
+        liked: 'Liked a title',
+        watched: 'Marked a title as watched',
+        skipped: 'Skipped a title',
+      },
+      reRecommendBtn: 'Recommend again',
     },
     card: {
       viewDetailAria: (t) => `View details for ${t}`,
@@ -875,6 +898,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       emptySaved: 'No saved titles yet. Click Save on any card to add it here.',
       emptyLiked: 'No liked titles yet. Click Like to record an explicit preference.',
       titlePending: 'Title metadata not synced yet',
+      titleUnavailable: 'Title temporarily unavailable',
       viewDetail: 'Details',
       undo: 'Undo',
       undone: 'Undone',

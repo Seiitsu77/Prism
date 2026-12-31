@@ -98,6 +98,7 @@ export function LibraryDrawer({
     if (disp && disp.item_key === itemKey) {
       return displayTitle({ item_key: itemKey, title: fallbackTitle ?? '' }, locale, disp);
     }
+    if (fallbackTitle === '') return '';
     return fallbackTitle ?? null;
   };
 
@@ -121,7 +122,7 @@ export function LibraryDrawer({
             <span className="library-item-title">{shownTitle}</span>
           ) : (
             <span className="library-item-title library-item-title--muted">
-              {t.library.titlePending}
+              {entry.title === '' ? t.library.titleUnavailable : t.library.titlePending}
             </span>
           )}
           {entry.isLiked && entry.isSaved && (
@@ -322,7 +323,9 @@ export function LibraryDrawer({
                           <span className="library-item-title">{shownTitle}</span>
                         ) : (
                           <span className="library-item-title library-item-title--muted">
-                            {t.library.titlePending}
+                            {ev.item_title === ''
+                              ? t.library.titleUnavailable
+                              : t.library.titlePending}
                           </span>
                         )}
                       </div>

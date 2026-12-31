@@ -233,11 +233,20 @@ export function DashboardView({
       ? resolveTitleForItem(ev.item_key, ev.item_title)
       : (ev.item_title ?? '');
     if (!shownTitle) {
-      return ev.action === 'undo'
-        ? t.dashboard.actionPhrases.undone
-        : ev.action === 'chat_event'
-          ? t.dashboard.actionPhrases.chatEvent
-          : t.dashboard.actionPhrases[ev.action === 'like' ? 'liked' : ev.action === 'save' ? 'saved' : ev.action === 'watched' ? 'watched' : 'skipped']('');
+      switch (ev.action) {
+        case 'save':
+          return t.dashboard.actionPhrasesNoTitle.saved;
+        case 'like':
+          return t.dashboard.actionPhrasesNoTitle.liked;
+        case 'watched':
+          return t.dashboard.actionPhrasesNoTitle.watched;
+        case 'skip':
+          return t.dashboard.actionPhrasesNoTitle.skipped;
+        case 'undo':
+          return t.dashboard.actionPhrases.undone;
+        case 'chat_event':
+          return t.dashboard.actionPhrases.chatEvent;
+      }
     }
     switch (ev.action) {
       case 'save':
@@ -577,7 +586,16 @@ export function DashboardView({
                 </>
               ) : (
               <>
-                <button type="button" className="accent-btn" onClick={onOpenAssistant}>
+                <button
+                  type="button"
+                  className="accent-btn"
+                  data-testid="re-recommend-btn"
+                  onClick={() => onUpdateFilters({ ...session.filters })}
+                >
+                  <RefreshCw size={14} />
+                  <span>{t.dashboard.reRecommendBtn}</span>
+                </button>
+                <button type="button" className="icon-btn" onClick={onOpenAssistant}>
                   <MessageSquareText size={14} />
                   <span>{t.dashboard.openAssistantBtn}</span>
                 </button>
