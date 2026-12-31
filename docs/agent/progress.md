@@ -10,9 +10,66 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都一致，开启后也一致。只有 `reply` 的文字从 2026-12-28 起不再与示例逐字相同，见[契约说明](#需要配合)。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 6A R4：旧的聊天回复还能不能显示
+
+2026-12-31，起点 `ac762df`，当时本地与远端一致，工作区干净。**只在本地提交，没有推送、合并或部署，等待集成复验。** 代码和测试在本地提交 `da3e2b70b566a9f9bd1593729e39b8c8b67b72ef`，本节在紧接着的文档提交里。
+
+只改了 `app/`、`tests/agent/`、`tests/api/`、`tests/integration/` 和 `docs/agent/`。没有迁移、依赖或环境变量，没有改 `contracts/`、推荐排序和模型开关。全部用临时数据库、虚构数据和测试替身。
+
+接口、判断规则、前端用法、启动方式、耗时和待决定的事都在 **[chat-visibility.md](chat-visibility.md)**，这里只记过程和结果。
+
+### 复现
+
+在 `ac762df` 上按报告的步骤操作，PostgreSQL 和内存存储、有无点赞记录共四种组合，结果都一样：“《回声湾》多长”答的是 Echo Bay，随附的列表却只有 Orbit 8。撤销 A 的 `display` 后重发这条聊天，得到中性提示，另外两条照常。**后端判断得对，缺的是让页面问到结果的办法。**
+
+### 做了什么
+
+1. **只读的批量核验**，每次 1 至 50 个 `request_id`。原型在 [`visibility.py`](../../app/visibility.py)，由测试挂载或用单独的入口启动。**正式入口没有这个接口，接口文档里也没有。**
+2. 判断与重发聊天共用引用记录、登记读取和作品核对，不看回复文字和随附的列表。
+3. **改准了引用记录**，否则关于 B 的回复也会被藏掉。“收藏第二部”不再把整份列表记上，同名的另一部作品不再被牵连。这会影响重发的结果，见[说明](chat-visibility.md#顺便改准了引用记录)。
+4. 引用记录不是数组时，现在一律当作读不懂。原来空对象会被当成“没有用到作品”。
+
+### 测试
+
+全部是合成数据，不代表真实覆盖率、质量提升或可以上线。
+
+| 测试 | 最终结果 |
+|---|---|
+| 新增 `test_pg_chat_visibility.py`，两种存储 | 131 通过 |
+| 新增 `tests/api/test_chat_visibility.py` | 20 通过，14 种设置下都是 |
+| 随机操作 `test_pg_random_withdrawals.py`，新增逐条对照 | 12 通过 |
+| `tests/agent`，含新增 11 项 | 3,178 通过，跳过 2 |
+| `tests/api`，14 种存储、目录、个性化和解析设置各一遍 | 每遍 417 通过 |
+| `tests/integration` 全部，临时的 PostgreSQL 16，含 R3 的发送前核对、旧列表和权限 | 2,764 通过 |
+| 换上集成基线的推荐模块 `053d94e`，跑新用例、R3、旧列表、停用和随机操作 | 526 通过 |
+
+最后的整套回归一次通过，没有失败和重试。跳过的 2 项和以前相同，长重复消息的阈值仍是每条 1 秒。没有连同前端 `9e8c8f9` 在浏览器里测过。
+
+- **随机操作**：每次撤权或恢复之后，把核验结果与逐条重发的结果对照，两者必须一致，而且列出的回复里不能有当时禁止展示的片名。
+- **只读**：核验前后对照九张表的每一行，包括会话的最后使用时间。核验时推荐、解析、聊天和写入的入口都换成一碰就报错的替身。
+- **破坏性检查**：在副本里逐个改坏 25 处，每一处都有测试失败。第一轮有三处没被发现：一处过滤本来就多余，已删除；反馈与聊天编号相同时可能互相覆盖，补了用例，只有 PostgreSQL 的设置能发现；另一处是用例没有碰到要测的情况，已改正。
+- **改了一项旧测试**：`test_pg_past_lists.py` 原来要求 A 停用后，“（B）看过了”的回复也换成中性提示，与文档写的规则不符。现在要求这句话保留，列表照样变空。
+- 用文档里的命令启动，经真实 HTTP 走过一遍撤权和恢复，结果与测试一致。
+
+### 重放
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/integration/postgres/test_pg_chat_visibility.py tests/integration/postgres/test_pg_random_withdrawals.py
+app\.venv\Scripts\python -B -m pytest -q tests/integration/postgres/test_pg_model_boundary.py tests/integration/postgres/test_pg_past_lists.py tests/integration/postgres/test_pg_withdrawn_sources.py
+app\.venv\Scripts\python -B -m pytest -q tests/agent tests/api
+app\.venv\Scripts\python -B -m pytest -q tests/integration
+app\.venv\Scripts\python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+```
+
+除第三条外，测试都需要 `PRISM_TEST_DATABASE_URL`，指向可以建临时数据库的 PostgreSQL。
+
+**这不是性能验收。Linux P95 ≤ 300 毫秒仍未通过。**
+
 ## Phase 6A R3：交给模型之前重新核对许可
 
-2026-12-31，起点 `0d95d14`，当时本地与远端一致，工作区干净。**只在本地提交，没有推送、合并或部署，等待集成复验。** 代码和测试在本地提交 `14627f6cd3b103f4cd2178a24428fb99d81273b0`，本节在紧接着的文档提交里。
+2026-12-31，起点 `0d95d14`，当时本地与远端一致，工作区干净。**已推送到 `origin/feature/agent-backend`（`ac762df`），没有合并或部署。集成复验确认原来的两个问题已通过。** 代码和测试在提交 `14627f6cd3b103f4cd2178a24428fb99d81273b0`，本节在紧接着的文档提交里。
 
 只改了 `app/`、`tests/agent/`、`tests/integration/` 和 `docs/agent/`。没有新字段、迁移、依赖或环境变量，没有改推荐排序、模型开关和公开接口。全部用临时数据库、虚构数据和测试替身，没有读真实片库，没有连接模型，没有批准任何来源或模型用途。
 
