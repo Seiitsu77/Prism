@@ -2,6 +2,8 @@ import type {
   ApiErrorBody,
   ChatRequest,
   ChatResponse,
+  ChatVisibilityRequest,
+  ChatVisibilityResponse,
   ExplanationInclude,
   ExplanationRequest,
   ExplanationResponse,
@@ -296,6 +298,33 @@ export class PrismApiClient {
     return this.requestJson<ExplanationResponse>(path, {
       method: 'POST',
       body: JSON.stringify(wire),
+      signal: options?.signal,
+    });
+  }
+
+  /**
+   * Draft local-only read-only batch check for historical assistant reply visibility.
+   * POST /api/v2/chat/visibility with 1–50 unique request_ids, `cache: 'no-store'`.
+   * Opt-in via VITE_ENABLE_CHAT_VISIBILITY_CHECK=true; never triggers writes/recommend/replay.
+   */
+  async checkChatVisibility(
+    requestIds: string[],
+    options?: { signal?: AbortSignal },
+  ): Promise<ChatVisibilityResponse> {
+    const unique = Array.from(
+      new Set(requestIds.map((id) => id.trim()).filter(Boolean)),
+    ).slice(0, 50);
+    if (unique.length === 0) {
+      return { visible_request_ids: [] };
+    }
+    if (this.mode === 'mock') {
+      return { visible_request_ids: unique };
+    }
+    const wire: ChatVisibilityRequest = { request_ids: unique };
+    return this.requestJson<ChatVisibilityResponse>('/chat/visibility', {
+      method: 'POST',
+      body: JSON.stringify(wire),
+      cache: 'no-store',
       signal: options?.signal,
     });
   }

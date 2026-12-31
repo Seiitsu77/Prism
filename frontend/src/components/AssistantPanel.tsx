@@ -260,8 +260,10 @@ export function AssistantPanel({
           const canUndo =
             hasEvent && activeEventIds.includes(msg.event_id as string);
           const isRedacted = msg.role === 'assistant' && msg.redacted === true;
+          const isHeld = !isRedacted && msg.role === 'assistant' && msg.visibilityHeld === true;
+          const isHidden = isRedacted || isHeld;
           const syncedList =
-            !isRedacted &&
+            !isHidden &&
             msg.role === 'assistant' &&
             (msg.listChanged === true ||
               (msg.listChanged === undefined && Boolean(msg.snapshot_id)));
@@ -271,12 +273,12 @@ export function AssistantPanel({
           return (
             <div key={msg.id} className={`msg-row msg-row--${msg.role}`}>
               <div className="msg-bubble">
-                {isRedacted ? (
+                {isHidden ? (
                   <span
                     className="msg-redacted-note"
-                    data-testid="assistant-redacted-msg"
+                    data-testid={isRedacted ? 'assistant-redacted-msg' : 'assistant-held-msg'}
                   >
-                    {t.assistant.redactedMessage}
+                    {isRedacted ? t.assistant.redactedMessage : t.assistant.visibilityHeldMessage}
                   </span>
                 ) : (
                   <SafeMessageContent
@@ -293,7 +295,7 @@ export function AssistantPanel({
                   />
                 )}
               </div>
-              {!isRedacted && msg.role === 'assistant' && msg.items && msg.items.length > 0 && (
+              {!isHidden && msg.role === 'assistant' && msg.items && msg.items.length > 0 && (
                 <div className="msg-inline-cards" data-testid="assistant-inline-cards">
                   {msg.items.slice(0, 3).map((recItem) => {
                     const isRecAnime = recItem.item_key.startsWith('anime:');

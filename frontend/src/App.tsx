@@ -89,6 +89,8 @@ interface AppProps {
   showDevTools?: boolean;
   /** Override Recommendation Lab visibility (defaults to VITE_ENABLE_RECOMMENDATION_LAB === 'true'). */
   enableRecommendationLab?: boolean;
+  /** Draft opt-in local experimental flag for POST /api/v2/chat/visibility (defaults to false). */
+  enableChatVisibilityCheck?: boolean;
   /** Optional frontend presentation metadata provider. Defaults to synthetic fixtures in mock mode ONLY. */
   metadataProvider?: MetadataProvider | null;
   /** Optional loading indicator for future asynchronous metadata integration. */
@@ -217,6 +219,7 @@ export function App({
   client = defaultPrismClient,
   showDevTools,
   enableRecommendationLab,
+  enableChatVisibilityCheck,
   metadataProvider,
   metadataLoading = false,
 }: AppProps) {
@@ -225,6 +228,9 @@ export function App({
   const devToolsEnabled = showDevTools ?? client.mode === 'mock';
   const labEnabled =
     enableRecommendationLab ?? import.meta.env.VITE_ENABLE_RECOMMENDATION_LAB === 'true';
+  const chatVisibilityEnabled =
+    enableChatVisibilityCheck ??
+    import.meta.env.VITE_ENABLE_CHAT_VISIBILITY_CHECK === 'true';
   // Never fabricate metadata on real HTTP mode unless caller explicitly supplies a provider.
   const effectiveMetadataProvider: MetadataProvider | null =
     metadataProvider !== undefined
@@ -272,6 +278,8 @@ export function App({
   const [messages, setMessages] = useState<ChatTranscriptEntry[]>(() => [
     createWelcomeMessage(),
   ]);
+  const messagesRef = useRef<ChatTranscriptEntry[]>(messages);
+  messagesRef.current = messages;
   const [serverFeedback, setServerFeedback] = useState<ServerFeedbackState | null>(null);
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackRecord[]>([]);
   const [toast, setToast] = useState<{ text: NoticeText; eventId?: string } | null>(null);
@@ -335,6 +343,10 @@ export function App({
   detailOpenedFromSearchRef.current = detailOpenedFromSearch;
   const withdrawnKeysRef = useRef<Set<string>>(new Set());
   const emptiedSnapshotsRef = useRef<Set<string>>(new Set());
+  const visibilityAbortRef = useRef<AbortController | null>(null);
+  const visibilitySeqRef = useRef<number>(0);
+  const visibilityEpochRef = useRef<number>(0);
+  const visibilityUnsupportedRef = useRef<boolean>(false);
   const lastRecommendLimitRef = useRef<number | null>(null);
   const legacyDisplayRefreshRef = useRef<string | null>(null);
   const prevLocaleRef = useRef<'zh-CN' | 'en'>(locale);
@@ -515,6 +527,7 @@ export function App({
       }
       explanationAbortRef.current?.abort();
       proseAbortRef.current?.abort();
+      visibilityAbortRef.current?.abort();
     };
   }, []);
 
@@ -523,6 +536,122 @@ export function App({
       setFaultMode(client.getMockFault());
     }
   }, [client]);
+
+  const scheduleChatVisibilityCheck = useCallback(() => {
+    if (!chatVisibilityEnabled || visibilityUnsupportedRef.current) return;
+
+    const uniqueIds = Array.from(
+      new Set(
+        messagesRef.current
+          .filter(
+            (msg) =>
+              msg.role === 'assistant' &&
+              msg.id !== 'welcome' &&
+              !msg.redacted &&
+              typeof msg.request_id === 'string' &&
+              msg.request_id.trim().length > 0,
+          )
+          .map((msg) => (msg.request_id as string).trim()),
+      ),
+    );
+    if (uniqueIds.length === 0) return;
+
+    // Abort any older in-flight check so out-of-order responses never override newer state.
+    visibilityAbortRef.current?.abort();
+    const controller = new AbortController();
+    visibilityAbortRef.current = controller;
+    const mySeq = (visibilitySeqRef.current += 1);
+    const myEpoch = visibilityEpochRef.current;
+
+    const chunks: string[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += 50) {
+      chunks.push(uniqueIds.slice(i, i + 50));
+    }
+
+    const isStale = () =>
+      controller.signal.aborted ||
+      visibilitySeqRef.current !== mySeq ||
+      visibilityEpochRef.current !== myEpoch;
+
+    void (async () => {
+      for (const batchIds of chunks) {
+        if (isStale()) return;
+        const batchSet = new Set(batchIds);
+        try {
+          const res = await client.checkChatVisibility(batchIds, {
+            signal: controller.signal,
+          });
+          if (isStale()) return;
+          const visibleSet = new Set(res.visible_request_ids);
+
+          setMessages((prevMsgs) => {
+            let changed = false;
+            const nextMsgs = prevMsgs.map((msg) => {
+              if (
+                msg.role !== 'assistant' ||
+                msg.id === 'welcome' ||
+                msg.redacted ||
+                !msg.request_id ||
+                !batchSet.has(msg.request_id)
+              ) {
+                return msg;
+              }
+              if (!visibleSet.has(msg.request_id)) {
+                changed = true;
+                return {
+                  ...msg,
+                  text: '',
+                  items: undefined,
+                  referenced_item_keys: undefined,
+                  catalog_search: null,
+                  listChanged: false,
+                  redacted: true,
+                  visibilityHeld: false,
+                };
+              }
+              if (msg.visibilityHeld) {
+                changed = true;
+                return { ...msg, visibilityHeld: false };
+              }
+              return msg;
+            });
+            if (changed) messagesRef.current = nextMsgs;
+            return changed ? nextMsgs : prevMsgs;
+          });
+        } catch (err) {
+          if (isStale() || (err instanceof Error && err.name === 'AbortError')) return;
+          if (
+            err instanceof PrismApiError &&
+            (err.status === 404 || err.status === 405 || err.status === 501)
+          ) {
+            // Legacy backend without the draft endpoint: disable gracefully without wiping messages.
+            visibilityUnsupportedRef.current = true;
+            return;
+          }
+          // Transient 503 / network error: hold ONLY this batch hidden until a later retry succeeds.
+          setMessages((prevMsgs) => {
+            let changed = false;
+            const nextMsgs = prevMsgs.map((msg) => {
+              if (
+                msg.role !== 'assistant' ||
+                msg.id === 'welcome' ||
+                msg.redacted ||
+                !msg.request_id ||
+                !batchSet.has(msg.request_id) ||
+                msg.visibilityHeld
+              ) {
+                return msg;
+              }
+              changed = true;
+              return { ...msg, visibilityHeld: true };
+            });
+            if (changed) messagesRef.current = nextMsgs;
+            return changed ? nextMsgs : prevMsgs;
+          });
+        }
+      }
+    })();
+  }, [chatVisibilityEnabled, client]);
 
   const applySessionState = useCallback((next: SessionState) => {
     const prev = sessionRef.current;
@@ -745,7 +874,11 @@ export function App({
       setDetailFocusSection(null);
       setDetailOpenedFromSearch(false);
     }
-  }, []);
+
+    // Opt-in draft read-only batch check for visible historical assistant replies.
+    // Runs non-blocking after every new session state (same snapshot, same version, no feedback).
+    scheduleChatVisibilityCheck();
+  }, [scheduleChatVisibilityCheck]);
 
   const recordFeedbackEvent = useCallback((record: FeedbackRecord) => {
     setFeedbackHistory((prev) => {
@@ -1135,25 +1268,30 @@ export function App({
               )
             : true);
 
-        setMessages((prev) => [
-          ...prev.map((m) => (m.retryRequest ? { ...m, retryRequest: undefined } : m)),
-          {
-            id: createId(),
-            role: 'assistant',
-            text: data.reply,
-            timestamp: formatTime(),
-            domain: data.filters.domain,
-            snapshot_id: data.snapshot_id,
-            state_version: data.state_version,
-            event_id: data.event_id,
-            wasUndoable: isUndoableChatEvent,
-            listChanged,
-            items: listChanged && data.items.length > 0 ? data.items : undefined,
-            referenced_item_keys:
-              data.items.length > 0 ? data.items.map((it) => it.item_key) : undefined,
-            catalog_search: data.catalog_search ?? null,
-          },
-        ]);
+        setMessages((prev) => {
+          const nextMsgs: ChatTranscriptEntry[] = [
+            ...prev.map((m) => (m.retryRequest ? { ...m, retryRequest: undefined } : m)),
+            {
+              id: createId(),
+              role: 'assistant',
+              text: data.reply,
+              timestamp: formatTime(),
+              domain: data.filters.domain,
+              request_id: payload.request_id,
+              snapshot_id: data.snapshot_id,
+              state_version: data.state_version,
+              event_id: data.event_id,
+              wasUndoable: isUndoableChatEvent,
+              listChanged,
+              items: listChanged && data.items.length > 0 ? data.items : undefined,
+              referenced_item_keys:
+                data.items.length > 0 ? data.items.map((it) => it.item_key) : undefined,
+              catalog_search: data.catalog_search ?? null,
+            },
+          ];
+          messagesRef.current = nextMsgs;
+          return nextMsgs;
+        });
 
         // Only toast on actual server-confirmed feedback events (never on clarifications/no-ops).
         if (data.event_id) {
@@ -2090,6 +2228,10 @@ export function App({
     observedItemsRef.current = {};
     withdrawnKeysRef.current = new Set();
     emptiedSnapshotsRef.current = new Set();
+    visibilityAbortRef.current?.abort();
+    visibilitySeqRef.current += 1;
+    visibilityEpochRef.current += 1;
+    visibilityUnsupportedRef.current = false;
     setWithdrawnKeys([]);
     onboardingQueueEpochRef.current += 1;
     onboardingQueueAbortedEpochRef.current = -1;

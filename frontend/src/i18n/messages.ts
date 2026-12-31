@@ -309,6 +309,7 @@ export interface UiDictionary {
     sendAria: string;
     welcome: string;
     redactedMessage: string;
+    visibilityHeldMessage: string;
     starters: Record<Domain, string[]>;
     followups: Record<Domain, string[]>;
   };
@@ -641,6 +642,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       sendAria: '发送消息',
       welcome: 'Hi！想看什么题材、集数或片长？可以直接说，比如“今天有点累”或“90 分钟以内的喜剧”。',
       redactedMessage: '该条回复引用的作品当前已停用，内容已隐藏。',
+      visibilityHeldMessage: '该条回复暂时无法核验展示状态，已暂隐。',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
@@ -988,6 +990,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       sendAria: 'Send message',
       welcome: 'Hi! Tell me a mood, genre, episode count, or runtime limit — like “something light under 90 min”.',
       redactedMessage: 'Content from this reply is hidden because a referenced title is currently unavailable.',
+      visibilityHeldMessage: 'This reply is temporarily hidden while availability is verified.',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],

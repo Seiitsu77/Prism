@@ -272,12 +272,23 @@ export interface FlowStep {
   response: SessionState | ChatResponse | FeedbackResponse;
 }
 
+/** Draft local-only read-only batch check for assistant reply visibility (not in public contract). */
+export interface ChatVisibilityRequest {
+  request_ids: string[];
+}
+
+export interface ChatVisibilityResponse {
+  visible_request_ids: string[];
+}
+
 export interface ChatTranscriptEntry {
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
   timestamp: string;
   domain: Domain;
+  /** Original chat request_id (distinct from event_id, snapshot_id, and UI id). */
+  request_id?: string;
   snapshot_id?: string | null;
   state_version?: number;
   event_id?: string;
@@ -289,8 +300,10 @@ export interface ChatTranscriptEntry {
   items?: Item[];
   /** UI-only: structured item keys from server `data.items` (never parsed from reply text) */
   referenced_item_keys?: string[];
-  /** UI-only: true when redacted because a referenced snapshot or item was withdrawn */
+  /** UI-only: true when confirmed withdrawn/redacted (text permanently erased in memory) */
   redacted?: boolean;
+  /** UI-only: true when temporarily hidden because /chat/visibility failed transiently */
+  visibilityHeld?: boolean;
   /** UI-only: backend-directed catalog search metadata attached to this assistant turn */
   catalog_search?: CatalogLookup | null;
   /** UI-only flag for retryable failed user messages */

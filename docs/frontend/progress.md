@@ -919,3 +919,33 @@
 - **剩余风险与未测项**：
   - 本轮仅使用合成数据与 Vitest HTTP 桩验证；**真实 HTTP 构建 + 临时 PostgreSQL 的完整联调由集成负责人复验**。
   - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署、不建分支或 PR**）。
+
+
+## 31. Phase 6A R4 完成：可选试验性 `POST /api/v2/chat/visibility` 跨列表回复核验
+
+- **开发分支与基线**：`feature/frontend`（基线 `9e8c8f9`，远端 `origin/feature/frontend` `9e8c8f9`；集成上下文：`main a4171cb` + 后端 `ac762df` + 推荐 `053d94e` + 前端 `9e8c8f9`；未修改 `contracts/`、后端、推荐、共享脚本或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **启用方法（默认关闭，不依赖草案接口）**：
+  - 环境变量：`VITE_ENABLE_CHAT_VISIBILITY_CHECK=true`（默认 `false`）
+  - 或组件属性：`<App enableChatVisibilityCheck />`（供隔离测试与本地联调使用）
+  - 关闭时对 `POST /api/v2/chat/visibility` 发起 **`0` 次请求**，完整保留 R3 既有防护。
+- **核心改动**（[contract.ts](../../frontend/src/types/contract.ts)、[client.ts](../../frontend/src/api/client.ts)、[messages.ts](../../frontend/src/i18n/messages.ts)、[AssistantPanel.tsx](../../frontend/src/components/AssistantPanel.tsx)、[App.tsx](../../frontend/src/App.tsx)）：
+  - `ChatTranscriptEntry` 保留原聊天请求 `request_id`（与 `event_id`、`snapshot_id`、UI 随机 `id` 严格区分；重试沿用同一 `request_id`），并新增纯内存临时状态 `visibilityHeld?: boolean`。
+  - `PrismApiClient.checkChatVisibility` 严格按草案发起 `POST /api/v2/chat/visibility`（`{ request_ids }`，1–50 个唯一值，`cache: 'no-store'`；mock 模式直接返回全量输入）。
+  - 每次 `applySessionState` 后（含同快照、同版本、无反馈场景）以非阻塞、无定时轮询的方式批量核验尚可见且未撤下的历史助手回复；超过 50 条按每批 ≤ 50 切分，仅对本批 ID 应用结果。
+  - **并发与故障边界**：
+    - 新一轮核验中止旧在途请求并递增 `visibilitySeqRef`（配合会话重置递增 `visibilityEpochRef`），丢弃乱序迟到响应。
+    - 核验响应省略某 `request_id` → 永久清空 `text` / `items` / `referenced_item_keys` / `catalog_search` 并置 `redacted: true`（迟到响应绝不复活）。
+    - 核验通过 → 仅清除该条的临时 `visibilityHeld`，**绝不恢复已撤下的旧卡或旧详情**。
+    - 临时 `503` / 网络失败 → 仅把该批标记 `visibilityHeld: true` 在 UI 中渲染中性暂隐占位（不永久删除，后续刷新重试可恢复或确认撤下），不影响用户原话、无关对话与有效撤销。
+    - 旧后端返回 `404`/`405`/`501` → 自动关闭本会话后续核验调用，不清空既有消息。
+    - 聊天内容与核验状态绝不写入 `localStorage` / `sessionStorage`。
+- **验证结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - 全量 Vitest（`task-1269`）：27/28 个测试文件 / **159/160 通过**（唯一失败为新增测试中 `'Reply #1'` 子串误匹配 `'Reply #10'`，修正为 `/Reply #1(?!\d)/` 后单独复跑通过）。
+  - `npm --prefix frontend test -- src/test/phase6aR4ChatVisibility.test.tsx`（`task-1275`）：**4/4 通过**（`16.04s`，覆盖默认关闭 `0` 请求、R4 跨列表撤下 A 含点赞/无点赞 × EN/ZH × 桌面/窄屏、用户原话/B/撤销保留、`cache: 'no-store'`、零持久化、`503` 暂隐→重试恢复、`404` 旧服务降级、客户端乱序与 50 条上限、52 轮 `50 + 1` 分批核验）。
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-BcS8nDke.js` `483.55 kB`、`RecommendationLab-DMsbifZ-.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-CDvIesHh.js` `483.55 kB`、`RecommendationLab-qBPKx_7c.js` `582.36 kB`）
+- **限制与说明**：
+  - `POST /api/v2/chat/visibility` 仍为**本地技术草案**，尚未进入公共契约 `contracts/` 或默认生产服务；本轮全部基于合成数据与 Vitest HTTP 桩验证，未联网、未连真实数据库。
+  - 若需端到端复验，待后端分支在本地启用对应试验端点后由集成负责人统一联调。
+  - 本轮仅本地提交至 `feature/frontend`（**不建分支、不推送、不合并、不部署**）。
