@@ -4,6 +4,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 
 from backend.domains.media import clean
 
@@ -41,7 +42,8 @@ class SyntheticRecord:
     minutes: int | None = None
     edition: str | None = None
     bundle: tuple[str, ...] = ()
-    body: str = field(default="", repr=False)
+    # Equality compares headers only. Text is checked separately after permission.
+    body: str = field(default="", repr=False, compare=False)
     confirmed: bool = False
     spoiler: bool = False
     attribution: str | None = None
@@ -59,14 +61,36 @@ class SyntheticRecord:
         return self.source, self.upstream, self.revision
 
 
-def fixture():
+def _manifest():
+    """Reviewed synthetic originals and maximum purposes, independent of incoming deliveries."""
     first = SyntheticRecord(1, "synth-community", 101, key="F1", verified=True, year=2001,
                             body="前半段很慢，但伏笔回收真过瘾")
+    third = SyntheticRecord(8, "synth-third-party", 109, key="F5", verified=True, year=2023)
     personal = SyntheticRecord(9, "synth-self", 102, key="F2", verified=True, year=2019,
                                body="喜欢伏笔回收，但今晚不想看慢热的", confirmed=True)
     plot = SyntheticRecord(10, "synth-plot", 103, key="F1", verified=True, year=2001,
                            body="最后一卷录音来自未来的灯塔", spoiler=True,
                            attribution="虚构资料馆 · 潮汐档案 · v1")
+    reviewed = (
+        (first, ("aggregate",)),
+        (third, ()),  # Identity only. No text access, including during duplicate checks.
+        (personal, ("session_preference", "tonight_constraint")),
+        (plot, ("attributed_display",)),
+        (replace(personal, delivery=19, upstream=519, body="今晚不想看慢热的"), ()),
+        # Independently cleared test reviews outside the original ten deliveries.
+        (replace(first, delivery=15, upstream=515), ("aggregate",)),
+        (replace(first, delivery=16, upstream=516, body=first.body + "！"), ("aggregate",)),
+    )
+    return MappingProxyType({record.record_id: (record, purposes) for record, purposes in reviewed})
+
+
+_REVIEWED = _manifest()
+
+
+def fixture():
+    first, third, personal, plot = (replace(_REVIEWED[key][0]) for key in (
+        ("synth-community", 101, 1), ("synth-third-party", 109, 1),
+        ("synth-self", 102, 1), ("synth-plot", 103, 1)))
     records = (
         first, replace(first, delivery=2),
         SyntheticRecord(3, "synth-community", 104, title="Tide Archive"),
@@ -74,11 +98,11 @@ def fixture():
         SyntheticRecord(5, "synth-community", 106, key="F1", verified=True, year=2019),
         SyntheticRecord(6, "synth-product", 107, bundle=("F1", "F2"), body="盒子坏了"),
         SyntheticRecord(7, "synth-community", 108, title="North Pier Almanac", year=1980),
-        SyntheticRecord(8, "synth-third-party", 109, key="F5", verified=True, year=2023),
-        personal, plot,
+        third, personal, plot,
     )
     # Only explicit local fixture grants. Replaying with an empty ledger grants nothing.
-    grants = {first.record_id: "aggregate", personal.record_id: "session", plot.record_id: "attributed_display"}
+    grants = {first.record_id: "aggregate", plot.record_id: "attributed_display",
+              personal.record_id: frozenset({"session_preference", "tonight_constraint"})}
     return records, grants
 
 
@@ -112,32 +136,77 @@ def identify(row):
     return "unmatched", "no_candidate", [], None
 
 
-def permitted(row, grant):
-    """Only called for a verified work. No raw text or preference values leave the simulation."""
-    if row.source == "synth-community" and grant == "aggregate" and clean(row.body):
+def _approved_uses(key, grant):
+    """The caller supplies current consent, which can only narrow the trusted review."""
+    if key not in _REVIEWED:
+        return []
+    choices = frozenset({grant}) if type(grant) is str else grant
+    approved, maximum = _REVIEWED[key]
+    if type(choices) is not frozenset or not choices.issubset(maximum):
+        return []
+    if choices == {"aggregate"}:
         return ["community_experience"]
-    if row.source == "synth-self" and grant == "session" and row.confirmed:
-        uses = []
-        clauses = {clean(part).removeprefix("但") for part in row.body.split("，")}
-        if "喜欢伏笔回收" in clauses:
-            uses.append("session_preference")
-        if "今晚不想看慢热的" in clauses:
-            uses.append("tonight_constraint")
-        return uses
-    if row.source == "synth-plot" and grant == "attributed_display":
-        expected = f"虚构资料馆 · {FILMS[row.key].titles[1]} · v{row.revision}"
-        if row.attribution == expected and clean(row.body):
-            return ["work_fact"]
-    return []
+    if choices == {"attributed_display"}:
+        return ["work_fact"]
+    return [use for use in maximum if use in choices] if approved.confirmed else []
 
 
-def audit(records, grants):
-    """Group before matching so a conflicting delivery invalidates the entire record key."""
-    groups = defaultdict(list)
-    for row in records:
-        if type(row) is not SyntheticRecord:
-            raise ValueError("synthetic fixtures only")
-        groups[row.record_id].append(row)
+def permitted(row, grant):
+    """Compare exact approved content only after checking permission. None denotes a conflict."""
+    selected = _approved_uses(row.record_id, grant)
+    if not selected:
+        return []
+    approved = _REVIEWED[row.record_id][0]
+    if row != approved or row.body != approved.body:
+        return None
+    return selected
+
+
+class AuditState:
+    """One synthetic replay stream. Retain metadata and conflict decisions, never review bodies."""
+
+    def __init__(self):
+        self.groups = defaultdict(list)
+        self.conflicts = set()
+        self.checked = set()
+
+    def receive(self, records, grants):
+        for row in records:
+            if type(row) is not SyntheticRecord:
+                raise ValueError("synthetic fixtures only")
+            key = row.record_id
+            # Supplying body explicitly prevents dataclasses.replace from reading it.
+            header = replace(row, body="")
+            group = self.groups[key]
+            if group and group[0] != header:
+                self.conflicts.add(key)
+            group.append(header)
+            if key in self.conflicts or identify(header)[3] is None:
+                continue
+            if key in _REVIEWED and header != _REVIEWED[key][0]:
+                self.conflicts.add(key)
+                continue
+            actions = permitted(row, grants.get(key))
+            if actions is None:
+                self.conflicts.add(key)
+            elif actions:
+                self.checked.add(key)
+
+    def uses(self, key, grants):
+        if key not in self.checked or key in self.conflicts:
+            return []
+        selected = _approved_uses(key, grants.get(key))
+        if not selected:
+            self.checked.discard(key)
+        return selected
+
+
+def audit(records, grants, *, state=None):
+    """Rebuild all counts from the stream on every call, including empty revocation batches."""
+    if state is None:
+        state = AuditState()
+    state.receive(records, grants)
+    groups = state.groups
     cases = []
     statuses, uses = Counter(), Counter()
     matched, community = set(), Counter()
@@ -146,7 +215,7 @@ def audit(records, grants):
         batch = sorted(groups[key], key=lambda r: r.delivery)
         primary = batch[0]
         entry = {"case": f"R{primary.delivery}", "candidates": [], "work": None, "uses": []}
-        if any(row != primary for row in batch):
+        if key in state.conflicts:
             for row in batch:
                 cases.append({**entry, "case": f"R{row.delivery}", "status": "quarantined",
                               "reason": "record_key_conflict"})
@@ -157,8 +226,10 @@ def audit(records, grants):
             status, reason, candidates, work = "revision_review", "multiple_revisions", [], None
         else:
             status, reason, candidates, work = identify(primary)
+            if work and key not in _REVIEWED:
+                status, reason, work = "unmatched", "unreviewed_key", None
         statuses[status] += 1
-        actions = permitted(primary, grants.get(key)) if work else []
+        actions = state.uses(key, grants) if work else []
         entry.update(status=status, reason=reason, candidates=candidates, work=work, uses=actions)
         if work:
             matched.add(work)

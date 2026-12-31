@@ -1,3 +1,89 @@
+# Phase 6A R1 · 合成授权与跨批复验
+
+**重放**　`python -B -S -m ml.phase6a_audit`。仅改审计工具、[专项测试](../../tests/ml/test_phase6a_audit.py)和本模块文档。[跨批示例与 C1–C5 判定](phase6a-sources.md#r1-复验与分批重放)。
+
+- 复验起点本地和远端 feature/recommendation 同为 `929759fcd3cb82f874c8fb0bdadda211a7716df0`。远端 main a4171cb、后端 b3a061a、前端 0502c8b。下方 git log 命令定位本轮本地提交，远端未推送。原有 6 个本地改动文件未随本轮提交。
+- 原 10 项专项通过。先加回归，15 项中报告 7 个失败与 1 个错误（含子测试）。复现改正文或作品仍聚合、第二条短评复用授权、改作品及署名组合或仅改剧透、正文仍展示、去重访问无权正文，尚无跨批接口。首次修正后 3 项失败，分别为自动比较仍访问空正文、旧测试期望改写短评继承同意、同一审核键复用给不同文本。修正元数据比较边界，将选择移到独立授权表，给独立样本分别配置审核依据，补跨批撤销与多版本测试。
+- 最终标准库专项 17 项通过，pytest 专项 17 项与 17 个子测试通过。**隔离暂存版完整 tests/ml 通过 280 项及 1,718 个子测试**。当前工作区完整回归通过 288 项及 1,718 个子测试。多出的 8 项包含未跟踪 test_anime_snapshot.py 的 7 项和本地 test_anime_pilot.py 新增的 1 项。两套均无跳过，不累加。scope、工作区及暂存区空白检查通过。Git 有换行转换提示。
+- 内置 R1–R10 与 929759f 输出逐字节一致，网络与文件写入拦截下亦相同。10 行、9 键、4 身份命中、身份覆盖 3/5、社区覆盖 1/5，R8 仅核身份。独立反例均不入分母。C1 整键持续隔离，C2 旧许可不随改写转移，C3 同一会话逐记录逐项确认及撤销，C4 防止错片、署名替换及剧透展开，C5 同文独立依据计两条评论，不推断人数。
+- Windows 11 AMD64（10.0.26300），Python 3.13.15，pytest 9.2.0。审计只用标准库，完整回归复用本地 ML 依赖及既有临时合成夹具。未接真实数据、真实模型、数据库、权限服务或线上排序。无新公共契约请求。未做跨分支集成、真实效果与 Linux 性能验收。可信清单及内存状态仅限本地模拟。
+
+仓库根 PowerShell，专项命令在修改前、回归复现时及修复后重复执行。
+
+```powershell
+git status -sb
+git branch --show-current
+git log -1 --format="%H %s"
+git ls-remote --heads origin refs/heads/main refs/heads/feature/recommendation refs/heads/feature/agent-backend refs/heads/feature/frontend
+git fetch origin --no-write-fetch-head --no-tags --refmap= refs/heads/feature/recommendation refs/heads/main
+python -B -S -m unittest tests.ml.test_phase6a_audit -q
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$env:OMP_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+& $py -B -m pytest -q -p no:cacheprovider tests/ml/test_phase6a_audit.py
+& $py -B -c "import sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git diff --cached --name-only
+git log -1 --format=%H --grep="Bind synthetic review permissions"
+```
+
+在上方环境中从暂存区独立复验全部模块测试，临时目录只含跟踪的源码、配置和合成测试依赖。
+
+```powershell
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git","ls-files","-z","--","backend/*.py","ml/*.py","ml/*.json","app/*.py",
+                      "tests/ml/*.py","tests/ml/fixtures/cases.jsonl","contracts/flow.json",
+                      "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase6a-r1-") as folder:
+    root = Path(folder).resolve()
+    run(["git","checkout-index","--prefix=" + root.as_posix() + "/","-z","--stdin"],input=paths,check=True)
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    cmd = [sys.executable,"-B","-S","-m","ml.phase6a_audit"]
+    assert check_output(cmd,cwd=root) == check_output(cmd)
+    site = Path("ml/.venv/Lib/site-packages").resolve()
+    code = "import sys, pytest; sys.path.append(sys.argv[1]); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs']))"
+    run([sys.executable,"-B","-c",code,str(site)],cwd=root,check=True)
+'@ | & $py -B -S -
+```
+
+命令行副作用和输出复验
+
+```powershell
+@'
+from subprocess import check_output
+import json,sys
+cmd = [sys.executable, "-B", "-S"]
+base = check_output(["git","show","929759f:ml/phase6a_audit.py"])
+old = check_output(cmd + ["-"], input=base)
+run = cmd + ["-m","ml.phase6a_audit"]
+first = check_output(run)
+assert first == check_output(run) == old
+guard = """
+import sys,os,runpy
+def audit(event, args):
+    if event.startswith("socket.") or event in ("os.mkdir","os.remove","os.rename","os.system","subprocess.Popen"):
+        raise RuntimeError(event)
+    if event == "open" and args[2] & (os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+        raise RuntimeError("file write")
+sys.addaudithook(audit)
+runpy.run_module("ml.phase6a_audit",run_name="__main__",alter_sys=True)
+"""
+assert check_output(cmd + ["-c", guard]) == first
+print(json.loads(first)["summary"])
+'@ | python -B -S -
+```
+
 # Phase 6A · 评论来源与作品匹配
 
 **重放入口**　`python -B -S -m ml.phase6a_audit`。仅在仓库根运行内置 prism-6a-synth-v1，标准库输出无正文、无个人标识的 JSON。见[来源清单、案例和待批协议](phase6a-sources.md)、[实现](../../ml/phase6a_audit.py)及[回归](../../tests/ml/test_phase6a_audit.py)。

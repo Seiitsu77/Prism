@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from ml import phase6a_audit as module
 from ml.phase6a_audit import SNAPSHOT, SyntheticRecord, audit, fixture
 
 
@@ -79,13 +80,22 @@ class ReviewAuditTests(unittest.TestCase):
         self.assertEqual(repeated["summary"], {**self.report["summary"], "raw": 20, "duplicates": 11})
         self.assertEqual(audit([], {})["summary"]["identity_coverage"], dict(films=0, denominator=5))
 
-    def test_similar_independent_reviews_do_not_merge(self):
+    def test_c5_similar_independent_reviews_do_not_merge(self):
         first = self.rows[0]
-        for text in (first.body, first.body + "！"):
-            other = replace(first, delivery=15, upstream=515, body=text)
-            report = audit([first, other], {**self.grants, other.record_id: "aggregate"})
+        for number, text in ((515, first.body), (516, first.body + "！")):
+            other = replace(first, delivery=number - 500, upstream=number, body=text)
+            grants = {**self.grants, other.record_id: "aggregate"}
+            report = audit([first, other], grants)
             self.assertEqual(report["summary"]["community_per_film"]["F1"], 2)
             self.assertEqual(report["summary"]["community_coverage"]["films"], 1)
+            state = module.AuditState()
+            audit([other], grants, state=state)
+            self.assertEqual(audit([first], grants, state=state), report)
+            repeated = audit([first, other], grants, state=state)
+            self.assertEqual(repeated["summary"]["uses"]["community_experience"], 2)
+            self.assertNotIn("author", json.dumps(repeated))
+        unreviewed = replace(first, upstream=517)
+        self.assertFalse(audit([unreviewed], {unreviewed.record_id: "aggregate"})["cases"][0]["uses"])
         other_source = replace(first, source="synth-third-party", delivery=16)
         self.assertEqual(audit([first, other_source], self.grants)["summary"]["unique_keys"], 2)
 
@@ -121,14 +131,13 @@ class ReviewAuditTests(unittest.TestCase):
         same_year = replace(self.rows[3], minutes=92)
         self.assertEqual(audit([same_year], {})["cases"][0]["candidates"], ["F3", "F4"])
 
-    def test_confirmation_and_session_scope(self):
+    def test_edited_session_text_requires_fresh_review(self):
         personal = self.rows[8]
-        for changes, expected in (
-            (dict(confirmed=False), []), (dict(body="不喜欢伏笔回收"), []),
-            (dict(body="喜欢伏笔回收"), ["session_preference"]),
-            (dict(body="今晚不想看慢热的"), ["tonight_constraint"]),
+        for changes in (
+            dict(confirmed=False), dict(body="不喜欢伏笔回收"),
+            dict(body="喜欢伏笔回收"), dict(body="今晚不想看慢热的"),
         ):
-            self.assertEqual(audit([replace(personal, **changes)], self.grants)["cases"][0]["uses"], expected)
+            self.assertEqual(audit([replace(personal, **changes)], self.grants)["cases"][0]["uses"], [])
 
     def test_no_raw_data_in_output_or_external_source_input(self):
         report = json.dumps(self.report, ensure_ascii=False)
@@ -145,3 +154,94 @@ class ReviewAuditTests(unittest.TestCase):
             SyntheticRecord(11, "external", 1)
         with self.assertRaises(ValueError):
             replace(self.rows[0], verified="yes")
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.rows, self.grants = fixture()
+        self.first, self.personal, self.plot = self.rows[0], self.rows[8], self.rows[9]
+
+    def test_c1_cross_batch_conflict_cannot_be_replayed_away(self):
+        altered = replace(self.rows[1], body="虚构改写")
+        for left, right in ((self.first, altered), (altered, self.first)):
+            state = module.AuditState()
+            audit([left], self.grants, state=state)
+            for batch in ([right], [self.first], [right, left], []):
+                result = audit(batch, self.grants, state=state)
+                self.assertEqual(result["summary"]["statuses"], {"quarantined": 1})
+                self.assertTrue(all(not c["uses"] and not c["work"] for c in result["cases"]))
+                self.assertEqual(result["summary"]["community_per_film"]["F1"], 0)
+
+    def test_c2_single_changed_payload_cannot_inherit_grant(self):
+        for changes in (dict(key="F5", year=2023), dict(body="虚构改写")):
+            with self.subTest(fields=tuple(changes)):
+                report = audit([replace(self.first, **changes)], self.grants)
+                self.assertEqual(report["summary"]["uses"]["community_experience"], 0)
+                self.assertFalse(report["cases"][0]["work"])
+
+    def test_c3_approval_is_per_record_and_per_choice(self):
+        another = replace(self.personal, delivery=19, upstream=519, body="今晚不想看慢热的")
+        copied = {**self.grants, another.record_id: self.grants[self.personal.record_id]}
+        self.assertEqual(audit([another], copied)["cases"][0]["uses"], [])
+        for selected in (["session_preference"], ["tonight_constraint"],
+                         ["session_preference", "tonight_constraint"], []):
+            with self.subTest(selected=selected):
+                grants = {**self.grants, self.personal.record_id: frozenset(selected)}
+                rows = audit([self.personal, another], grants)["cases"]
+                self.assertEqual([r["uses"] for r in rows], [selected, []])
+        self.assertEqual(audit([self.personal], {})["cases"][0]["uses"], [])
+
+    def test_c3_update_then_revoke_within_one_stream(self):
+        state = module.AuditState()
+        new = replace(self.personal, delivery=19, upstream=519, body="今晚不想看慢热的")
+        initial = audit([self.personal], self.grants, state=state)
+        self.assertEqual(len(initial["cases"][0]["uses"]), 2)
+        single = {self.personal.record_id: frozenset({"session_preference"})}
+        updated = audit([new], single, state=state)
+        self.assertEqual([c["uses"] for c in updated["cases"]], [["session_preference"], []])
+        self.assertEqual(updated["summary"]["uses"]["tonight_constraint"], 0)
+        self.assertEqual(audit([], {}, state=state)["summary"]["uses"]["session_preference"], 0)
+        self.assertFalse(any(audit([], self.grants, state=state)["summary"]["uses"].values()))
+        self.assertFalse(audit([self.personal], {self.personal.record_id: "session"})["cases"][0]["uses"])
+
+    def test_c4_display_is_bound_to_attribution_work_and_spoiler(self):
+        for changes in (dict(key="F5", year=2023, attribution="虚构资料馆 · 纸上轨道 · v1"),
+                        dict(attribution="另一个署名"), dict(spoiler=False), dict(body="虚构改写")):
+            with self.subTest(fields=tuple(changes)):
+                case = audit([replace(self.plot, **changes)], self.grants)["cases"][0]
+                self.assertNotIn("display", case)
+                self.assertEqual(case["uses"], [])
+                state = module.AuditState()
+                audit([self.plot], self.grants, state=state)
+                audit([replace(self.plot, **changes)], self.grants, state=state)
+                result = audit([self.plot], self.grants, state=state)
+                self.assertFalse(any("display" in r for r in result["cases"]))
+
+    def test_unordered_revisions_stay_blocked_across_batches(self):
+        other = replace(self.first, delivery=21, revision=2)
+        grants = {**self.grants, other.record_id: "aggregate"}
+        for left, right in ((self.first, other), (other, self.first)):
+            state = module.AuditState()
+            audit([left], grants, state=state)
+            result = audit([right], grants, state=state)
+            self.assertEqual(result, audit([left, right], grants))
+            self.assertEqual(result["summary"]["statuses"], {"revision_review": 2})
+            self.assertEqual(result["summary"]["uses"]["community_experience"], 0)
+
+    def test_unlicensed_third_party_body_is_never_accessed(self):
+        third = self.rows[7]
+        rows = [third, replace(third, delivery=18, body="未许可的合成正文")]
+        get = SyntheticRecord.__getattribute__
+
+        def guard(record, name):
+            if name == "body" and record.source == "synth-third-party":
+                raise AssertionError("third-party body read")
+            return get(record, name)
+
+        with patch.object(SyntheticRecord, "__getattribute__", guard):
+            result = audit(rows, self.grants)
+            self.assertTrue(all(not c["uses"] for c in result["cases"]))
+            state = module.AuditState()
+            for row in rows:
+                audit([row], {third.record_id: "aggregate"}, state=state)
+            self.assertEqual(audit([], {}, state=state), result)
