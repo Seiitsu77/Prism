@@ -1,6 +1,8 @@
 """How far a decision about a source reaches today, and where it does not. docs/agent/phase6a-permissions.md
 
-This puts on record how it is, not how it should be: whoever closes one of these gaps changes the test with it.
+This puts on record how it is, not how it should be: whoever closes one of these gaps changes the test with it. Four of
+them were closed when the product owner decided that nothing goes on being used without a permission: lists, what a
+session was shown, vectors, and facts for a model. Each of those tests says what it used to expect.
 All films and decisions are invented, also where a source has the name of a real one.
 """
 import pytest
@@ -38,29 +40,32 @@ def listed(api, **options):
 
 @pytest.mark.parametrize("end", ["denied", "expired"])
 @pytest.mark.parametrize("use", ["store", "display"])
-def test_lists_ask_about_the_names_and_not_about_the_films(films, browser, use, end):
+def test_lists_ask_about_the_names_and_about_the_films(films, browser, use, end):
+    """Before, the films stayed on every list that was asked for without a language, also after a restart."""
     app = films.boot()
-    assert listed(browser(app), locale="en") and listed(browser(app))
+    assert listed(browser(app), locale="en") == listed(browser(app)) == KEYS
     settle(films, use, allowed=False) if end == "denied" else expire(films, use)
-    assert listed(browser(app), locale="en") == []  # The names of this source are gone at once.
-    assert listed(browser(app)) == KEYS  # The films of the same source are not.
-    assert listed(browser(films.boot())) == KEYS  # Nor after a restart.
+    assert listed(browser(app), locale="en") == listed(browser(app)) == listed(browser(films.boot())) == []
 
 
-def test_what_a_session_has_been_shown_stays_in_it(films, browser):
+def test_what_a_session_has_been_shown_does_not_stay_in_it(films, browser):
+    """Before, the list was the same as ever. test_pg_past_lists.py has the rest of it."""
     api = browser(films.boot())
-    before = api.recommend(MOVIES, locale="en").json()["items"]
+    before = api.recommend(MOVIES, locale="en").json()
     settle(films, "store", "display", allowed=False)
-    assert before and api.http.get("/api/v2/session").json()["items"] == before
+    assert before["items"] and api.http.get("/api/v2/session").json() == {**before, "items": []}
 
 
-def test_searching_by_vectors_does_not_ask(library):
+def test_searching_by_vectors_asks(library):
+    """Before, vectors were found for as long as they were there."""
     record = library.record("m1")
     library.publish(record)
     library.embed((record, [1, 0, 0]))
+    def found():
+        return [match.item.item_key for match in library.retrieval().search(library.space, [1, 0, 0], MOVIES, limit=5).items]
+    assert found() == ["movie:synthetic:m1"]
     settle(library.shop, "embed", allowed=False, source="synthetic")
-    found = library.retrieval().search(library.space, [1, 0, 0], MOVIES, limit=5)
-    assert [match.item.item_key for match in found.items] == ["movie:synthetic:m1"]
+    assert found() == []
 
 
 @pytest.mark.parametrize("use", ["train", "image"])
@@ -88,17 +93,14 @@ def test_leave_for_a_model_and_leave_to_show_know_nothing_of_each_other(films, t
     assert "nobody has decided" in ModelUses(tmp_path / "none.jsonl").problem(SOURCE, "fixture-1", "ollama", "model")
 
 
-def test_the_assistant_gives_facts_to_a_model_without_asking(films, browser, monkeypatch):
-    """Only in the agent mode, which is off, and only on this computer. No model runs here: a stand-in notes what it gets."""
-    def asked(*_):
-        raise AssertionError("somebody asked")
-    monkeypatch.setattr(ModelUses, "__init__", asked)
-    model = Stream(external=False)
+def test_the_assistant_gives_no_facts_to_a_model(films, browser):
+    """Before, a local model got the title, the tags and the length of a film without anybody being asked. Nobody can
+    allow that so far, because the decisions are only about titles. No model runs here: a stand-in notes what it gets."""
+    model = Stream("想看科幻的晚上，放它正合适。", external=False)
     api = browser(films.boot(composer=ModelComposer(model)))
     api.recommend(MOVIES, locale="zh-CN")
-    api.http.post("/api/v2/explanations?include=prose", json={"snapshot_id": api.state["snapshot_id"], "item_key": KEYS[0]})
-    given = model.questions[0]["facts"]["work"]
-    assert given["title"] == "雾港" and set(given) == {"title", "kind", "tags", "minutes"}  # More than titles, and never a synopsis.
+    said = api.http.post("/api/v2/explanations?include=prose", json={"snapshot_id": api.state["snapshot_id"], "item_key": KEYS[0]})
+    assert said.status_code == 200 and "雾港" in said.json()["prose"]["ranking"] and model.questions == []
 
 
 @pytest.mark.parametrize("source", ["ml-32m", "tag-genome-2021", "amazon-reviews-2023"])

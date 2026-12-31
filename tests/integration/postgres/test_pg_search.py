@@ -287,7 +287,8 @@ def test_nor_what_is_gone_while_the_list_is_made(films, visit, helpers, monkeypa
             GONE[gone](films)
     monkeypatch.setattr(TitleSearch, "confirm", confirm)
     refused(api, like(api, search_id, 1), (404, "ITEM_UNAVAILABLE"), helpers, before)
-    assert len(calls) == 2
+    # If a permission has ended, the request starts over, and with sessions in memory only that finds it out.
+    assert len(calls) == 2 + (gone == "denied" and visit.storage == "memory")
 
 
 @pytest.mark.parametrize("gone", GONE)

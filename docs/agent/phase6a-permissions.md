@@ -3,7 +3,7 @@
 更新于 2026-12-30，分支 `feature/agent-backend`，基线 `928ab74`。决策过程提案在[复验](#五复验后的修正)后修正过，起点是 `b3a061a`。这是工程上的整理，不是法律意见。
 
 - **现在没有任何影评、剧情、标签数据集可以使用。** 真实来源里，只有 Wikidata 的 `store` 和 `display` 获得过产品负责人批准，本机模型只获准处理一个快照的片名。
-- **现有登记管得住写入，管不住已经在用的内容。** 拒绝登记后，影片仍留在列表里，向量仍能被搜到。[缺口在这里](#缺口)。
+- **审计时，登记管得住写入，管不住已经在用的内容。** 缺口 1 到 4 已于 2026-12-31 在本地分支补上，[其余仍在](#缺口)。
 - 决策过程只是提案，放在 `tests/agent/`，服务没有引用它。它用合成案例 `prism-6a-synth-v1` 重放过，**不说明真实资料能用多少，也不说明推荐会变好**。
 - 下一轮需要批准的事项在[进展](progress.md#下一轮最小审批项)里。
 
@@ -11,29 +11,31 @@
 
 登记在 `source_permissions`，每行是一个来源的一种用途，以最新决定为准，没有登记就是不允许。
 
-| 用途 | 写入时 | 导出时 | 读取时 | 拒绝登记或到期之后 |
+下表已按 2026-12-31 的实施更新。
+
+| 用途 | 写入时 | 导出时 | 读取时 | 拒绝登记、到期或没有登记 |
 |---|---|---|---|---|
-| `store` | **强制**。`import`、`approve`、`import-presentations`、`import-titles`，整批拒绝 | 不查 | 片名查询、按语言筛选、搜索确认、解释时会查 | 新写入停止，片名立即停用。**影片仍在列表里** |
+| `store` | **强制**。`import`、`approve`、`import-presentations`、`import-titles`，整批拒绝 | 不查 | **强制**，每次请求都查，包括会话里的旧内容 | 新写入停止，影片和片名[立即停用](source-permissions.md#改为不允许之后) |
 | `display` | **强制**。`approve`、`import-presentations`、`import-titles` | 不查 | 同上 | 同上 |
-| `embed` | **强制**。带语义字段的 `approve` 整批拒绝，`import-embeddings` 逐条拒绝 | **强制**，`export-texts` 再查一次 | **不查** | 新向量和新导出停止。**已有向量仍能被搜到** |
+| `embed` | **强制**。带语义字段的 `approve` 整批拒绝，`import-embeddings` 逐条拒绝 | **强制**，`export-texts` 再查一次 | **强制**，每次向量检索都查 | 新向量和新导出停止，已有向量不再使用 |
 | `redistribute` | **强制**。`approve --allow-export` | **强制**，同上 | 不适用 | 新导出停止。写出的文件收不回来 |
 | `train` | 只登记，没有代码会查 | 不查 | 不查 | 没有效果 |
 | `image` | 只登记。带图片字段或地址的记录由另一条规则拒绝，与登记无关 | 不查 | 不查 | 没有效果 |
 
-模型用途不在这张表里，单独记在本机文件，按来源、快照和提供方登记，由 [`model_use.py`](../../app/catalog/model_use.py) 检查。**只有离线的译名审核工具会查它。**
+模型用途不在这张表里，单独记在本机文件，按来源、快照和提供方登记，由 [`model_use.py`](../../app/catalog/model_use.py) 检查。离线的译名审核工具会查它。服务把片库的片名交给模型之前也会查，但还没有设置读哪个文件，所以[一律不交](permission-enforcement-plan.md#模型用途)。
 
 代码位置：[`importer.py`](../../app/catalog/importer.py)、[`approval.py`](../../app/catalog/approval.py)、[`presentations.py`](../../app/catalog/presentations.py)、[`titles.py`](../../app/catalog/titles.py)、[`embeddings.py`](../../app/catalog/embeddings.py)、[`texts.py`](../../app/catalog/texts.py)、[`serving.py`](../../app/catalog/serving.py)、[`search.py`](../../app/catalog/search.py)。
 
-撤权分两步。`deny` 只停新的操作，已有内容要由人执行 `withdraw`、`remove-presentations`、`remove-titles` 或彻底删除。到期也一样，而且没有提醒，只有 `permissions` 命令会列出来。
+撤权分两步。`deny` 停止使用，数据仍在库里，要由人执行 `withdraw`、`remove-presentations`、`remove-titles` 或彻底删除。到期也一样，而且没有提醒，只有 `permissions` 命令会列出来。
 
 ### 缺口
 
-都在临时数据库里用虚构影片实测过，见 [`test_pg_permission_reach.py`](../../tests/integration/postgres/test_pg_permission_reach.py)。这些测试记录的是现状，不是目标，补上缺口时要一起改。第 1 和第 3 项已有[待批准的方案](permission-enforcement-plan.md)，第 2 项[也有](past-lists-plan.md)。
+都在临时数据库里用虚构影片实测过，见 [`test_pg_permission_reach.py`](../../tests/integration/postgres/test_pg_permission_reach.py)。**第 1 到 4 项已于 2026-12-31 补上**，见两份方案的实施结果：[影片、向量和模型](permission-enforcement-plan.md#实施结果)、[旧列表](past-lists-plan.md#实施结果)。下面保留审计时的描述。
 
-1. **推荐列表不查影片自己的来源。** 带语言时查片名的来源，所以列表变空。不带语言时照常推荐，重启后也一样。助手查资料走同一条路径。
-2. **会话里已经给过的列表**保留原来的片名。
-3. **向量检索不查 `embed`**，只看审核时批准的文本。
-4. **助手把资料交给本机模型前不查登记。** 只发生在 `agent` 模式，默认关闭。给出的不只片名，还有年份、标签和时长，不含简介。[title-review.md](title-review.md) 原来写着服务用不到模型，从 Phase 5 起不再成立，已更正。
+1. **已补上。推荐列表不查影片自己的来源。** 带语言时查片名的来源，所以列表变空。不带语言时照常推荐，重启后也一样。助手查资料走同一条路径。
+2. **已补上。会话里已经给过的列表**保留原来的片名。
+3. **已补上。向量检索不查 `embed`**，只看审核时批准的文本。
+4. **已补上。助手把资料交给本机模型前不查登记。** 只发生在 `agent` 模式，默认关闭。给出的不只片名，还有年份、标签和时长，不含简介。
 5. **要求署名的许可目前无法满足。** 登记了 `notice` 的用途一律被拒绝，因为没有界面显示它。采用任何 CC BY-SA 来源之前都要先解决。
 6. **粒度只到来源和用途。** 不能只批准某个版本、某个字段或某次会话，只能再加一个截止日期。
 7. **排序、解释和聚合没有自己的用途**，跟着 `store` 和 `display` 一起放行。对事实字段影响不大，对评论不行。

@@ -5,7 +5,8 @@ backend may decide, and the orchestrator validates it before choosing a tool.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -132,6 +133,17 @@ class IntentContext:
     titles: tuple[str, ...] = ()
     avoided: tuple[str, ...] = ()  # Genres that movies are not to have.
     focus: tuple[str, ...] = ()  # The titles that the last answers were about.
+    # Which of the titles a model may be given, by its provider and its name. None if all of them come with the
+    # application. The parser itself goes by all of them: it runs here, and is no model.
+    cleared: Callable[[str, str], Collection[str]] | None = field(default=None, compare=False, repr=False)
+
+    def for_model(self, provider: Any) -> IntentContext:
+        """What can be put into a question to a model. The other titles keep their place, but are not told."""
+        if self.cleared is None or not (self.titles or self.focus):
+            return self
+        cleared = self.cleared(getattr(provider, "name", ""), getattr(provider, "model", ""))
+        return replace(self, titles=tuple(title if title in cleared else "" for title in self.titles),
+                       focus=tuple(title for title in self.focus if title in cleared))
 
 
 class IntentParser(Protocol):

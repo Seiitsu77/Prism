@@ -33,6 +33,7 @@ class Name(NamedTuple):
     source: str
     zh: str | None
     en: str | None
+    snapshot: str | None = None  # Of the source. Only a question about models needs it.
 
 
 def title_of(name: Name, locale: Locale) -> str | None:
@@ -86,6 +87,10 @@ class NameBook:
         self._latest: Names | None = None
         self._loading = threading.Lock()
 
+    def kept(self, revision: int) -> Names | None:
+        """Without asking the database."""
+        return known if (known := self._latest) and known.revision == revision else None
+
     def at(self, revision: int) -> Names:
         if (known := self._latest) and known.revision == revision:
             return known
@@ -100,6 +105,6 @@ class NameBook:
     def _read(self, revision: int) -> list[tuple[str, Name]]:
         title = localized_titles.c
         with available(), self._engine.begin() as db:
-            rows = db.execute(select(title.item_key, title.source, title.title_zh_cn, title.title_en).where(
+            rows = db.execute(select(title.item_key, title.source, title.title_zh_cn, title.title_en, title.snapshot).where(
                 title.from_revision <= revision, or_(title.to_revision.is_(None), title.to_revision > revision))).all()
         return [(row.item_key, Name(*row[1:])) for row in rows]

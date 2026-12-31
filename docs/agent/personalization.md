@@ -113,7 +113,7 @@
 
 ## 退路
 
-偏好帮不上忙时，按固定的顺序退回，不报错，相同的输入总是得到相同的结果。设为 `labels_cold_start` 且候选都没有质量分时，下表里“按质量先验排序”都改为冷启动，`strategy` 记为 `cold_start`，原因照写。`structured` 和 `structured_mmr` 在电影频道也是这样，不论有没有质量分。日志的 `fallback` 写明原因：
+偏好帮不上忙时，按固定的顺序退回，不报错，相同的输入总是得到相同的结果。喜欢过的作品[来源停用](source-permissions.md#改为不允许之后)时，这一次喜欢不再参与排序，次数照记，用到过它的列表也不再给出个性化理由。设为 `labels_cold_start` 且候选都没有质量分时，下表里“按质量先验排序”都改为冷启动，`strategy` 记为 `cold_start`，原因照写。`structured` 和 `structured_mmr` 在电影频道也是这样，不论有没有质量分。日志的 `fallback` 写明原因：
 
 | `fallback` | 情况 | 结果 |
 |---|---|---|

@@ -56,7 +56,7 @@ class LlmFirstIntentParser:
             return Judgement(ClarifyIntent(question=TOO_LONG), "guard", "too_long")
         start = perf_counter()
         try:
-            proposal = readings.read(self._provider.complete(readings.request(message, context if self._with_context else None)))
+            proposal = readings.read(self._provider.complete(readings.request(message, context.for_model(self._provider) if self._with_context else None)))
         except Unavailable as problem:
             return Judgement(self._without_model(message, context), "fallback", str(problem), telemetry.milliseconds(start), asked=problem.sent)
         spent = telemetry.milliseconds(start)

@@ -119,6 +119,7 @@ def test_no_transaction_stays_open_while_the_model_thinks(boot, browser, sql):
         def parse(self, message, context):
             observed.append((app.state.database.pool.checkedout(), sql(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND backend_type = 'client backend' "  # An automatic vacuum is none of ours.
                 "AND pid <> pg_backend_pid() AND (state <> 'idle' OR xact_start IS NOT NULL)")[0][0]))
             return super().parse(message, context)
 
@@ -200,6 +201,7 @@ def test_no_transaction_stays_open_while_ollama_answers(boot, browser, sql, help
     def look(_):
         observed.append((app.state.database.pool.checkedout(), sql(
             "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND backend_type = 'client backend' "  # An automatic vacuum is none of ours.
             "AND pid <> pg_backend_pid() AND (state <> 'idle' OR xact_start IS NOT NULL)")[0][0]))
         if len(observed) == 2:
             assert fast.feedback("save", "movie:demo:1").status_code == 200

@@ -121,6 +121,8 @@ class PersonalizedEngine:
         if basis == "cold_start":
             decade = [("decade", [media.release_year // 10 * 10])] if media.release_year else []
             return [reason("exploration", *([("genres", media.genres)] if media.genres else []), *decade)]
+        if signals.withheld:
+            return []  # One of the likes may not be used any more. What is left of them is not what ranked the list.
         liked = tuple(known.records[key] for key in signals.liked if key in known.records)
         profile = TasteProfile.build(signals, liked)
         plan = self._strategy.plan(Context(media.domain, shown.filters.to_wire(), profile, profile.within(media.domain),

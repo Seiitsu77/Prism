@@ -51,8 +51,9 @@ class Write:
     state: SessionState
     event: FeedbackEvent | None
     answer: Answer
-    # Looks once more whether this may be written, and raises if not. Called after all other checks. A store in the
-    # database of the catalogue passes its connection, so that nothing can change between that look and the commit.
+    # Looks once more whether this may be written and answered, and raises if not. Called after all other checks, also
+    # for a new session. A store in the database of the catalogue passes its connection, so that the look is part of the
+    # same transaction. Then nothing at all has been written if it raises.
     still: Callable[[Any | None], None] | None = None
 
 

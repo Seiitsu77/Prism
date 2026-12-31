@@ -14,13 +14,15 @@ from itertools import islice
 from typing import Any
 
 from backend.domains.media import Media, clean
-from sqlalchemy import ARRAY, BigInteger, ColumnElement, Engine, Text, all_, any_, cast, func, literal, not_, null, or_, select
+from sqlalchemy import ARRAY, BigInteger, ColumnElement, Connection, Engine, Text, all_, any_, cast, func, literal, not_, null, or_, select
 
+from app.catalog import rights
 from app.catalog.display import POLICY, NameBook, Names
 from app.catalog.media import to_media
 from app.catalog.permissions import NEEDS, Permissions
 from app.db.connection import available, check_ready
 from app.db.tables import catalog_entries, catalog_revisions, title_revisions
+from app.errors import StorageUnavailable
 from app.schemas import LENGTH_FIELD, Locale
 from app.session import Display
 
@@ -48,7 +50,7 @@ class Candidates:
 @dataclass(frozen=True)
 class Known:
     """A few items, as they were approved at some revision, and what may be said about them now."""
-    records: dict[str, Media]
+    records: dict[str, Media]  # Only from sources that are permitted now.
     # The title by item key, for what is still approved and permitted. None if it has no name in this language.
     shown: dict[str, str | None]
 
@@ -102,6 +104,11 @@ def qualifying(domain: str, *, themes: Sequence[str] = (), maximum: int | None =
     return conditions
 
 
+def not_from(domain: str, sources: Collection[str]) -> list[ColumnElement[bool]]:
+    """Leaves out what comes from these. By the beginning of the key, because PostgreSQL can estimate how many that are."""
+    return [~catalog_entries.c.item_key.startswith(f"{domain}:{source}:", autoescape=True) for source in sources]
+
+
 def _permitted(names: Names, permissions: Permissions) -> list[str]:
     return [source for source in names.sources if not permissions.problem(source, *NEEDS["titles"])]
 
@@ -115,7 +122,19 @@ class PostgresCatalog:
         # By version, written as in VERSION. Read without the lock and changed only while holding it.
         self._kept: dict[str, Media] = {}
         self._loading = threading.Lock()
-        self._book = NameBook(engine)
+        self.book = NameBook(engine)
+        self._sources: tuple[int, frozenset[str]] = (-1, frozenset())  # All that the catalogue ever had, up to a revision.
+
+    def blocked(self, db: Connection, current: int, permissions: Permissions, *uses: str) -> list[str]:
+        """The sources of the catalogue that may not be used in all of these ways now, whatever the reason.
+
+        Normally there are none, and then nothing is added to a query. Only a new revision looks for sources.
+        """
+        known, sources = self._sources
+        if known != current:
+            sources = frozenset(db.scalars(select(func.split_part(catalog_entries.c.item_key, ":", 2)).distinct()))
+            self._sources = current, sources
+        return sorted(source for source in sources if permissions.problem(source, *uses))
 
     def candidates(self, domain: str, *, themes: Sequence[str] = (), maximum: int | None = None,
                    excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None,
@@ -124,10 +143,11 @@ class PostgresCatalog:
         """Every item that can pass the engine's own checks, in no particular order.
 
         Nothing is cut off here, because that would mean ranking before the engine does. `named` are
-        read in addition, as far as they are approved, and need not qualify.
+        read in addition, as far as they are approved, and need not qualify. The source of all of them has to be
+        permitted now, also if an earlier `revision` is asked for.
 
         With a `locale`, films that cannot be shown in it are no candidates: app/catalog/display.py decides, and
-        their source has to be permitted now. `title_revision` looks at the names as they were then.
+        the source of the name has to be permitted as well. `title_revision` looks at the names as they were then.
         """
         # A single array, because a row for each candidate would be thousands of objects per request.
         wanted = select(func.array_agg(VERSION)).where(
@@ -138,18 +158,20 @@ class PostgresCatalog:
         with available():
             with moment.begin() as db:
                 current, also, titles_now = db.execute(select(*columns)).one()
-                versions = db.execute(wanted).scalar_one() or []  # Null if there are none.
-                permissions = Permissions(db, hold=False) if locale else None
+                permissions = rights.current(self._engine, db)
+                blocked = self.blocked(db, current, permissions, *NEEDS["served"])
+                versions = db.execute(wanted.where(*not_from(domain, blocked))).scalar_one() or []  # Null if there are none.
+                also = [version for version in also or [] if version.split(":", 2)[1] not in blocked]
             shown: dict[str, Any] = {}
             if locale:
-                names = self._book.at(titles_now if title_revision is None else title_revision)
+                names = self.book.at(titles_now if title_revision is None else title_revision)
                 shown = {"display": Display(locale, POLICY, names.revision)}
                 if domain == "movie":
                     titles = names.titles(locale, _permitted(names, permissions))
                     versions = [version for version in versions if _item_key(version) in titles]
                     shown |= {"titles": titles, "names": names}
             return Candidates(current if revision is None else revision, self.records(versions),
-                              self.records(also or []), **shown)
+                              self.records(also), **shown)
 
     def known(self, keys: Collection[str], revision: int, locale: Locale | None = None) -> Known:
         """These items as they were approved at `revision`, and which of them may still be shown."""
@@ -158,25 +180,35 @@ class PostgresCatalog:
             with moment.begin() as db:
                 then, now, titles_now = db.execute(select(
                     _versions(keys, revision), _versions(keys), _TITLES if locale else null())).one()
-                permissions = Permissions(db, hold=False)
-            records = {media.item_key: media for media in self.records(then or [])}
+                permissions = rights.current(self._engine, db)
+            permitted = {key for key in keys if not permissions.problem(key.split(":", 2)[1], *NEEDS["served"])}
+            records = {media.item_key: media for media in self.records(then or []) if media.item_key in permitted}
             titles = None
             if locale:
-                names = self._book.at(titles_now)
+                names = self.book.at(titles_now)
                 titles = names.titles(locale, _permitted(names, permissions))
             shown = {media.item_key: titles.get(media.item_key) if titles is not None and media.domain == "movie"
-                     else media.title for media in self.records(now or [])
-                     if not permissions.problem(media.source, *NEEDS["served"])}
+                     else media.title for media in self.records(now or []) if media.item_key in permitted}
             return Known(records, shown)
 
     def check(self) -> None:
         check_ready(self._engine)
 
     def warn_if_empty(self) -> None:
-        """An empty catalogue is valid, but usually somebody imported records and did not approve them."""
-        with self._engine.begin() as db:
-            if not db.scalar(select(select(catalog_entries).where(catalog_entries.c.to_revision.is_(None)).exists())):
-                logger.warning("No approved records in the catalogue. Run: python -m app.db approve --help")
+        """An empty catalogue is valid, but usually somebody imported records and did not approve them. Or nobody has
+        decided about a source, whose works were shown before there was such a decision."""
+        try:
+            with self._engine.begin() as db:
+                sources = db.scalars(select(func.split_part(catalog_entries.c.item_key, ":", 2)).where(
+                    catalog_entries.c.to_revision.is_(None)).distinct()).all()
+                permissions = rights.read(self._engine, db)
+        except StorageUnavailable:
+            return  # Logged already. Every request asks again, and gets an error for as long as nobody can tell.
+        if not sources:
+            logger.warning("No approved records in the catalogue. Run: python -m app.db approve --help")
+        elif barred := sum(1 for source in sources if permissions.problem(source, *NEEDS["served"])):
+            logger.warning("%s of the %s sources in the catalogue may not be shown, so nothing of them is. "
+                           "Run: python -m app.db permissions", barred, len(sources))
 
     def preload(self) -> None:
         """Reads what is approved now and its names, so that nobody's first request has to wait for it.
@@ -193,7 +225,7 @@ class PostgresCatalog:
         try:
             with self._engine.begin() as db:
                 current = db.scalar(select(_TITLES))
-            self._book.at(current)
+            self.book.at(current)
         except Exception as exc:
             logger.warning("Could not read the names of films in advance (%s)", type(exc).__name__)
 

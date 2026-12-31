@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Connection, Engine, delete, exists, func, insert, null, select, update
+from sqlalchemy import Connection, Engine, Select, and_, bindparam, delete, exists, func, insert, null, select, update
 
 from app.db.connection import available, check_ready
 from app.db.tables import (
@@ -32,6 +32,7 @@ from app.session import (
     Answer,
     Display,
     FeedbackEvent,
+    Origin,
     Search,
     ServingIdentity,
     SessionState,
@@ -49,6 +50,7 @@ _IDENTITY_COLUMNS = tuple(f.name for f in fields(ServingIdentity))
 _EVENT_COLUMNS = [interaction_events.c[name] for name in (
     "event_id", "action", "item_key", "title", "snapshot_id", "search_id", "target_event_id", "state_version",
     "created_at")]
+_ORIGIN_COLUMNS = ("catalog_revision", "title_revision", "created_at")  # In the order of Origin.
 
 
 class PostgreSQLSessionStore:
@@ -90,9 +92,7 @@ class PostgreSQLSessionStore:
 
     def commit(self, token: str | None, write: Write) -> tuple[str, Answer]:
         with available(), self._engine.begin() as db:
-            if token is None:
-                token, session_id = _new_session(db, write.state.version, write.state.offer)
-            else:
+            if token is not None:
                 row = db.execute(select(sessions.c.id, sessions.c.state_version)
                                  .where(*self._owned_by(token)).with_for_update()).one_or_none()
                 if row is None:
@@ -102,8 +102,11 @@ class PostgreSQLSessionStore:
                     return token, original
                 if row.state_version != write.base_version:
                     raise StaleState()
-                if write.still:
-                    write.still(db)
+            if write.still:
+                write.still(db)
+            if token is None:
+                token, session_id = _new_session(db, write.state.version, write.state.offer)
+            else:
                 db.execute(update(sessions).where(sessions.c.id == session_id)
                            .values(state_version=write.state.version, offer=_json(write.state.offer),
                                    last_seen_at=func.now()))
@@ -129,7 +132,7 @@ class PostgreSQLSessionStore:
             ids = {"session_id": session_id, "search_id": search.search_id}
             db.execute(insert(searches).values(
                 **ids, **_display_columns(search.display), catalog_revision=search.catalog_revision,
-                expires_at=search.expires_at))
+                expires_at=search.expires_at, **({"created_at": search.at} if search.at else {})))
             db.execute(insert(search_hits), [ids | {"item_key": key, "title": title}
                                              for key, title in search.titles.items()])
         return token
@@ -181,23 +184,44 @@ def _search(db: Connection, session_id: UUID, search_id: str) -> Search | None:
         search_hits.c.session_id == session_id, search_hits.c.search_id == search_id))
     return Search(search_id, {hit.item_key: hit.title for hit in hits},
                   Display(row.display_locale, row.display_policy, row.title_revision), row.catalog_revision,
-                  row.expires_at)
+                  row.expires_at, row.created_at)
+
+
+def _active() -> Select[Any]:
+    session_id, version = bindparam("session_id"), bindparam("version")
+    event, undo, shown, search = interaction_events.c, interaction_events.alias("undo").c, recommendation_snapshots.c, searches.c
+    undone = exists().where(undo.session_id == session_id, undo.target_event_id == event.event_id,
+                            undo.state_version <= version)
+    # On its own first, or the database also looks up where the title of everything came from that was undone.
+    active = select(*_EVENT_COLUMNS).where(
+        event.session_id == session_id, event.state_version <= version, event.action != "undo", ~undone,
+    ).cte("active").prefix_with("MATERIALIZED")
+    # Each title is as it was in the list or the search in which somebody clicked it, so that is where it comes from.
+    listed = and_(shown.session_id == session_id, shown.snapshot_id == active.c.snapshot_id)
+    found = and_(search.session_id == session_id, search.search_id == active.c.search_id)
+    return select(
+        *(active.c[column.name] for column in _EVENT_COLUMNS),
+        *(func.coalesce(shown[name], search[name]) for name in _ORIGIN_COLUMNS),
+    ).select_from(active.outerjoin(recommendation_snapshots, listed).outerjoin(searches, found)).order_by(active.c.state_version)
+
+
+_ACTIVE = _active()  # Nearly every request asks this, and putting it together takes longer than the answer.
 
 
 def active_feedback(db: Connection, session_id: UUID, version: int) -> tuple[FeedbackEvent, ...]:
     """Feedback that was in effect at `version`. The history only grows, so this never changes."""
-    event, undo = interaction_events, interaction_events.alias("undo")
-    undone = exists().where(undo.c.session_id == session_id, undo.c.target_event_id == event.c.event_id,
-                            undo.c.state_version <= version)
-    rows = db.execute(select(*_EVENT_COLUMNS).where(
-        event.c.session_id == session_id, event.c.state_version <= version, event.c.action != "undo", ~undone,
-    ).order_by(event.c.state_version))
-    return tuple(FeedbackEvent(**row._mapping) for row in rows)
+    rows = db.execute(_ACTIVE, {"session_id": session_id, "version": version})
+    known = len(_EVENT_COLUMNS)
+    names = [column.name for column in _EVENT_COLUMNS]
+    return tuple(FeedbackEvent(**dict(zip(names, row)), origin=Origin(*row[known:])) for row in rows)
 
 
 def _original(db: Connection, session_id: UUID, key: RequestKey) -> Answer | None:
-    record, event = idempotency_records.c, interaction_events.c
-    row = db.execute(select(record.fingerprint, record.state_version, record.response).where(
+    record, event, shown = idempotency_records.c, interaction_events.c, recommendation_snapshots.c
+    listed = and_(shown.session_id == record.session_id, shown.state_version == record.state_version)
+    row = db.execute(select(
+        record.fingerprint, record.state_version, record.response, *(shown[name] for name in _ORIGIN_COLUMNS),
+    ).select_from(idempotency_records.outerjoin(recommendation_snapshots, listed)).where(
         record.session_id == session_id, record.kind == key.kind, record.key == key.id)).one_or_none()
     if row is None:
         if key.kind == "event" and db.execute(select(event.event_id).where(
@@ -206,7 +230,7 @@ def _original(db: Connection, session_id: UUID, key: RequestKey) -> Answer | Non
         return None
     if row.fingerprint != key.fingerprint:
         raise IdempotencyConflict()
-    return Answer(row.response, active_feedback(db, session_id, row.state_version))
+    return Answer(row.response, active_feedback(db, session_id, row.state_version), Origin(*row[3:]))
 
 
 def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
@@ -225,6 +249,7 @@ def _snapshot(db: Connection, session_id: UUID, which: Any) -> Snapshot | None:
         row.item_limit, ServingIdentity(**{name: getattr(row, name) for name in _IDENTITY_COLUMNS}), row.ranked_at,
         tuple(row.avoided),
         Display(row.display_locale, row.display_policy, row.title_revision) if row.display_locale else None,
+        row.created_at,
     )
 
 

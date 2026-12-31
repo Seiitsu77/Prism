@@ -87,6 +87,8 @@ class ModelComposer:
     def compose(self, facts: Facts, lang: str) -> str | None:
         """An answer about works. Short facts, such as a length, need no model, and neither do a synopsis on its own and
         what is not known."""
+        if not _cleared(*facts.works):
+            return None
         if facts.outcome != "found" or facts.statement or not all(work.labels for work in facts.works):
             return None
         if facts.tool == "compare_items" and facts.topic in ("overview", "better"):
@@ -95,7 +97,7 @@ class ModelComposer:
 
     def advice(self, work: Work, liked: Work | None, lang: str) -> str | None:
         """When a work suits, to go after what is on record. This has no part in the order of the list."""
-        if not work.labels:
+        if not work.labels or not _cleared(work, *([liked] if liked else [])):
             return None
         if liked and liked.labels:
             return self._write("liked", {"work": _known(work, lang), "liked": _known(liked, lang)}, (work, liked), lang)
@@ -126,6 +128,16 @@ class ModelComposer:
     def _refused(purpose: str, text: str | None) -> None:
         if text is not None:
             logger.info("The model's %s was not shown, because it did not hold up", purpose)
+
+
+def _cleared(*works: Work) -> bool:
+    """Whether a model may be given what _known() tells about these.
+
+    Only for works that come with the application. For those of the catalogue somebody would have to allow it, and
+    app/catalog/model_use.py only knows decisions about titles: none about years, tags or lengths. Without those there
+    is nothing to word, so the templates do it.
+    """
+    return all(work.origin.catalog is None for work in works)
 
 
 def _known(work: Work, lang: str) -> dict[str, Any]:

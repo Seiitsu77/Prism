@@ -7,10 +7,11 @@ the catalogue and names from fixed sets. Any change to the session ends it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.library import Work
+from app.session import Reference
 
 _KIND = "memory"
 MOST_WORKS = 4
@@ -25,6 +26,9 @@ class Memory:
     works: tuple[tuple[str, str], ...] = ()  # Item keys and titles, in the order in which they were named.
     topic: str | None = None  # What the last question about them was. MISSING if the last answer was that there is no such work.
     age: int = 0
+    # Everything that this rests on, with where it came from. If one of them may not be shown any more, neither may the
+    # rest be used: an offer to look for "more of these genres" says what the genres were.
+    rests_on: tuple[Reference, ...] = field(default=(), compare=False)
 
     @classmethod
     def of(cls, stored: Mapping[str, Any] | None) -> Memory:
@@ -34,15 +38,17 @@ class Memory:
             return cls(offer=stored)
         try:
             works = tuple((str(key), str(title)) for key, title in stored["works"])
-            return cls(stored.get("offer"), works[:MOST_WORKS], stored.get("topic"), int(stored.get("age", 0)))
+            rests_on = tuple(map(Reference.of, stored.get("rests_on", ())))
+            return cls(stored.get("offer"), works[:MOST_WORKS], stored.get("topic"), int(stored.get("age", 0)), rests_on)
         except (KeyError, TypeError, ValueError):
             return cls()  # From another version. Better to ask than to guess what it meant.
 
     def stored(self) -> dict[str, Any] | None:
-        if not self.works and self.topic != MISSING:
+        rests_on = {"rests_on": [one.stored() for one in self.rests_on]} if self.rests_on else {}
+        if not self.works and self.topic != MISSING and not (self.offer and rests_on):
             return dict(self.offer) if self.offer else None
         return {"kind": _KIND, "offer": dict(self.offer) if self.offer else None,
-                "works": [list(work) for work in self.works], "topic": self.topic, "age": self.age}
+                "works": [list(work) for work in self.works], "topic": self.topic, "age": self.age, **rests_on}
 
     @property
     def titles(self) -> tuple[str, ...]:

@@ -1,7 +1,7 @@
 """What a session is and how it changes. No storage, locks or I/O: see app/storage."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -44,6 +44,35 @@ class Display:
 
 
 @dataclass(frozen=True)
+class Origin:
+    """Where something came from that somebody was shown: which state of the catalogue, and of the names, and when.
+
+    Internal. app/past.py needs it to tell whether that may still be shown, and whether it is still the same.
+    """
+
+    catalog: int | None = None  # None if it came with the engine. Nobody has to permit that.
+    titles: int | None = None  # None if a title is simply that of the catalogue.
+    at: datetime | None = None  # By the clock of the database. None if nobody knows.
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A work that somebody was told about. Internal, like its origin."""
+
+    item_key: str
+    origin: Origin
+
+    def stored(self) -> list[Any]:
+        at = self.origin.at
+        return [self.item_key, self.origin.catalog, self.origin.titles, at and at.isoformat()]
+
+    @classmethod
+    def of(cls, stored: Sequence[Any]) -> Reference:
+        key, catalog, titles, at = stored
+        return cls(str(key), Origin(catalog, titles, at and datetime.fromisoformat(at)))
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """One list as returned, in display order. Ordinals resolve against this, never a newer list."""
 
@@ -57,6 +86,11 @@ class Snapshot:
     # the filters in contracts/ have no place for them.
     avoided: tuple[str, ...] = ()
     display: Display | None = None  # None if the titles are simply those of the catalogue.
+    at: datetime | None = field(default=None, compare=False)  # When it was made, as in Origin.
+
+    @property
+    def origin(self) -> Origin:
+        return Origin(self.identity.catalog_revision, self.display and self.display.title_revision, self.at)
 
 
 @dataclass(frozen=True)
@@ -68,6 +102,11 @@ class Search:
     display: Display
     catalog_revision: int
     expires_at: datetime
+    at: datetime | None = field(default=None, compare=False)  # When it was made, as in Origin.
+
+    @property
+    def origin(self) -> Origin:
+        return Origin(self.catalog_revision, self.display.title_revision, self.at)
 
 
 @dataclass(frozen=True)
@@ -83,6 +122,12 @@ class FeedbackEvent:
     target_event_id: str | None = None
     state_version: int = 0  # Set by SessionState.advance.
     search_id: str | None = None  # Instead of a snapshot, if a search had found the item.
+    origin: Origin | None = field(default=None, compare=False)  # Of the title. None if nobody knows.
+
+    @property
+    def hidden(self) -> bool:
+        """Whether its work may not be shown now. app/past.py leaves the title empty then, and it has one otherwise."""
+        return self.title == ""
 
     def __post_init__(self) -> None:
         if self.created_at.utcoffset() is None:
@@ -127,14 +172,18 @@ class Signals:
 
     liked: tuple[str, ...] = ()  # Item keys of all domains, the most recently liked first.
     counts: Mapping[str, int] = field(default_factory=dict)  # Items with each kind of feedback.
+    withheld: bool = False  # Whether there are likes that nothing may be made of now. They are not among `liked`.
 
     @classmethod
     def of(cls, active: Iterable[FeedbackEvent]) -> Signals:
         items: dict[str, dict[str, None]] = {}
+        likes: dict[str, None] = {}
         for event in reversed([*active]):
             if event.item_key:
                 items.setdefault(event.action, {}).setdefault(event.item_key)
-        return cls(tuple(items.get("like", ())), {action: len(items[action]) for action in sorted(items)})
+                if event.action == "like" and not event.hidden:
+                    likes.setdefault(event.item_key)
+        return cls(tuple(likes), {action: len(items[action]) for action in sorted(items)}, len(likes) < len(items.get("like", ())))
 
 
 @dataclass(frozen=True)
@@ -150,17 +199,22 @@ class Proposal:
     avoided: tuple[str, ...] = ()
     display: Display | None = None
 
+    @property
+    def origin(self) -> Origin:
+        return Origin(self.identity.catalog_revision, self.display and self.display.title_revision)
+
 
 @dataclass(frozen=True)
 class Answer:
     """A response body, plus the feedback that was active when it was written.
 
     Both are kept for replays, so a retry gets the original feedback even if only the retry asks
-    for it.
+    for it. What of it may still be shown is decided each time that it is sent: app/past.py.
     """
 
     body: dict[str, Any]
     active: tuple[FeedbackEvent, ...]
+    origin: Origin = field(default=Origin(), compare=False)  # Of the list in it.
 
     def to_wire(self, *, include_feedback: bool, include_agent: bool = False) -> dict[str, Any]:
         """`agent` says how a message was answered. It is recorded with the body, and only shown on request."""
@@ -194,7 +248,7 @@ class SessionState:
         return SessionState(version, snapshot, active), event
 
     def answer(self, **extra: Any) -> Answer:
-        return Answer(self.to_wire() | extra, self.active)
+        return Answer(self.to_wire() | extra, self.active, self.current.origin)
 
     def to_wire(self) -> dict[str, Any]:
         wire = {

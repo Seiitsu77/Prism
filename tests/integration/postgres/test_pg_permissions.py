@@ -1,6 +1,7 @@
 """Nothing is done with a source that nobody has allowed. Every source and record here is invented."""
 import json
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -138,9 +139,10 @@ def test_a_denial_stops_exports_and_vectors_but_deletes_nothing(library, allow, 
     deny("redistribute")  # Sending texts away has nothing to do with vectors that come back.
     assert embed([0, 1, 0]).unchanged == 1
 
-    # What is there stays, and the overview says so. Somebody has to decide what happens to it.
+    # What is there stays in the database, and the overview says so. Somebody has to decide what happens to it. It is not
+    # shown any more, though. It was, until the product owner decided that a denial ends that as well.
     deny(*USES)
-    assert {m.item_key for m in shop.catalog().candidates("movie").items} == {"movie:archive:1", "movie:archive:2"}
+    assert shop.catalog().candidates("movie").items == []
     report = found(shop)
     assert report["in_use"] == {"imported": 2, "served": 2, "semantic": 2, "exportable": 2, "vectors": 2,
                                 "presentations": 0, "titles": 0}
@@ -309,17 +311,36 @@ def test_the_same_decision_at_the_same_time_is_recorded_once(shop, allow):
     assert (reports[0]["recorded"], reports[0]["unchanged"]) == ([], ["store"])
 
 
-def test_what_was_there_before_the_register_is_served_and_reported(shop, allow):
-    """The migration fills nothing in. An approval from before stays valid, but cannot be repeated."""
+def test_a_decision_is_dated_when_it_is_its_turn(shop, allow, deny):
+    """It may have to wait for a write that began earlier. What that one wrote must not look newer than the decision."""
+    allow("store")
+    with shop.engine.begin() as db:
+        Permissions(db).require("archive", "store")  # Holds the register until the end.
+        thread = threading.Thread(target=deny, args=("store",))
+        thread.start()
+        time.sleep(0.3)
+        written = db.scalar(text("SELECT clock_timestamp()"))
+    thread.join(10)
+    with shop.engine.connect() as db:
+        denied = Permissions(db, hold=False).latest[("archive", "store")]
+    assert not denied.allowed and denied.created_at > written
+
+
+def test_what_was_there_before_the_register_is_reported_and_not_served(shop, allow):
+    """The migration fills nothing in. An approval from before does not count without a decision about the source.
+
+    It used to. Now an upgrade shows nothing of such a source until somebody has decided: source-permissions.md."""
     allow("store", "display")
     shop.publish(film(1))
     shop.sql("DELETE FROM source_permissions WHERE source = 'archive'", purge=True)
-    assert len(shop.catalog().candidates("movie").items) == 1
+    assert shop.catalog().candidates("movie").items == []
     report = found(shop)
     assert report["uses"]["store"] == {"allowed": False, "reason": "nobody has decided about it"}
     assert report["not_permitted"] == {"imported": UNDECIDED.format("store"), "served": UNDECIDED.format("store")}
     with refused("store"):
         approve(shop.engine, source="archive", basis="b")
+    allow("store", "display")  # Nothing has to be imported or approved again.
+    assert len(shop.catalog().candidates("movie").items) == 1
 
 
 def test_command_line(shop, monkeypatch, capsys, tmp_path):

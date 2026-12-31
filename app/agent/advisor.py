@@ -90,7 +90,7 @@ class AgentIntentParser:
             return Advice(known.intent, known.route, known.reason)
         start = perf_counter()
         try:
-            answer = ask(self._provider, choosing.request(message, context, titles=not self._provider.external), "choose")
+            answer = ask(self._provider, choosing.request(message, context.for_model(self._provider), titles=not self._provider.external), "choose")
             choice = choosing.read(answer)
         except Unavailable as problem:
             return Advice(known.intent, "fallback", str(problem), telemetry.milliseconds(start))

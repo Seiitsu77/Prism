@@ -352,12 +352,14 @@ def test_the_number_of_queries_does_not_depend_on_the_number_of_items(shop, stat
             statements.clear()
             catalog.candidates(domain)
             counts.append(len(statements))
-    assert counts == [3, 2, 3, 2]  # The revision, the matching keys, and the records that are not in memory yet.
+    # The revision, what is permitted, and the matching keys. For the first time also which sources there are, and the
+    # records that are not in memory yet. What is permitted came with the decision that nothing is shown without.
+    assert counts == [5, 3, 5, 3]
     statements.clear()
     shop.publish(work("m7", title="改名"))
     statements.clear()
     assert "改名" in {m.title for m in catalog.candidates("movie").items}
-    assert len(statements) == 3
+    assert len(statements) == 5
 
 
 def test_only_what_qualifies_is_loaded(shop):

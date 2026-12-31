@@ -14,7 +14,9 @@ from typing import Any
 from backend.domains.media import Media
 from sqlalchemy import ARRAY, Connection, Engine, Row, Text, any_, func, literal, select, text
 
-from app.catalog.serving import VERSION, PostgresCatalog, qualifying, served
+from app.catalog import rights
+from app.catalog.permissions import NEEDS
+from app.catalog.serving import VERSION, PostgresCatalog, not_from, qualifying, served
 from app.db.connection import available
 from app.db.embeddings import (
     EmbeddingSpace,
@@ -85,7 +87,8 @@ class SemanticRetrieval:
                approximate: Approximate | None = None) -> Matches:
         """Up to `limit` items that pass `filters`, which look the same as for the engine.
 
-        An item without a vector of its approved text in this space cannot be found. Fewer than
+        An item without a vector of its approved text in this space cannot be found, and neither can one whose
+        source may not be shown or embedded now. Fewer than
         `limit` are only returned if there are no more. `revision` searches the catalogue as it was
         then, and leaves out items whose text has been embedded anew since.
 
@@ -105,12 +108,18 @@ class SemanticRetrieval:
                     select(func.max(catalog_revisions.c.revision)).scalar_subquery(), registered_dimension(space),
                     func.to_regclass(index_name(space, wanted.domain)).is_not(None))).one()
                 check_dimension(space, dimension)
+                conditions += self._not_blocked(db, current, wanted.domain)
                 if not (approximate and has_index and _more_than(db, approximate.few, conditions)):
                     approximate = None
                 rows, exact = _nearest(db, space, wanted.domain, query, conditions, limit, approximate)
             items = {media.item_key: media for media in self._catalog.records([row.version for row in rows])}
         return Matches(current if revision is None else revision, exact,
                        [Match(items[row.item_key], row.similarity) for row in rows])
+
+    def _not_blocked(self, db: Connection, current: int, domain: str) -> list[Any]:
+        """Vectors only count while their source may be shown and also be embedded."""
+        return not_from(domain, self._catalog.blocked(
+            db, current, rights.current(self._engine, db), *NEEDS["served"], *NEEDS["vectors"]))
 
     def neighbours(self, space: EmbeddingSpace, items: Sequence[str], filters: dict[str, Any], *, limit: int,
                    excluded: Collection[str] = (), avoided: Sequence[str] = (), revision: int | None = None,
@@ -119,7 +128,7 @@ class SemanticRetrieval:
 
         Only the first MAX_INTERESTS of `items` that have a vector of their approved text count, and
         only those from the domain of `filters`. If there are none, or nobody ever stored a vector in
-        this space, nothing is found. The rest is as for `search`.
+        this space, nothing is found. The same goes for what may not be embedded any more. The rest is as for `search`.
         """
         wanted = parse_filters(filters)
         if not 1 <= limit <= MAX_LIMIT:
@@ -127,10 +136,6 @@ class SemanticRetrieval:
         conditions = qualifying(wanted.domain, themes=wanted.themes, maximum=wanted.length_limit,
                                 excluded=[*excluded, *items], avoided=avoided, revision=revision)
         names, vector = literal(list(items), ARRAY(Text)), media_embeddings.c
-        # The filters are about what is looked for, not about what the user liked.
-        usable = _approved(select(vector.embedding), space, wanted.domain,
-                           [vector.item_key == any_(names), *served(revision)]).order_by(
-            func.array_position(names, vector.item_key)).limit(MAX_INTERESTS)
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ")
         best: dict[str, float] = {}
         exact = True
@@ -138,6 +143,11 @@ class SemanticRetrieval:
             current, has_index = db.execute(select(
                 select(func.max(catalog_revisions.c.revision)).scalar_subquery(),
                 func.to_regclass(index_name(space, wanted.domain)).is_not(None))).one()
+            conditions += (allowed := self._not_blocked(db, current, wanted.domain))
+            # The filters are about what is looked for, not about what the user liked.
+            usable = _approved(select(vector.embedding), space, wanted.domain,
+                               [vector.item_key == any_(names), *served(revision), *allowed]).order_by(
+                func.array_position(names, vector.item_key)).limit(MAX_INTERESTS)
             queries = db.execute(usable).scalars().all() if items else []
             if not (queries and approximate and has_index and _more_than(db, approximate.few, conditions)):
                 approximate = None

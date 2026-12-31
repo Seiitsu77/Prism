@@ -93,7 +93,9 @@ def test_nothing_is_held_while_the_model_thinks(app, boot, browser, model, event
 
     def meanwhile(_):
         seen.append((app.state.database.pool.checkedout(), sql(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND (state <> 'idle' OR xact_start IS NOT NULL)")[0][0]))
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+            "AND backend_type = 'client backend' "  # An automatic vacuum is none of ours.
+            "AND pid <> pg_backend_pid() AND (state <> 'idle' OR xact_start IS NOT NULL)")[0][0]))
         assert fast.feedback("watched", "movie:demo:1").status_code == 200
         return reading("feedback", work=("收藏第二部", "save", 2))
     assert helpers.error_code(says(slow, model, "收藏第二部", meanwhile, state_version=1)) == (409, "STALE_STATE")

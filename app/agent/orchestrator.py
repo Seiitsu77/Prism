@@ -6,7 +6,7 @@ answer was about is remembered for the next message (memory.py), and that is all
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
@@ -40,7 +40,7 @@ from app.errors import ItemUnavailable, ModelUnavailable
 from app.knowledge import MOST, Facts
 from app.library import Work
 from app.schemas import LIMIT_FIELD, AnimeFilters, Item, Locale, MovieFilters, make_filters
-from app.session import Proposal, SessionState, Snapshot
+from app.session import Proposal, Reference, SessionState, Snapshot
 
 logger = logging.getLogger("prism.agent")
 
@@ -54,6 +54,9 @@ class Turn:
     memory: Memory = Memory()  # What the next message may refer to. A proposal ends it.
     search: tuple[int, int, str] | None = None  # Where in the message a title to search for stands, and its channel.
     trace: dict[str, Any] = field(default_factory=dict)  # Names from fixed sets only.
+    # Every work that the reply goes by, also if it does not name it. If one of them may not be shown any more, nobody
+    # gets the reply again: app/past.py.
+    about: tuple[Reference, ...] = ()
 
 
 class Composer(Protocol):
@@ -64,6 +67,12 @@ class Composer(Protocol):
     def advice(self, work: Work, liked: Work | None, lang: str) -> str | None: ...
 
     def chat(self, message: str, lang: str) -> str | None: ...
+
+
+class Clearance(Protocol):
+    """app/catalog/clearance.py"""
+
+    def __call__(self, references: Iterable[Reference], provider: str, model: str) -> Collection[Reference]: ...
 
 
 class _Clarify(Exception):
@@ -87,22 +96,51 @@ class _Turn:
     memory: Memory
     lang: str
     seed: str
+    about: dict[Reference, None] = field(default_factory=dict)  # What has been looked at so far. See Turn.
 
     @property
     def items(self) -> tuple[Item, ...]:
         return self.seen.items if self.seen else ()
 
+    def used(self, works: Iterable[Work | Reference]) -> None:
+        self.about.update(dict.fromkeys(one if isinstance(one, Reference) else one.reference for one in works))
+
+    def listed(self, found: Proposal, shortage: Shortage | None = None) -> None:
+        """A new list, or the attempts to explain that there is none."""
+        self.used(Reference(item.item_key, found.origin) for item in found.items)
+        self.used(shortage.works if shortage else ())
+
+    def on_the_page(self) -> dict[Reference, str]:
+        """What the session already had, with the titles."""
+        state, works = self.context.state, dict(self.memory.works)
+        return {**{Reference(item.item_key, seen.origin): item.title for seen in (self.seen, state.current) if seen for item in seen.items},
+                **{one: works[one.item_key] for one in self.memory.rests_on if one.item_key in works},
+                **{Reference(event.item_key, event.origin): event.title for event in state.active if event.origin and event.title}}
+
+    def named_in(self, reply: str) -> list[Reference]:
+        """What of it a reply names, wherever the words come from."""
+        return [one for one, title in self.on_the_page().items() if title in reply]
+
+    def resting(self, memory: Memory) -> Memory:
+        """The memory for the next message, with where each work in it has come from."""
+        before = {one.item_key: one for one in self.memory.rests_on} if self.memory.works else {}
+        now = {one.item_key: one for one in (*self.on_the_page(), *self.about)}
+        rests_on = [before[work[0]] if work in self.memory.works and work[0] in before else now.get(work[0]) for work in memory.works]
+        return replace(memory, rests_on=tuple(one for one in rests_on if one))
+
 
 class Agent:
     def __init__(self, parser: IntentParser, toolbox: Toolbox, new_id: Callable[[str], str], *,
-                 composer: Composer | None = None, takes_english: bool = True) -> None:
+                 composer: Composer | None = None, takes_english: bool = True, clearance: Clearance | None = None) -> None:
         """With a `composer`, a model may word answers that change nothing. Changes are always reported by templates.
-        `takes_english` is whether the parser reads instructions in English."""
+        `takes_english` is whether the parser reads instructions in English. `clearance` says which works of the catalogue
+        a model may be told the titles of. It is None if there is no catalogue but the one of the application."""
         self._parser = parser
         self._toolbox = toolbox
         self._new_id = new_id
         self._composer = composer
         self._takes_english = takes_english
+        self._clearance = clearance
 
     def respond(self, state: SessionState, message: str, domain: str, seen: Snapshot | None,
                 locale: Locale | None = None, seed: str = "") -> Turn:
@@ -118,11 +156,14 @@ class Agent:
                 memory = Memory(works=question.works) if question.works else now.memory.asking(None)
                 turn = Turn(voice.question(str(question), now.lang, self._takes_english), memory=memory, trace={"tool": "ask_user"})
             trace = {"tool": None, "source": "template", "scope": [], **turn.trace, "route": telemetry.route()}
-            return Turn(turn.reply, turn.proposal, turn.memory, turn.search, trace)
+            now.used(now.named_in(turn.reply))
+            return Turn(turn.reply, turn.proposal, now.resting(turn.memory), turn.search, trace, tuple(now.about))
 
     def _respond(self, now: _Turn, message: str) -> Turn:
         state, filters, items, memory = now.context.state, now.context.filters, now.items, now.memory
         accepted = offers.answer(message, memory.offer) if memory.offer else None
+        if accepted:
+            now.used(memory.rests_on)  # The offer may say what one of them is like.
         if accepted is False:
             return Turn(voice.question(offers.LEFT_AS_IT_IS, now.lang), memory=memory.asking(None), trace={"tool": "chat"})
         if isinstance(accepted, offers.ConfirmFeedback):
@@ -139,7 +180,7 @@ class Agent:
         if not accepted and (memory.works or memory.topic == MISSING) and offers.similar(message):
             return self._similar(now, message)
         intent = accepted or self._parse(
-            message, IntentContext(filters, tuple(i.title for i in items), state.current.avoided, memory.titles))
+            message, IntentContext(filters, tuple(i.title for i in items), state.current.avoided, memory.titles, self._cleared(now)))
         if isinstance(intent, ClarifyIntent):
             raise _Clarify(intent.question)
         if isinstance(intent, SearchIntent):
@@ -151,6 +192,17 @@ class Agent:
         if isinstance(intent, ConfirmIntent):
             return self._confirm(now, intent)
         return self._answer(now, intent, message)
+
+    def _cleared(self, now: _Turn) -> Callable[[str, str], Collection[str]] | None:
+        """Only asked if a model is. Without a word about where a title comes from, it is not cleared either."""
+        if self._clearance is None:
+            return None
+
+        def titles(provider: str, model: str) -> Collection[str]:
+            known = now.on_the_page()
+            fine = self._clearance(known, provider, model)
+            return {*known.values()} - {title for one, title in known.items() if one not in fine}
+        return titles
 
     def _parse(self, message: str, context: IntentContext) -> AnyIntent:
         try:
@@ -168,6 +220,7 @@ class Agent:
         work = self._toolbox.library.get({works[0][0]}, now.context.locale).get(works[0][0]) if len(works) == 1 else None
         domain = offers.channel(message) or work and work.domain
         themes = tuple(name for name in work.labels if name in (ALL_THEMES if domain == "movie" else THEMES))[:2] if work else ()
+        now.used([work] if work else ())
         if not themes:
             raise _Clarify(NO_SIMILAR)
         return Turn(voice.similar(work, domain, themes, now.lang), memory=now.memory.asking(_stored(SearchIntent(domain=domain, themes=themes))), trace={"tool": "ask_user"})
@@ -184,6 +237,7 @@ class Agent:
             there = self._toolbox.run("recommend", now.context, filters=make_filters(other, filters.themes), limit=now.context.state.current.limit)
         if not there.items:
             return None
+        now.listed(there)
         return Turn(voice.elsewhere(other, filters.themes, now.lang), memory=now.memory.asking(_stored(SearchIntent(domain=other, themes=filters.themes))), trace={"tool": "ask_user"})
 
     def _search(self, now: _Turn, intent: SearchIntent, message: str) -> Turn:
@@ -196,7 +250,10 @@ class Agent:
         return Turn(report.found(proposal, self._shortage(now, proposal), now.lang, now.seed), proposal, trace={"tool": "recommend"})
 
     def _shortage(self, now: _Turn, proposal: Proposal) -> Shortage | None:
-        return None if proposal.items else self._toolbox.why_empty(now.context, proposal)
+        """Why there is nothing on the list, if that is so. Either way the reply is about what was found."""
+        shortage = None if proposal.items else self._toolbox.why_empty(now.context, proposal)
+        now.listed(proposal, shortage)
+        return shortage
 
     def _record(self, now: _Turn, intent: FeedbackIntent) -> Turn:
         items = now.items
@@ -210,6 +267,7 @@ class Agent:
     def _write(self, now: _Turn, action: str, item: Item) -> Turn:
         proposal = self._toolbox.run("record_feedback", now.context, event_id=self._new_id("e"), action=action,
                                      item_key=item.item_key, title=item.title, snapshot_id=now.seen.snapshot_id)
+        now.used([Reference(item.item_key, now.seen.origin)])
         reply = report.recorded(action, proposal, self._shortage(now, proposal), now.lang, now.seed)
         return Turn(reply, proposal, trace={"tool": "record_feedback"})
 
@@ -282,7 +340,9 @@ class Agent:
 
     def _look(self, now: _Turn, tool: str, **args: Any) -> Facts:
         # A session without a language gets names in that of the question, as far as the catalogue has any.
-        return self._toolbox.look(tool, now.context, **args)
+        facts = self._toolbox.look(tool, now.context, **args)
+        now.used(facts.all_works)
+        return facts
 
     def _series_of(self, now: _Turn, ref: WorkRef | None) -> str | None:
         """The name to look for if somebody points at a work and asks about the others."""
@@ -390,6 +450,7 @@ class Agent:
             works = found.whole or found.works
             if not works:
                 raise _NoSuchTitle
+            now.used(works[:MOST])
             if len(works) > 1:
                 raise _Clarify(voice.which(works[:MOST], now.lang), [(w.item_key, w.title) for w in works[:MOST]])
             return works[0].item_key, works[0].title

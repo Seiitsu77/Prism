@@ -8,7 +8,7 @@ the catalogue is only that, and not the newest one there is.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal, Protocol
@@ -52,6 +52,19 @@ class Facts:
     def about(self) -> tuple[Work, ...]:
         """What "it" means in the next message."""
         return self.more.get("about", self.works)
+
+    @property
+    def all_works(self) -> tuple[Work, ...]:
+        """Every one that the answer may go by, also where it only gives a hint, such as what else is newer."""
+        return tuple(dict.fromkeys(_works_in((self.works, self.more))))
+
+
+def _works_in(value: Any) -> Iterator[Work]:
+    if isinstance(value, Work):
+        yield value
+    elif isinstance(value, (Mapping, tuple, list)):
+        for one in value.values() if isinstance(value, Mapping) else value:
+            yield from _works_in(one)
 
 
 def details(tool: str, topic: str, work: Work, today: date) -> Facts:

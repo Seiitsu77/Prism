@@ -25,6 +25,7 @@ from app.engine import EngineAdapter, RecommendFn, describe_engine, load_engine
 from app.errors import ServiceUnavailable, install_error_handlers
 from app.explanations import Explainer
 from app.library import CatalogLibrary, Library, MediaLibrary, bundled
+from app.past import Checks, NoChecks
 from app.schemas import (
     ChatRequest,
     ChatResponse,
@@ -47,6 +48,7 @@ from app.storage import InMemorySessionStore, SessionStore
 if TYPE_CHECKING:
     from app.agent.providers import Breaker
     from app.agent.telling import ModelComposer
+    from app.catalog.model_use import ModelUses
     from app.personalization.strategies import Strategy
 
 PREFIX = "/api/v2"
@@ -113,19 +115,24 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
                parser: IntentParser | None = None, store: SessionStore | None = None,
                strategy: Strategy | None = None, new_id: Callable[[str], str] = random_id,
                clock: Callable[[], datetime] = utcnow, library: Library | None = None,
-               composer: Composer | None = None) -> FastAPI:
+               composer: Composer | None = None, model_uses: Callable[[], ModelUses] | None = None) -> FastAPI:
     """Builds an isolated app. Tests inject the engine, parser, store, id factory, clock, the works to ask about, and
     whoever words the answers.
 
-    `strategy` takes the place of the one that the settings name, for one that has no setting yet.
+    `strategy` takes the place of the one that the settings name, for one that has no setting yet. `model_uses` reads the
+    decisions about what a model may be given. No setting names such a file yet, so nobody has allowed anything.
     """
     settings = settings or Settings.from_env()
     settings.validate()
     database = catalog = titles = search = None
+    checks: Checks = NoChecks()
+    clearance = None
     if settings.needs_database:
         # Imported here so that memory mode works without the database packages.
+        from app.catalog.clearance import Clearance
         from app.catalog.search import TitleSearch
         from app.catalog.serving import PostgresCatalog
+        from app.catalog.shown import Shown
         from app.catalog.titles import Titles
         from app.db import make_engine
         from app.engine.catalog import CatalogEngine
@@ -136,6 +143,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
         if settings.catalog == "postgres":
             catalog, titles = PostgresCatalog(database), Titles(database)
             search = TitleSearch(database, catalog)
+        # Also without the catalogue in PostgreSQL: a session may still have lists from when there was one.
+        checks, clearance = Shown(database, catalog and catalog.book), Clearance(database, model_uses)
     sessions = store or InMemorySessionStore()
     personalized = settings.personalization != "off" and not engine
     if strategy and not personalized:
@@ -162,8 +171,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
     explainer = Explainer(catalog, personal)
     toolbox = Toolbox(adapter, exclusions, Sources(library, explainer))
     parser, composer = parser or make_parser(settings), composer or make_composer(settings)
-    agent = Agent(parser, toolbox, new_id, composer=composer, takes_english=settings.intent_mode != "rules")
-    service = PrismService(sessions, agent, toolbox, new_id, search, explainer, clock)
+    agent = Agent(parser, toolbox, new_id, composer=composer, takes_english=settings.intent_mode != "rules", clearance=clearance)
+    service = PrismService(sessions, agent, toolbox, new_id, search, explainer, clock, checks)
     logger.info("Prism engine: %s, catalogue: %s, storage: %s, %s", identity.engine,
                 settings.catalog, settings.storage, personal.revision if personal else "personalization=off")
 

@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, select
 
+from app.catalog import rights
 from app.catalog.display import Name, folded, title_of
-from app.catalog.permissions import NEEDS, Permissions
+from app.catalog.permissions import NEEDS
 from app.catalog.serving import PostgresCatalog, served
 from app.db.connection import available
 from app.db.tables import catalog_entries, localized_titles
@@ -90,7 +91,7 @@ class TitleSearch:
 
     def _confirm(self, db: Connection, item_key: str, locale: Locale, *, hold: bool) -> None:
         # In the order in which an import and an approval take these locks, so that nobody waits in a circle.
-        permissions = Permissions(db, hold=hold)
+        permissions = rights.read(self._engine, db, hold=True) if hold else rights.current(self._engine, db)
         entry = select(catalog_entries.c.domain).where(catalog_entries.c.item_key == item_key, *served())
         title = localized_titles.c
         name = select(title.source, title.title_zh_cn, title.title_en).where(

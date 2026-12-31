@@ -1,6 +1,6 @@
 # 来源许可与展示资料
 
-更新于 2026-12-22，分支 `feature/agent-backend`。需要数据库迁移 `0005`。
+更新于 2026-12-31，分支 `feature/agent-backend`。需要数据库迁移 `0005`。
 
 - **许可登记**：每个来源可以用来做什么，由人逐项决定并留下依据。**没有登记的用途一律拒绝。**
 - **哪些地方真的会检查、哪些只是记录**，见 [Phase 6A 的审计](phase6a-permissions.md#一现有许可在哪里执行)。
@@ -12,9 +12,9 @@
 
 | 用途 | 在 Prism 里是什么 | 哪些操作要先查它 |
 |---|---|---|
-| `store` | 写入数据库和备份 | `import`、`approve`、`import-presentations`、`import-titles`，以及每次片名查询 |
-| `display` | 出现在推荐列表或卡片里 | `approve`、`import-presentations`、`import-titles`，以及每次片名查询 |
-| `embed` | 文本用来生成向量 | `approve --semantic-fields`、`export-texts`、`import-embeddings` |
+| `store` | 写入数据库和备份 | `import`、`approve`、`import-presentations`、`import-titles`，以及**每次读取** |
+| `display` | 出现在推荐列表或卡片里 | `approve`、`import-presentations`、`import-titles`，以及**每次读取** |
+| `embed` | 文本用来生成向量 | `approve --semantic-fields`、`export-texts`、`import-embeddings`，以及每次向量检索 |
 | `redistribute` | 数据离开数据库 | `approve --allow-export`、`export-texts` |
 | `train` | 训练模型 | 只登记。Prism 的后端不训练模型 |
 | `image` | 海报等图片 | 只登记。目前不处理图片 |
@@ -63,7 +63,29 @@ app\.venv\Scripts\python -m app.db permissions
 
 ### 改为不允许之后
 
-新的导入、审核、导出和向量立即被拒绝，[中英文片名](bilingual-titles.md#许可与删除)立即停止返回。**已有的内容不会自动撤下或删除**，因为该怎么处理取决于条款。`permissions` 会在 `not_permitted` 里列出还有哪些内容在用而没有许可，这时退出码为 1，可以用来定期检查。然后由人决定：
+**从下一次请求起，这个来源的内容全部停用，不用重启。** 明确拒绝、已经到期、从未登记，三种情况一样处理。读不到登记时，用到片库的请求返回 503，不写入任何内容，也不沿用上一次的结果。
+
+| 哪里 | 停用后 |
+|---|---|
+| 推荐、搜索、助手查资料、推断口味 | 不再出现，不论是否带语言。作品和片名分别查各自的来源 |
+| 推荐理由 | 404 `ITEM_UNAVAILABLE`。理由参照的那部停用时，不再给出个性化理由 |
+| 向量，只有 `embed` 失效时 | 不参与检索，也不代表用户的口味。作品仍可以按标签等其他方式推荐 |
+| 会话里的旧列表 | 只要有一部停用，整份显示为空。编号和版本不变，读取不写入 |
+| 收藏、喜欢和看过 | 记录、计数和编号都保留，仍可撤销，片名为空 |
+| 助手的旧回复和记忆 | 提到过它的回复换成中性提示，“刚才那部”不再指向它 |
+
+导入、审核、导出和写入向量照旧被拒绝。
+
+**怎样保证一致：**
+
+- 每个请求读一次登记，整个请求都用这一份。超过 1 秒（例如在等模型）就重新读，不跨请求保存。
+- 写入前在同一个事务里再读一次。有内容在这期间停用时，什么都不写，整个请求重做一次。再次遇到变化就返回 503，用户可以重试。
+- 等模型时不占用数据库连接。模型写的推荐理由，返回前也再查一次。
+- 只读的请求以它读到登记的那一刻为准。在那之后才记下的拒绝，从下一次请求起生效。
+
+**重新允许后**，旧列表和片名会恢复，但只限作品、快照和片名都与当时完全相同的。停用期间被删除、撤下或换过内容的，继续隐藏。用户已经撤销的反馈不会回来。许可没有中断过时，旧列表保持原样，不因为改名或撤下而变化。
+
+**数据不会自动删除**，因为该怎么处理取决于条款。`permissions` 会在 `not_permitted` 里列出还留着哪些内容，这时退出码为 1，可以用来定期检查。服务启动时，如果目录里有来源不能展示，日志会写明有几个。然后由人决定：
 
 | 要做的 | 命令 |
 |---|---|
@@ -74,15 +96,15 @@ app\.venv\Scripts\python -m app.db permissions
 
 这几步都不需要许可。正在进行的写入会先完成，决定随后生效，所以不会有决定之后才提交的旧写入。
 
-许可到期也一样：新操作被拒绝，已有内容继续提供，直到有人处理。
-
 ### 从旧版本升级
 
-迁移不会替以前的数据补登记，因为没有人问过。升级后：
+**2026-12-31 起，没有登记的来源升级后会立即停用**，列表可能变空，收藏的片名会消失。登记之后恢复。迁移不会替以前的数据补登记，因为没有人问过。
 
-- 已经审核过的作品**照常推荐**，已有向量照常可用。
-- 再次导入、审核、导出或导入向量之前，要先登记。
-- `permissions` 会列出这些内容都还没有许可。
+升级前先做[只读核验](permission-enforcement-plan.md#升级前的只读核验)：`permissions` 的退出码必须是 0，再查只留在旧会话里的来源。发现问题就停止升级，由有权决定的人登记，或者接受它们停用。**这两步还没有在任何真实数据库上运行过。**
+
+升级前的聊天没有记录回复提到了哪些作品。用户重发那时的请求，会得到中性提示，助手也会忘掉“刚才那部”。
+
+**不要在有来源停用时直接换回旧版本**，旧片名会立即重新出现，见[回退风险](permission-enforcement-plan.md#回退风险)。
 
 ## 展示资料
 
@@ -125,15 +147,18 @@ app\.venv\Scripts\python -m app.db remove-presentations --source synthetic
 |---|---|
 | `app.catalog.permissions.decide(engine, source, uses, allowed=…, basis=…, decided_by=…, terms=Terms(…))` | 记录决定 |
 | `app.catalog.permissions.overview(engine)` | 与 `permissions` 命令相同 |
-| `app.catalog.permissions.Permissions(db).require(source, *uses)` | 没有许可时抛出 `NotPermitted`，并让新的决定等到本事务结束 |
+| `app.catalog.permissions.Permissions(db).require(source, *uses)` | 写入时用。没有许可时抛出 `NotPermitted`，并让新的决定等到本事务结束 |
+| `app.catalog.rights.current(engine, db)` | 读取时用。这个请求已经读过登记时直接用，读不到时 503 |
+| `app.catalog.shown.Shown(engine).hidden(references)` | 给用户看过的作品里，哪些现在不能再展示 |
 | `app.catalog.presentations.import_presentations(engine, lines, strict=False)` | 导入展示资料 |
 | `app.catalog.presentations.remove_presentations(engine, source)` | 删除一个来源的展示资料 |
 
-以后新增使用外部数据的操作时，在 `permissions.NEEDS` 里写明需要哪些用途，并在写入的同一事务里先调用 `require`。
+以后新增使用外部数据的操作时，在 `permissions.NEEDS` 里写明需要哪些用途。写入时在同一事务里先调用 `require`，读取时用 `rights.current`。助手的新回答要把用到的作品记进 `_Turn.used`，否则重发请求时无法判断能否展示。
 
 ## 已知限制
 
 - 程序不核实是谁做的决定，权限取决于谁能连接数据库。
-- 推荐接口在每次请求时不查登记，只在审核时查。要立即停止展示，请撤下作品。只有片名查询每次都查。
+- 已经打开的页面收不回来，要等它刷新或发出下一次请求。
+- 会话存在内存里时，写入前的复核和写入不在同一个事务里，中间有不到一次请求的空隙。下一次读取会再次过滤。
 - 没有到期提醒，要定期运行 `permissions`。
 - 直接写 SQL 可以绕过登记检查，只有研究来源另有数据库约束。

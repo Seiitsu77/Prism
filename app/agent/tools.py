@@ -7,7 +7,7 @@ Facts, which have no place for a change. There is no tool that takes SQL, an add
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Annotated, Any, ClassVar, Protocol
 
@@ -22,7 +22,7 @@ from app.explanations import Explainer
 from app.knowledge import MOST, Facts, KnowledgeSource
 from app.library import Library, MediaLibrary
 from app.schemas import LENGTH_FIELD, AnimeFilters, Domain, FeedbackAction, Filters, Identifier, Item, Limit, Locale, MovieFilters, Theme, make_filters
-from app.session import Exclusions, FeedbackEvent, Proposal, SessionState, Signals
+from app.session import Exclusions, FeedbackEvent, Origin, Proposal, Reference, SessionState, Signals
 from app.telemetry import aside, tool
 
 
@@ -41,6 +41,7 @@ class Shortage:
     bare: bool = False  # The channel has nothing to show, whatever is asked for.
     hidden: bool = False  # There are works for the same conditions, and feedback hides all of them.
     without: tuple[tuple[str, Item], ...] = ()  # "length", "themes" or "avoided", and a work that is there without it.
+    works: tuple[Reference, ...] = field(default=(), compare=False)  # All that this rests on.
 
 
 class _Args(BaseModel):
@@ -146,21 +147,26 @@ class WhyEmpty(_EngineTool):
             active = [*active, event]
         domain, hides = filters.domain, self._exclusions.keys(filters.domain, active, empty.ranked_at)
         avoided = empty.avoided if domain == "movie" else ()
+        proof: dict[Reference, None] = {}
 
         def ask(wanted: AnimeFilters | MovieFilters, avoid: tuple[str, ...], excluded: Sequence[str], limit: int = 1) -> tuple[Item, ...]:
-            return self._engine.recommend(wanted, limit, excluded, Signals.of(active), avoid, context.locale).items
+            found = self._engine.recommend(wanted, limit, excluded, Signals.of(active), avoid, context.locale)
+            # Of several, the one that takes the smallest step.
+            items = sorted(found.items, key=lambda item: getattr(item, LENGTH_FIELD[domain]) or float("inf"))[:1] if limit > 1 else found.items
+            origin = Origin(found.identity.catalog_revision, found.display and found.display.title_revision)
+            proof.update(dict.fromkeys(Reference(item.item_key, origin) for item in items))
+            return tuple(items)
 
         without: list[tuple[str, Item]] = []
         if filters.length_limit is not None and (longer := ask(make_filters(domain, filters.themes), avoided, hides, MAX_LIMIT)):
-            # The one that takes the smallest step.
-            without.append(("length", min(longer, key=lambda item: getattr(item, LENGTH_FIELD[domain]) or float("inf"))))
+            without.append(("length", longer[0]))
         if filters.themes and (others := ask(make_filters(domain, (), filters.length_limit), avoided, hides)):
             without.append(("themes", others[0]))
         if avoided and (others := ask(filters, (), hides)):
             without.append(("avoided", others[0]))
         hidden = bool(hides) and bool(ask(filters, avoided, ()))
         bare = not without and not hidden and not ask(make_filters(domain), (), ())
-        return Shortage(bare, hidden, tuple(without))
+        return Shortage(bare, hidden, tuple(without), tuple(proof))
 
 
 # --- Tools that only read ----------------------------------------------------------------------------------------

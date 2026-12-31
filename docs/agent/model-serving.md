@@ -62,7 +62,7 @@ JSON 记录 ──import──▶ media_items ──approve──▶ catalog_ent
 
 ### 彻底删除
 
-撤下只是停止推荐，旧版本留在 `catalog_entries` 里，用来复现以前的列表。来源条款要求删除数据时，先撤下，再执行：
+撤下只是停止推荐，旧版本留在 `catalog_entries` 里，用来复现以前的列表。来源条款要求删除数据时，**先登记为不允许**，这样会话里的旧片名也会立即停用，再撤下，然后执行：
 
 ```sql
 BEGIN;
@@ -74,7 +74,8 @@ COMMIT;
 ```
 
 - 然后重启服务，清掉进程内存里的副本。
-- 会话历史 `snapshot_items` 仍保留当时显示的标题和标签。它们是否也要删除，由条款决定。
+- **会话记录里仍有片名**：`snapshot_items`、`search_hits`、`interaction_events`、`idempotency_records` 的旧回复，以及 `sessions.offer`。登记为不允许之后它们不再显示，但仍在库里。是否也要删除，由条款决定。现在只能删除[整个会话](persistence.md#保留与删除)，用户的反馈会一起丢掉。
+- 没有先登记为不允许就删除的话，旧列表仍会显示，直到会话失效。
 - 直接删除 `media_items` 里审核过的作品会被外键拒绝。
 
 ## 字段映射
@@ -179,6 +180,8 @@ app\.venv\Scripts\python -m uvicorn app.main:app --port 8000 --log-config app/lo
 | `total_ms` | 从进入处理到生成响应，含会话读写。不含 `queued_ms` |
 | `queued_ms` | 从服务收到请求到开始处理，即等工作线程的时间。`search` 和 `explanation` 也有 |
 | `load_ms` `save_ms` | 读取会话、保存结果的耗时 |
+| `rights_ms` | 核对会话里的旧内容现在能否展示的耗时，见 [source-permissions.md](source-permissions.md#改为不允许之后) |
+| `started_over` | 只有处理途中有许可失效、整个请求重做过一次时才有，值为 `true` |
 | `pool_ms` `db_ms` `commit_ms` | 取得连接、查询和提交的耗时，已包含在其他各段里。只有用到数据库时才有 |
 | `cpu_ms` `pid` | 占用处理器的时间，以及处理它的进程的编号 |
 | `engine_ms` | 引擎调用总耗时。自带目录时就是排序耗时 |

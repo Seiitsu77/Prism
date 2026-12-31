@@ -249,7 +249,9 @@ def test_names_are_read_once_and_each_list_asks_only_whether_they_changed(films,
     event.listen(app.state.database, "before_cursor_execute", lambda c, cur, statement, *_: statements.append(statement))
     api.recommend(MOVIES, locale="zh-CN")
     assert not any("FROM localized_titles" in s for s in statements)
-    assert sum("title_revisions" in s for s in statements) == 1
+    # Once with the candidates, and then twice with the permissions: at the start and when the list is written.
+    assert sum("title_revisions" in s for s in statements) == 3
+    assert sum("source_permissions" in s for s in statements) == 2
     import_titles(films.engine, bundle({**FILMS, "C": ("新名", None)}))
     statements.clear()
     assert "新名" in api.recommend(MOVIES).text

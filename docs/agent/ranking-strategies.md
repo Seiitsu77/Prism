@@ -106,7 +106,7 @@ EngineAdapter ─ 逐项检查后才存入快照
 
 - 换策略只要改配置并重启，不用处理数据。已经显示的列表不变，下一份列表才用新策略。
 - 每份快照记下当时的策略（`config_revision`）、实际的依据（`model_version`）和目录版本，所以**换过策略以后，以前的列表仍能用当时的策略重算**。
-- `app/personalization/replay.py` 的 `replay(engine)` 会对库里的每份列表这样做，只读，结果有四种：
+- `app/personalization/replay.py` 的 `replay(engine)` 会对库里的每份列表这样做，只读，结果有六种：
 
 | 结果 | 含义 |
 |---|---|
@@ -114,6 +114,8 @@ EngineAdapter ─ 逐项检查后才存入快照
 | `different` | 不同。说明有改动没有换版本，或策略用了 `Context` 以外的信息 |
 | `another_version` | 用的是现在没有的策略或版本 |
 | `vectors` | 用了向量，没有尝试，[原因](personalization.md#版本与复现) |
+| `names_removed` | 当时的片名已删除，或片名的来源现在不许使用，没有尝试 |
+| `not_permitted` | 当时的目录里有来源现在不许使用，没有尝试。重新允许后可以再算 |
 
 要一直能重算，旧版本的代码就得留着。不留也可以，那些列表会记为 `another_version`，内容不受影响。
 

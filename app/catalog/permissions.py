@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, text
+from sqlalchemy import Connection, Engine, func, insert, select, text
 
 from app.catalog.records import not_cleared, research_only
 from app.db.connection import reading
@@ -31,9 +31,12 @@ NEEDS = {
     "titles": ("store", "display"),
 }
 
-_LATEST = """
-    SELECT DISTINCT ON (source, use) *, valid_until < CAST(now() AT TIME ZONE 'UTC' AS date) AS ended
-      FROM source_permissions ORDER BY source, use, decision DESC"""
+# All of them, because it matters whether a permission was interrupted. There are a few for each source. The moment is
+# there even if nobody has decided anything, and so is the latest revision of the names, which saves asking for it.
+_DECISIONS = """
+    SELECT moment.*, p.*, p.valid_until < CAST(moment.at AT TIME ZONE 'UTC' AS date) AS ended
+      FROM (SELECT now() AS at, (SELECT max(revision) FROM title_revisions) AS title_revision) moment
+      LEFT JOIN source_permissions p ON true ORDER BY p.decision"""
 
 _IN_USE = """
     WITH served AS (
@@ -79,7 +82,14 @@ class Permissions:
     def __init__(self, db: Connection, *, hold: bool = True) -> None:
         if hold:
             db.execute(text("LOCK TABLE source_permissions IN SHARE MODE"))
-        self.latest = {(row.source, row.use): row for row in db.execute(text(_LATEST))}
+        rows = db.execute(text(_DECISIONS)).all()
+        self.at: datetime = rows[0].at  # By the clock of the database, and never later than what was read.
+        self.title_revision: int = rows[0].title_revision
+        self._decisions: dict[tuple[str, str], list[Any]] = {}
+        for row in rows:
+            if row.decision is not None:
+                self._decisions.setdefault((row.source, row.use), []).append(row)
+        self.latest = {key: decisions[-1] for key, decisions in self._decisions.items()}
 
     def problem(self, source: str, *uses: str) -> str | None:
         """Why the source may not be used in all of these ways, or None."""
@@ -87,6 +97,22 @@ class Permissions:
             if reason := self._why_not(source, use):
                 return f"{source} has no permission for {use!r}: {reason}"
         return None
+
+    def since(self, source: str, *uses: str, at: datetime | None = None) -> datetime | None:
+        """Since when the source may be used in all of these ways without any interruption, or None if it may not.
+
+        `at` looks at how it was then. What a source has after an interruption may be something else than before.
+        """
+        if at is None and self.problem(source, *uses):
+            return None
+        starts = []
+        for use in uses:
+            runs = _runs(self._decisions.get((source, use), ()))
+            covering = runs[-1:] if at is None else [run for run in runs if run[0] <= at and (run[1] is None or at < run[1])]
+            if not covering:
+                return None
+            starts.append(covering[0][0])
+        return max(starts)
 
     def require(self, source: str, *uses: str) -> None:
         if problem := self.problem(source, *uses):
@@ -108,6 +134,21 @@ class Permissions:
         return None
 
 
+def _runs(decisions: Sequence[Any]) -> list[tuple[datetime, datetime | None]]:
+    """From when until when something was allowed. A renewal in time goes on with the same one."""
+    runs: list[tuple[datetime, datetime | None]] = []
+    for row in decisions:
+        start, going = row.created_at, bool(runs) and (runs[-1][1] is None or row.created_at < runs[-1][1])
+        if going:
+            start, _ = runs.pop()
+        if row.allowed and row.max_age_days is None and row.notice is None:  # As in _why_not.
+            end = row.valid_until and datetime.combine(row.valid_until + timedelta(days=1), time(), timezone.utc)
+            runs.append((start, end and max(end, row.created_at)))
+        elif going:
+            runs.append((start, row.created_at))
+    return runs
+
+
 def decide(engine: Engine, source: str, uses: Sequence[str], *, allowed: bool, basis: str, decided_by: str,
            terms: Terms = Terms()) -> dict[str, Any]:
     """Records a decision for each use, unless the current one is the same. Earlier ones stay on record.
@@ -124,7 +165,10 @@ def decide(engine: Engine, source: str, uses: Sequence[str], *, allowed: bool, b
         new = [use for use in dict.fromkeys(uses)
                if (row := latest.get((source, use))) is None or {name: getattr(row, name) for name in values} != values]
         if new:
-            db.execute(insert(source_permissions), [{"source": source, "use": use, **values} for use in new])
+            # The time at which it has got its turn, and not the one at which it began to wait. So the decisions are in
+            # order, and nothing that was written before a denial can look as if it came after the next permission.
+            now = db.scalar(select(func.clock_timestamp()))
+            db.execute(insert(source_permissions), [{"source": source, "use": use, **values, "created_at": now} for use in new])
     found = next(found for found in overview(engine) if found["source"] == source)
     return {"recorded": new, "unchanged": [use for use in dict.fromkeys(uses) if use not in new], **found}
 

@@ -10,6 +10,7 @@ from sqlalchemy import event
 
 from app import synthetic
 from app.catalog.approval import approve, withdraw
+from app.catalog import rights
 from app.catalog.semantic import MAX_INTERESTS, Approximate, SemanticRetrieval
 from app.db.embeddings import EmbeddingSpace
 from app.personalization.engine import NEIGHBOURS, PersonalizedEngine
@@ -741,13 +742,15 @@ def test_the_number_of_queries_depends_neither_on_likes_nor_on_items(cinema):
             for likes in (0, 1, 5, 100):
                 for _ in range(2):  # The first one may have to load records.
                     sent.clear()
-                    engine(filters=MOVIES, limit=10, excluded=works[:likes], signals=Signals(tuple(works[:likes])))
+                    with rights.request():
+                        engine(filters=MOVIES, limit=10, excluded=works[:likes], signals=Signals(tuple(works[:likes])))
                     assert all(statement.lstrip().startswith("SELECT") for statement in sent)
                 counts[name, likes] = len(sent)
     finally:
         event.remove(cinema.engine, "before_cursor_execute", listen)
-    assert counts == {("labels", 0): 2, ("labels", 1): 2, ("labels", 5): 2, ("labels", 100): 2,
-                      ("semantic", 0): 2, ("semantic", 1): 5, ("semantic", 5): 9, ("semantic", 100): 9}
+    # One of them each time is the register of permissions. Candidates and vectors go by the same reading.
+    assert counts == {("labels", 0): 3, ("labels", 1): 3, ("labels", 5): 3, ("labels", 100): 3,
+                      ("semantic", 0): 3, ("semantic", 1): 6, ("semantic", 5): 10, ("semantic", 100): 10}
 
 
 def test_the_log_has_numbers_and_no_taste(cinema, visit, lines, caplog):

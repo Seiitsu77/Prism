@@ -129,7 +129,7 @@ def _asked(message: str, now: dict[str, Any] | None = None) -> str:
 
 def _now(channel: str, themes: tuple[str, ...] = (), avoid: tuple[str, ...] = (), titles: tuple[str, ...] = (), **limit: int) -> dict[str, Any]:
     return {"channel": channel, "themes": themes, "limit": {name: value for name, value in limit.items() if value} or None, "avoid": avoid,
-            "titles": {str(place): title for place, title in enumerate(titles, 1)}}
+            "titles": {str(place): title for place, title in enumerate(titles, 1) if title}}
 
 
 # Half of them come without "now", because the question may, too.

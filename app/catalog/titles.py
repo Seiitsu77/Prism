@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 from sqlalchemy import ARRAY, Connection, Engine, Text, any_, delete, func, insert, literal, select, text, update
 
+from app.catalog import rights
 from app.catalog.jsonfiles import explain
 from app.catalog.permissions import NEEDS, Permissions
 from app.catalog.records import not_a_name
@@ -185,8 +186,8 @@ class Titles:
     def lookup(self, item_keys: Iterable[str]) -> list[dict[str, Any]]:
         """The names of these films in the order they were first asked for, read all at once.
 
-        A film that is unknown, not approved (any more), without names, or whose source may not be
-        stored and shown, is left out. The caller cannot tell which of these it is.
+        A film that is unknown, not approved (any more), without names, or whose source or that of its names may
+        not be stored and shown, is left out. The caller cannot tell which of these it is.
         """
         wanted = list(dict.fromkeys(item_keys))
         if not self._slots.acquire(timeout=LOOKUP_SECONDS):
@@ -206,8 +207,9 @@ class Titles:
         moment = self._engine.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
         with available(), moment.begin() as db:
             db.execute(text(f"SET LOCAL statement_timeout = '{LOOKUP_SECONDS}s'"))
-            permissions = Permissions(db, hold=False)
-            return [row for row in db.execute(rows) if not permissions.problem(row.source, *NEEDS["titles"])]
+            permissions = rights.current(self._engine, db)
+            return [row for row in db.execute(rows) if not permissions.problem(row.source, *NEEDS["titles"])
+                    and not permissions.problem(row.item_key.split(":")[1], *NEEDS["served"])]
 
     def warn_if_missing(self) -> None:
         """Films without a row in localized_titles are left out as soon as somebody names a language."""

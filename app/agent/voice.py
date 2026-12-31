@@ -505,7 +505,9 @@ def elsewhere(domain: str, themes: Sequence[str], lang: str) -> str:
 
 
 def confirm(action: str, title: str, lang: str) -> str:
-    """Asks before writing what only a model has read in the message."""
+    """Asks before writing what only a model has read in the message. The title is empty if it may not be shown now."""
+    if action == "undo" and not title:
+        return "要撤销最近一次反馈吗？" if lang == "zh" else "Shall I undo your last feedback?"
     if lang == "zh":
         return {"watched": f"要把《{title}》标记为看过吗？", "save": f"要收藏《{title}》吗？", "like": f"要记下你喜欢《{title}》吗？",
                 "skip": f"要跳过《{title}》吗？", "undo": f"要撤销最近一次反馈吗？就是《{title}》那次。"}[action]
