@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.agent.evidence import ALL_THEMES
 from app.agent.intents import IntentContext
 from app.agent.local_model import from_json
-from app.agent.providers import Request, Unavailable
+from app.agent.providers import Request, Unavailable, nothing_to_check
 
 LONGEST_MESSAGE = 300
 MOST_TITLES, LONGEST_TITLE = 20, 40
@@ -173,7 +173,8 @@ def now(context: IntentContext) -> dict[str, Any]:
 
 def request(message: str, context: IntentContext | None) -> Request:
     """The question. With and without a context everything else in it is the same."""
-    return Request(PROMPT, EXAMPLES, _asked(message, now(context) if context else None), SCHEMA, 420)
+    return Request(PROMPT, EXAMPLES, _asked(message, now(context) if context else None), SCHEMA, 420,
+                   still=context.still if context else nothing_to_check)
 
 
 def read(answer: str) -> Reading:

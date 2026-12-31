@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from app import past
-from app.agent import voice
+from app.agent import choosing, reading, voice
 from app.agent.intents import IntentContext
 from app.agent.memory import Memory
+from app.agent.orchestrator import Agent, _Turn
 from app.agent.telling import ModelComposer
 from app.catalog.permissions import _runs
+from app.errors import Ended
 from app.knowledge import details
 from app.library import work_of
 from app.schemas import MovieItem, make_filters
@@ -113,13 +115,59 @@ def test_a_model_only_gets_the_titles_that_are_cleared_for_it():
 
     def cleared(provider, model):
         asked.append((provider, model))
-        return {"Orbit 8"}
+        return ("", "Orbit 8"), ("", "Orbit 8")
     context = IntentContext(make_filters("movie"), ("Echo Bay", "Orbit 8"), (), ("Echo Bay", "Orbit 8"), cleared)
     told = context.for_model(Stream())
     assert (told.titles, told.focus, asked) == (("", "Orbit 8"), ("Orbit 8",), [("scripted", "none")])
     assert context.titles == ("Echo Bay", "Orbit 8")  # The rules still go by all of them: they are no model.
     alone = replace(context, cleared=None)
     assert alone.for_model(Stream()) is alone  # Works that come with the application.
+
+
+@pytest.mark.parametrize("remembered, refused, told", [
+    ([A], [], (("Same", "Same", "Other"), ("Same",))),
+    ([A], [A], (("", "", "Other"), ("",))),  # Whose name it is does not show in a question.
+    ([A], [B], (("", "", "Other"), ("",))),
+    ([], [], (("", "", "Other"), ("",))),  # Something is remembered, and nobody knows where it is from.
+])
+def test_it_goes_by_the_work_and_not_by_its_name(remembered, refused, told):
+    listed = tuple(item(key, title) for key, title in ((A, "Same"), (B, "Same"), ("movie:b:3", "Other")))
+    memory = Memory(works=((A, "Same"),), rests_on=tuple(Reference(key, FROM) for key in remembered))
+    page = replace(LIST, items=listed)
+    turn = _Turn(SimpleNamespace(state=SessionState(1, page)), page, memory, "zh", "seed")
+    agent = Agent(None, None, None, clearance=lambda known, *_: {one for one in known if one.item_key not in refused})
+    assert agent._cleared(turn)("ollama", "test") == told
+
+
+@pytest.mark.parametrize("ask", [choosing.request, reading.request])
+def test_a_question_can_tell_whether_it_may_still_be_sent(ask):
+    """It has been put together, and only then somebody decides otherwise. The other way round it is no worse."""
+    now = [(("Echo Bay", "Orbit 8"), ("Echo Bay",))]
+    context = IntentContext(make_filters("movie"), ("Echo Bay", "Orbit 8"), (), ("Echo Bay",), lambda *_: now[0])
+    question = ask("hm", context.for_model(Stream()))
+    assert "Echo Bay" in question.question
+    question.still()
+    for fewer in ((("", "Orbit 8"), ("Echo Bay",)), (("Echo Bay", "Orbit 8"), ("",))):
+        now[0] = fewer
+        with pytest.raises(Ended):
+            question.still()
+    now[0] = (("", ""), ("",))
+    nothing = ask("hm", context.for_model(Stream()))
+    now[0] = (("Echo Bay", ""), ("",))
+    nothing.still()
+    assert "Echo Bay" not in nothing.question
+
+
+def test_a_question_without_titles_asks_nobody():
+    def cleared(*_):
+        raise AssertionError("nothing in it is anybody's")
+    for context in (IntentContext(make_filters("movie"), cleared=cleared), IntentContext(make_filters("movie"), ("x",))):
+        choosing.request("hm", context.for_model(Stream())).still()
+    left_out = IntentContext(make_filters("movie"), ("Echo Bay",), (), ("Echo Bay",), still=cleared)
+    external = choosing.request("hm", left_out, titles=False)
+    external.still()
+    assert "Echo Bay" not in external.question
+    reading.request("hm", None).still()
 
 
 def test_a_model_is_not_told_about_a_work_of_the_catalogue():

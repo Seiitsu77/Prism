@@ -72,6 +72,11 @@ class StorageUnavailable(ServiceUnavailable):
     """The database is down, overloaded or too slow. Nothing was written, or a retry will tell."""
 
 
+class Ended(ServiceUnavailable):
+    """Something that a request goes by may not be used any more. The request starts over, so that nobody gets to see
+    this: app/service.py."""
+
+
 def _envelope(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status, headers)
 

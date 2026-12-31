@@ -5,13 +5,16 @@ backend may decide, and the orchestrator validates it before choosing a tool.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from app.agent.genres import MOVIE_GENRES
+from app.agent.providers import nothing_to_check
+from app.errors import Ended
 from app.schemas import MAX_THEMES, AnimeFilters, Domain, FeedbackAction, MovieFilters, PositiveInt, Theme
 
 
@@ -125,25 +128,35 @@ Intent = Annotated[
 intent_adapter: TypeAdapter[AnyIntent] = TypeAdapter(Intent)
 
 
+Titles = tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class IntentContext:
     """All a parser gets to see besides the message: active filters and the titles on screen."""
 
     filters: AnimeFilters | MovieFilters
-    titles: tuple[str, ...] = ()
+    titles: Titles = ()
     avoided: tuple[str, ...] = ()  # Genres that movies are not to have.
-    focus: tuple[str, ...] = ()  # The titles that the last answers were about.
-    # Which of the titles a model may be given, by its provider and its name. None if all of them come with the
-    # application. The parser itself goes by all of them: it runs here, and is no model.
-    cleared: Callable[[str, str], Collection[str]] | None = field(default=None, compare=False, repr=False)
+    focus: Titles = ()  # The titles that the last answers were about.
+    # What of `titles` and of `focus` a model may be given at this moment, by its provider and its name, with "" for the
+    # others. None if all of them come with the application. The parser itself goes by all of them: it runs here, and is
+    # no model.
+    cleared: Callable[[str, str], tuple[Titles, Titles]] | None = field(default=None, compare=False, repr=False)
+    still: Callable[[], None] = field(default=nothing_to_check, compare=False, repr=False)  # For the question: see Request.
 
     def for_model(self, provider: Any) -> IntentContext:
-        """What can be put into a question to a model. The other titles keep their place, but are not told."""
+        """What can be put into a question to a model, which is to be asked at once. The other titles keep their place, but
+        are not told. Raises Ended if one of them may not even be shown any more."""
         if self.cleared is None or not (self.titles or self.focus):
             return self
-        cleared = self.cleared(getattr(provider, "name", ""), getattr(provider, "model", ""))
-        return replace(self, titles=tuple(title if title in cleared else "" for title in self.titles),
-                       focus=tuple(title for title in self.focus if title in cleared))
+        ask = partial(self.cleared, getattr(provider, "name", ""), getattr(provider, "model", ""))
+        titles, focus = told = ask()
+
+        def still() -> None:
+            if any(before and not now for one, other in zip(told, ask()) for before, now in zip(one, other)):
+                raise Ended()
+        return replace(self, titles=titles, focus=tuple(filter(None, focus)), still=still if any(titles + focus) else nothing_to_check)
 
 
 class IntentParser(Protocol):

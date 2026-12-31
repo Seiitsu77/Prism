@@ -144,7 +144,8 @@ def create_app(settings: Settings | None = None, *, engine: RecommendFn | None =
             catalog, titles = PostgresCatalog(database), Titles(database)
             search = TitleSearch(database, catalog)
         # Also without the catalogue in PostgreSQL: a session may still have lists from when there was one.
-        checks, clearance = Shown(database, catalog and catalog.book), Clearance(database, model_uses)
+        checks = shown = Shown(database, catalog and catalog.book)
+        clearance = Clearance(database, shown, model_uses)
     sessions = store or InMemorySessionStore()
     personalized = settings.personalization != "off" and not engine
     if strategy and not personalized:

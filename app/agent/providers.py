@@ -29,6 +29,10 @@ class ToolSpec:
     parameters: dict[str, Any]
 
 
+def nothing_to_check() -> None:
+    """For a question that has nothing in it that somebody has to allow."""
+
+
 @dataclass(frozen=True)
 class Request:
     """One question, complete: a provider adds nothing to it and remembers nothing of it.
@@ -44,6 +48,9 @@ class Request:
     most_tokens: int
     tools: tuple[ToolSpec, ...] = field(default=())
     varied: bool = False  # For wording. A choice has to come out the same every time, and a sentence had better not.
+    # Raises if what is in here may not be sent any more. Every provider calls it once it has waited for all that there is
+    # to wait for, so that nothing but the sending is left: what a model has got cannot be taken back.
+    still: Callable[[], None] = field(default=nothing_to_check, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -59,7 +66,8 @@ class Completion:
 
 class Provider(Protocol):
     def complete(self, request: Request) -> str:
-        """The text of the answer, which nobody has checked yet. Raises Unavailable, and nothing else, without one."""
+        """The text of the answer, which nobody has checked yet. Raises Unavailable without one, and nothing else but what
+        `request.still` raises."""
         ...
 
 

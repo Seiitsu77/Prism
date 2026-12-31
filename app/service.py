@@ -4,7 +4,8 @@ Nothing is locked while the agent works. If the session moved on in the meantime
 refused and the client refreshes, exactly as if its request had arrived later.
 
 What may be shown can change as well. app/past.py leaves out what may not whenever a session is read, and the commit
-looks once more. If something has ended in between, nothing is written and the request starts over.
+looks once more. So does app/catalog/clearance.py right before a model is told a title, because a look afterwards would be
+too late for that. If something has ended in between, nothing is written and the request starts over.
 
 Searching and explaining are not on that path. Neither changes a session: a search only leaves behind
 what it has found, so that a like can refer to it.
@@ -20,6 +21,7 @@ from app import past
 from app.agent.orchestrator import Agent
 from app.agent.tools import Toolbox, ToolContext
 from app.errors import (
+    Ended,
     InvalidRequest,
     ItemUnavailable,
     SearchNotFound,
@@ -53,10 +55,6 @@ SEARCH_TTL = timedelta(minutes=15)
 ATTEMPTS = 2
 
 T = TypeVar("T")
-
-
-class _Ended(Exception):
-    """Something that this request has made use of may not be shown any more."""
 
 
 @dataclass(frozen=True)
@@ -115,7 +113,7 @@ class PrismService:
             with self._checks.request():
                 try:
                     return attempt()
-                except _Ended:
+                except Ended:
                     note(started_over=True)
         raise StorageUnavailable()
 
@@ -255,7 +253,7 @@ class PrismService:
     def _still_fine(self, view: View, references: Iterable[Reference], db: Any | None = None) -> None:
         """Reads the permissions again. Whatever has become permitted meanwhile is no reason to start over."""
         if self._checks.hidden(references, db, again=True) - view.hidden:
-            raise _Ended()
+            raise Ended()
 
     def _once(self, token: str | None, key: RequestKey, request: Any, work: Callable[[Situation], Outcome],
               snapshot_id: str | None = None, search_id: str | None = None) -> Reply:

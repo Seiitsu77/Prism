@@ -47,7 +47,7 @@ class GeminiModel:
         start = perf_counter()
         try:
             answer = _Answer(on_text, start)
-            for event in self._events(json.dumps(self._body(request)).encode(), monotonic() + self._timeout):
+            for event in self._events(json.dumps(self._body(request)).encode(), monotonic() + self._timeout, request.still):
                 answer.take(event)
             return answer.finished(bool(request.tools), {tool.name for tool in request.tools})
         finally:
@@ -68,10 +68,12 @@ class GeminiModel:
             body["response_format"] = {"type": "text", "mime_type": "application/json", "schema": request.schema}
         return body
 
-    def _events(self, body: bytes, deadline: float) -> Iterator[dict[str, Any]]:
+    def _events(self, body: bytes, deadline: float, still: Callable[[], None]) -> Iterator[dict[str, Any]]:
         connection, size, data = None, 0, b""
         try:
             connection = self._connect(_left(deadline))
+            connection.connect()
+            still()
             connection.request("POST", PATH, body, {"Content-Type": "application/json", "x-goog-api-key": self._key})
             sock = connection.sock  # The connection lets go of it as soon as the server says that it is the last answer.
             sock.settimeout(_left(deadline))

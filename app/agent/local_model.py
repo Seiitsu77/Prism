@@ -129,7 +129,7 @@ class LocalModel:
             raise Unavailable("invalid", sent=True) from None
 
     def complete(self, request: Request) -> str:
-        return self._ask(_messages(request), _grammar(request), request.most_tokens)
+        return self._ask(_messages(request), _grammar(request), request.most_tokens, request.still)
 
     def stream(self, request: Request, on_text: Callable[[str], None] = lambda _: None) -> Completion:
         start = perf_counter()
@@ -141,13 +141,14 @@ class LocalModel:
                 on_text(piece)
 
         with self._ready() as deadline:
-            text, last = self._listen(deadline, self._body(_messages(request), _grammar(request), request.most_tokens, stream=True, varied=request.varied), take)
+            text, last = self._listen(deadline, self._body(_messages(request), _grammar(request), request.most_tokens, stream=True, varied=request.varied), take, request.still)
         return Completion(text, round(first[0], 3) if first else None, round((perf_counter() - start) * 1000, 3),
                           _count(last, "prompt_eval_count"), _count(last, "eval_count"))
 
-    def _ask(self, messages: list[dict[str, str]], schema: dict[str, Any] | None, most_tokens: int) -> str:
+    def _ask(self, messages: list[dict[str, str]], schema: dict[str, Any] | None, most_tokens: int,
+             still: Callable[[], None] | None = None) -> str:
         with self._ready() as deadline:
-            return _said(self._request("/api/chat", deadline, self._body(messages, schema, most_tokens, stream=False)))
+            return _said(self._request("/api/chat", deadline, self._body(messages, schema, most_tokens, stream=False), still))
 
     def _body(self, messages: list[dict[str, str]], schema: dict[str, Any] | None, most_tokens: int, *, stream: bool,
               varied: bool = False) -> dict[str, Any]:
@@ -216,11 +217,14 @@ class LocalModel:
         return entry is not None and entry.get("context_length", self._context) == self._context
 
     @contextmanager
-    def _open(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> Iterator[http.client.HTTPResponse]:
-        connection = _Connection(self._port, deadline)
+    def _open(self, path: str, deadline: float, body: dict[str, Any] | None = None,
+              still: Callable[[], None] | None = None) -> Iterator[http.client.HTTPResponse]:
+        connection, content = _Connection(self._port, deadline), json.dumps(body).encode() if body else None
         try:
-            connection.request("POST" if body else "GET", path, json.dumps(body).encode() if body else None,
-                               {"Content-Type": "application/json"})
+            if still:
+                connection.connect()
+                still()
+            connection.request("POST" if body else "GET", path, content, {"Content-Type": "application/json"})
             response = connection.getresponse()
             if response.status != 200:  # Redirects too. http.client follows none.
                 raise Unavailable("refused")
@@ -232,17 +236,19 @@ class LocalModel:
         finally:
             connection.close()  # Makes Ollama stop writing, too.
 
-    def _request(self, path: str, deadline: float, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        with self._open(path, deadline, body) as response:
+    def _request(self, path: str, deadline: float, body: dict[str, Any] | None = None,
+                 still: Callable[[], None] | None = None) -> dict[str, Any]:
+        with self._open(path, deadline, body, still) as response:
             content = response.read(_LARGEST_ANSWER + 1)
         if len(content) > _LARGEST_ANSWER:
             raise Unavailable("invalid")
         return _object(content)
 
-    def _listen(self, deadline: float, body: dict[str, Any], take: Callable[[str], None]) -> tuple[str, dict[str, Any]]:
+    def _listen(self, deadline: float, body: dict[str, Any], take: Callable[[str], None],
+                still: Callable[[], None]) -> tuple[str, dict[str, Any]]:
         """The whole text, and the last line, which has the counts."""
         text, size = [], 0
-        with self._open("/api/chat", deadline, body) as response:
+        with self._open("/api/chat", deadline, body, still) as response:
             while line := response.readline(_LARGEST_ANSWER + 1):
                 size += len(line)
                 if size > _LARGEST_ANSWER:

@@ -9,7 +9,8 @@ import pytest
 
 from app.agent import local_model
 from app.agent.local_model import MODEL, LocalModel, Unavailable
-from app.agent.providers import Request
+from app.agent.providers import Breaker, Request
+from app.errors import Ended
 from tests.agent.fake_ollama import NOTHING, FakeOllama, chat, proposal
 
 
@@ -69,6 +70,26 @@ def test_whether_the_question_was_sent(ollama, path, reply, reason, sent):
         ollama.model().complete(Request("", (), "x", {}, 5))
     assert (problem.value.sent, "/api/chat" in ollama.paths()) == (sent, sent)
     assert str(problem.value) == reason
+
+
+@pytest.mark.parametrize("way", ["complete", "stream"])
+def test_the_last_look_comes_after_all_the_waiting(ollama, way):
+    """What the model has got cannot be taken back, so nothing but the sending may be left by then."""
+    looks = []
+
+    def still():
+        looks.append(ollama.paths())
+        if len(looks) == 2:
+            raise Ended()
+    breaker = Breaker(ollama.model(), failures=1)
+    request = Request("", (), "x", None, 5, still=still)
+    getattr(breaker, way)(request)
+    assert looks == [["/api/tags", "/api/show", "/api/ps"]] and ollama.paths()[3:] == ["/api/chat"]
+    with pytest.raises(Ended):
+        getattr(breaker, way)(request)
+    assert ollama.paths()[4:] == ["/api/tags", "/api/ps"]
+    getattr(breaker, way)(request)  # The slot is free, and it was no failure of the model.
+    assert ollama.paths()[6:] == ["/api/tags", "/api/ps", "/api/chat"]
 
 
 def test_the_address_and_the_model_are_fixed():

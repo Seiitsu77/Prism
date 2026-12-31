@@ -6,6 +6,7 @@ import http.client
 import json
 import threading
 import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -14,6 +15,7 @@ from app.agent import choosing
 from app.agent.gemini import HOST, GeminiModel
 from app.agent.intents import IntentContext
 from app.agent.providers import Request, Unavailable
+from app.errors import Ended
 from app.schemas import make_filters
 
 USAGE = {"total_input_tokens": 1200, "total_output_tokens": 40, "total_thought_tokens": 25, "total_tokens": 1265}
@@ -85,6 +87,20 @@ def test_a_text(gemini):
     assert path == "/v1beta/interactions?alt=sse" and headers["x-goog-api-key"] == "not-a-key" and "key" not in path
     assert body["store"] is False and body["stream"] is True and body["model"] == "gemini-test" and body["input"] == "What?" and "tools" not in body
     assert "temperature" not in body["generation_config"]
+
+
+def test_the_last_look_comes_before_the_question(gemini):
+    looks, model = [], gemini.model()
+
+    def still():
+        looks.append(len(gemini.asked))
+        if len(looks) == 2:
+            raise Ended()
+    request = replace(PLAIN, still=still)
+    assert model.complete(request) == "fine"
+    with pytest.raises(Ended):
+        model.complete(request)
+    assert model.complete(request) == "fine" and looks == [0, 1, 1] and len(gemini.asked) == 2
 
 
 @pytest.mark.parametrize("pieces", [

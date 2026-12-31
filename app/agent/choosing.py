@@ -180,9 +180,10 @@ EXAMPLES = (
 
 def request(message: str, context: IntentContext, *, titles: bool = True) -> Request:
     """`titles` is off for a provider that is not on this computer: nobody has allowed those to leave it."""
-    now = reading.now(context if titles else IntentContext(context.filters, (), context.avoided))
-    focus = tuple(map(reading.shown, context.focus)) if titles else ()
-    return Request(prompts.load(prompts.CHOOSE), EXAMPLES, _asked(message, now, *focus), None, MOST_TOKENS, TOOLS)
+    if not titles:
+        context = IntentContext(context.filters, (), context.avoided)
+    question = _asked(message, reading.now(context), *map(reading.shown, context.focus))
+    return Request(prompts.load(prompts.CHOOSE), EXAMPLES, question, None, MOST_TOKENS, TOOLS, still=context.still)
 
 
 def read(answer: str) -> Choice:

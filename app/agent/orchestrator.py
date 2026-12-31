@@ -28,6 +28,7 @@ from app.agent.intents import (
     LookupIntent,
     SearchIntent,
     TalkIntent,
+    Titles,
     UndoIntent,
     WorkRef,
     intent_adapter,
@@ -36,7 +37,7 @@ from app.agent.lexicon import THEMES
 from app.agent.memory import MISSING, Memory
 from app.agent.questions import NO_SIMILAR
 from app.agent.tools import Shortage, Toolbox, ToolContext
-from app.errors import ItemUnavailable, ModelUnavailable
+from app.errors import Ended, ItemUnavailable, ModelUnavailable, StorageUnavailable
 from app.knowledge import MOST, Facts
 from app.library import Work
 from app.schemas import LIMIT_FIELD, AnimeFilters, Item, Locale, MovieFilters, make_filters
@@ -70,7 +71,7 @@ class Composer(Protocol):
 
 
 class Clearance(Protocol):
-    """app/catalog/clearance.py"""
+    """app/catalog/clearance.py. As of now, and it raises Ended if one of them may not even be shown any more."""
 
     def __call__(self, references: Iterable[Reference], provider: str, model: str) -> Collection[Reference]: ...
 
@@ -193,20 +194,26 @@ class Agent:
             return self._confirm(now, intent)
         return self._answer(now, intent, message)
 
-    def _cleared(self, now: _Turn) -> Callable[[str, str], Collection[str]] | None:
-        """Only asked if a model is. Without a word about where a title comes from, it is not cleared either."""
+    def _cleared(self, now: _Turn) -> Callable[[str, str], tuple[Titles, Titles]] | None:
+        """Only asked if a model is, and then right before. Without a word about where a title comes from, it is not
+        cleared, and neither is one that something else has, too, which is not: a question does not tell them apart."""
         if self._clearance is None:
             return None
 
-        def titles(provider: str, model: str) -> Collection[str]:
-            known = now.on_the_page()
+        def titles(provider: str, model: str) -> tuple[Titles, Titles]:
+            known, rests_on = now.on_the_page(), {one.item_key: one for one in now.memory.rests_on}
+            listed = [(Reference(item.item_key, now.seen.origin), item.title) for item in now.items] if now.seen else []
+            focus = [(rests_on.get(key), title) for key, title in now.memory.works]
             fine = self._clearance(known, provider, model)
-            return {*known.values()} - {title for one, title in known.items() if one not in fine}
+            barred = {title for one, title in (*known.items(), *listed, *focus) if one not in fine}
+            return tuple(tuple("" if title in barred else title for _, title in works) for works in (listed, focus))
         return titles
 
     def _parse(self, message: str, context: IntentContext) -> AnyIntent:
         try:
             return intent_adapter.validate_python(self._parser.parse(message, context))
+        except (Ended, StorageUnavailable):
+            raise  # No fault of the parser: this is about what it may tell a model.
         except Exception as exc:
             # Type only: validation errors quote the input, and messages must stay out of logs.
             logger.error("Intent parser failed: %s", type(exc).__name__)
