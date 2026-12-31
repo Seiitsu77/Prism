@@ -1,13 +1,14 @@
 """The shared acceptance cases prism-6a-synth-v1 as this module needs them. Films, records and grants are all invented.
 
 Which film a record is about, and what was said about which aspect, is given here as the cases state it. Nothing here
-matches titles or reads texts. The grants hold for this simulation only and are no permission for any real source.
+matches titles or reads texts. The grants hold for this simulation only and are no permission for any real source, and
+the checks stand for a snapshot that somebody has gone through. A real one would have to come from outside, too.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from tests.agent.evidence_permissions import Claim, Grant, Label, Request, State, add_grant, digest, receive
+from tests.agent.evidence_permissions import Check, Claim, Grant, Label, Request, State, add_check, add_grant, digest, receive
 
 NOW = datetime(2026, 12, 30, 20, tzinfo=timezone.utc)
 RUN, USER, EVENING = "run-1", "viewer-one", "evening-1"
@@ -44,7 +45,7 @@ RECORDS = {
     "R6": label(TEXTS["R6"], "synth-shop", "bundle/6", "not_a_film", "F1", "F2", voice="product"),
     "R7": label(TEXTS["R7"], "synth-forum", "post/7", "unmatched"),
     "R8": label(TEXTS["R8"], "synth-press", "column/8", "matched", "F5"),
-    "R9": label(TEXTS["R9"], "user", "said/9", "matched", "F2", field="statement", voice="self"),
+    "R9": label(TEXTS["R9"], "user", "said/9", "matched", "F2", field="statement", voice="self", owner=USER),
     "R10": label(TEXTS["R10"], "synth-library", "entry/10", "matched", "F1", field="plot", voice="reference", credit=CREDIT, spoiler=True),
 }
 CLAIMS = {
@@ -58,11 +59,23 @@ def grant(kind: str, number: str, source: str, uses: set[str], field: str = "rev
     return Grant(kind, f"{kind}-{number}", source, version, frozenset({field}), frozenset(uses), basis="prism-6a-synth-v1", **more)
 
 
+def consent(number: str, record: Label, *claims: Claim, user: str = USER, session: str = EVENING,
+            until: datetime = NOW + timedelta(hours=4)) -> Grant:
+    """What somebody said yes to: these things and no others, from this very record."""
+    return grant("consent", number, record.source, {"personalize"}, record.field, record.version, user=user, session=session, until=until,
+                 seal=record.seal, claims=frozenset(claims))
+
+
+def check(record: Label, rank: int | None = 1, number: str | None = None) -> Check:
+    number = number or f"{record.reference[7:]}{record.version.encode().hex()}{rank or 0:02x}"
+    return Check(f"check-{number}", record.reference, record.version, record.seal, rank, basis="prism-6a-synth-v1")
+
+
 # Only what the cases allow. R3 to R8 have none.
 GRANTS = (
     grant("terms", "0001", "synth-community", {"aggregate"}),
     grant("approval", "0001", "synth-community", {"aggregate"}, session=RUN, until=NOW + timedelta(hours=1)),
-    grant("consent", "0009", "user", {"personalize"}, "statement", user=USER, session=EVENING, until=NOW + timedelta(hours=4)),
+    consent("0009", RECORDS["R9"], *CLAIMS["R9"]),
     grant("approval", "0009", "user", {"personalize"}, "statement"),
     grant("terms", "0010", "synth-library", {"display"}, "plot", needs_credit=True),
     grant("approval", "0010", "synth-library", {"display"}, "plot"),
@@ -75,10 +88,15 @@ def ask(use: str, *, at: datetime = NOW, user: str | None = USER, session: str |
     return Request(use, at, user, session or (EVENING if use == "personalize" else RUN))
 
 
+def deliver(state: State, record: Label, rank: int | None = 1) -> tuple[State, str]:
+    """A record that the snapshot has as well. With `receive` alone there is only the word of the delivery."""
+    return receive(add_check(state, check(record, rank)), record)
+
+
 def world(*grants: Grant, records=RECORDS.values(), likes=("F2",)) -> State:
     state = State(likes=frozenset(likes))
     for one in (*GRANTS, *grants):
         state = add_grant(state, one)
     for one in records:
-        state, _ = receive(state, one)
+        state, _ = deliver(state, one)
     return state

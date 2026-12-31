@@ -10,9 +10,54 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都一致，开启后也一致。只有 `reply` 的文字从 2026-12-28 起不再与示例逐字相同，见[契约说明](#需要配合)。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 6A 复验修复
+
+2026-12-30，起点 `b3a061a`，当时本地与远端一致，工作区干净。只改了 `tests/agent/` 和 `docs/agent/`。`app/`、数据库、契约和其他模块都没有动，没有读真实数据，没有调用模型，没有推送。
+
+技术负责人复验合成权限原型时发现，它相信投递自己说的话。**服务没有引用这个原型，线上行为没有受影响。**
+
+- **先复现再修**：10 项反例在 `b3a061a` 上全部失败，修正后全部通过。
+- **原型**：投递的内容必须与外部核对结果逐项一致才能使用，版本新旧也只听核对结果。同一版本出现两种正文时整组停用。本人的同意只对一条记录和选中的几项有效。日志里的编号不能再靠试账号名对上。详见[复验后的修正](phase6a-permissions.md#五复验后的修正)。
+- **共同反例 C1 到 C5** 单独放在 `test_evidence_permissions_r1.py`，不计入原来的十条案例。
+- **两份停用方案**记录了技术评审意见：[影片和向量](permission-enforcement-plan.md#技术评审意见)、[旧列表](past-lists-plan.md#技术评审意见)，补充了升级前的只读核验、回退风险和合成 Linux 验收计划。**产品决定和契约变更都没有生效，本轮没有实施。**
+- 写意见时发现，之前的试改有三处还达不到要求：没有作品引用的旧回复会原样返回，引用没有记全回复里的片名，重新允许时不核对作品是否已删除或换过内容。`permissions` 命令也看不到只留在旧会话里的来源。
+
+### 测试
+
+全部是合成数据，不代表真实覆盖率、质量提升或可以上线。
+
+| 测试 | 起点 `b3a061a` | 修正后 |
+|---|---|---|
+| R1 到 R10，`test_evidence_permissions.py` | 286 通过 | 291 通过 |
+| C1 到 C5，`test_evidence_permissions_r1.py` | 其中先写的 10 项全部失败 | 89 通过 |
+| `tests/agent`，含上面两份 | 3,033 通过，跳过 2 | 3,127 通过，跳过 2 |
+| `tests/api`，默认设置 | 没有重跑 | 397 通过 |
+
+- R1 到 R10 的允许和拒绝结论没有变。有一条旧断言按评审意见反了过来：同版本换正文后，先到的那份不再保留。其余改动是让旧测试先经过核对再投递，并跟上新的返回值和字段名。
+- 逐条破坏判断条件的 51 种改法，测试都能发现。
+- **长重复消息的计时用例**：阈值仍是每条 1 秒，独跑和整跑都通过。`test_genres.py` 的 18 条合计，独跑 2.03 秒，整跑 2.17 秒，起点整跑 1.87 秒，最慢一条 0.46 秒。`test_conditions.py` 的 30 条合计，独跑 0.69 秒，整跑 0.72 秒，起点整跑 0.58 秒，最慢一条 0.18 秒。
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/agent/test_evidence_permissions.py tests/agent/test_evidence_permissions_r1.py
+app\.venv\Scripts\python -B -m pytest -q tests/agent/test_genres.py::test_long_repetitive_messages_stay_cheap tests/agent/test_conditions.py::test_long_messages_stay_cheap
+app\.venv\Scripts\python -B -m pytest -q tests/agent
+app\.venv\Scripts\python -B -m pytest -q tests/api
+app\.venv\Scripts\python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+```
+
+### 没有验证的
+
+- `tests/integration` 和 `tests/api` 的其他设置没有重跑，因为 `app/` 没有改动。
+- 只读核验的语句只在临时数据库里用虚构数据试过，没有在本机的数据库上运行。
+- 评审意见对两份方案的新要求没有试改，开销没有测量。
+- 并发、事务和备份恢复里的隔离与撤销，以及真实来源怎样取得可信的核对结果。
+- **Linux P95 ≤ 300 毫秒仍未通过。**
+
 ## 方案：停用被拒绝来源的内容
 
-2026-12-30，**两份方案都待批准，服务代码没有改动**。[影片和向量](permission-enforcement-plan.md)对应 Phase 6A 的缺口 1 和 3，[会话里的旧列表](past-lists-plan.md)对应缺口 2。要决定的事合在[一处](permission-enforcement-plan.md#需要决定的事)。
+2026-12-30，**两份方案都待批准，服务代码没有改动**，[技术评审意见](permission-enforcement-plan.md#技术评审意见)已记录。[影片和向量](permission-enforcement-plan.md)对应 Phase 6A 的缺口 1 和 3，[会话里的旧列表](past-lists-plan.md)对应缺口 2。要决定的事合在[一处](permission-enforcement-plan.md#需要决定的事)。
 
 - **需要契约和前端负责人回复**：旧列表停用后，接口有四处含义变化，见[说明](past-lists-frontend.md)。契约没有改动，后端等回复后再实施这一部分。
 - 建议每次读取时检查登记，从下一次请求起生效，不需要迁移，不删除数据。

@@ -34,7 +34,26 @@ from tests.agent.evidence_permissions import (
     trace,
     usable,
 )
-from tests.agent.synth_6a import ALLOWED, CLAIMS, CREDIT, EVENING, FILMS, GRANTS, NOW, RECORDS, RUN, TEXTS, USER, ask, grant, label, world
+from tests.agent.synth_6a import (
+    ALLOWED,
+    CLAIMS,
+    CREDIT,
+    EVENING,
+    FILMS,
+    GRANTS,
+    NOW,
+    RECORDS,
+    RUN,
+    TEXTS,
+    USER,
+    ask,
+    check,
+    consent,
+    deliver,
+    grant,
+    label,
+    world,
+)
 
 R = RECORDS
 NOBODY_ASKED = ("terms:missing", "approval:missing")
@@ -68,7 +87,7 @@ def test_each_record_may_be_used_as_its_case_says_and_in_no_other_way(number, us
     assert decision.refs[0] == R[number].reference and set(trace(world(), decision).values()) <= {"prism-6a-synth-v1"}
 
 
-def test_r1_is_the_opinion_of_one_viewer_and_no_taste_of_this_user():
+def test_r1_is_the_opinion_of_one_review_and_no_taste_of_this_user():
     state = told(world(), "R1")
     assert found(state, "aggregate", "summary") == {
         ("summary", "F1"): Opinions(1, {Claim("opening_pace", False): 1, Claim("payoff", True): 1})}
@@ -89,13 +108,13 @@ def test_r2_the_same_delivery_counts_once():
     assert R["R2"].reference == R["R1"].reference
     assert receive(state, R["R2"]) == (state, "duplicate")
     assert told(state, "R1", "R2", "R2") == told(state, "R1")
-    assert found(told(state, "R1", "R2"), "aggregate", "summary")[("summary", "F1")].viewers == 1
+    assert found(told(state, "R1", "R2"), "aggregate", "summary")[("summary", "F1")].reviews == 1
 
 
-def test_r2_another_viewer_does_count():
+def test_r2_another_review_does_count():
     """Otherwise counting once would be easy."""
     other = replace(R["R1"], key="post/bo/2")
-    state, news = receive(world(), other)
+    state, news = deliver(world(), other)
     summary = aggregate(state, [(R["R1"], CLAIMS["R1"]), (other, CLAIMS["R1"][1:])], ask("aggregate"))
     assert news == "new" and found(summary, "aggregate", "summary")[("summary", "F1")] == Opinions(
         2, {Claim("opening_pace", False): 1, Claim("payoff", True): 2})
@@ -122,8 +141,9 @@ def test_r8_knowing_the_film_is_no_permission(use):
 
 
 def test_r9_a_taste_and_a_wish_for_tonight_are_two_things_and_go_together():
-    state, decision = remember(world(), R["R9"], CLAIMS["R9"], ask("personalize"))
-    assert decision.allowed and decision.refs == (R["R9"].reference, "consent-0009", "approval-0009")
+    state, decisions = remember(world(), R["R9"], CLAIMS["R9"], ask("personalize"))
+    assert [d.allowed for d in decisions] == [True, True]
+    assert {d.refs for d in decisions} == {(R["R9"].reference, check(R["R9"]).check_id, "consent-0009", "approval-0009")}
     assert found(state, "personalize", "preference") == {("preference", "payoff"): True}
     assert found(state, "personalize", "tonight") == {("tonight", "slow_burn"): False}
     after = revoke(state, "event-1", "consent-0009", NOW)
@@ -151,7 +171,7 @@ def test_r10_is_shown_with_its_credit_and_folded_until_it_is_revoked():
 @pytest.mark.parametrize("spoiler, folded", [(True, True), (None, True), (False, False)])
 def test_what_nobody_has_checked_for_spoilers_is_folded_too(spoiler, folded):
     record = replace(R["R10"], spoiler=spoiler)
-    assert present(world(), record, TEXTS["R10"], ask("display"))[1].folded is folded
+    assert present(world(records=[record]), record, TEXTS["R10"], ask("display"))[1].folded is folded
 
 
 # --- Three things that do not stand in for one another -------------------------------------------------------------
@@ -167,9 +187,10 @@ def test_what_nobody_has_checked_for_spoilers_is_folded_too(spoiler, folded):
     (("terms", "consent", "approval"), ())])
 def test_consent_terms_and_approval_are_all_needed_for_an_own_review_from_elsewhere(kinds, missing):
     """As in an export that somebody brings along from another site."""
-    record = label("虚构的本人短评", "synth-diary", "mine/1", "matched", "F3", voice="self")
-    own = {"user": USER, "session": EVENING, "until": NOW + timedelta(hours=1)}
-    state = world(*(grant(k, "0abc", "synth-diary", {"personalize"}, **(own if k == "consent" else {})) for k in kinds), records=[record])
+    record = label("虚构的本人短评", "synth-diary", "mine/1", "matched", "F3", voice="self", owner=USER)
+    given = {"consent": consent("0abc", record, Claim("payoff", True)),
+             **{kind: grant(kind, "0abc", "synth-diary", {"personalize"}) for kind in ("terms", "approval")}}
+    state = world(*(given[kind] for kind in kinds), records=[record])
     assert why(state, record, "personalize") == missing
 
 
@@ -211,7 +232,8 @@ def test_time_alone_removes_what_was_made():
 
 @pytest.mark.parametrize("credit", [None, "", "  "])
 def test_without_its_credit_it_is_not_shown(credit):
-    decision, shown = present(world(), replace(R["R10"], credit=credit), TEXTS["R10"], ask("display"))
+    record = replace(R["R10"], credit=credit)
+    decision, shown = present(world(records=[record]), record, TEXTS["R10"], ask("display"))
     assert (decision.reasons, shown) == (("credit:missing",), None)
 
 
@@ -230,19 +252,20 @@ def test_what_was_never_received_is_not_used():
 def test_a_new_version_needs_its_own_grants_and_ends_what_the_old_one_carried():
     state = told(world(), "R1")
     newer = replace(R["R1"], version="v2", digest=proposal.digest("整部都很快"))
-    state, news = receive(state, newer)
+    state, news = deliver(state, newer, rank=2)
     assert news == "replaced" and state.derived == ()
     assert why(state, R["R1"], "aggregate") == ("record:superseded",)
     assert why(state, newer, "aggregate") == ("terms:version_not_covered", "approval:version_not_covered")
     assert receive(state, R["R1"]) == (state, "superseded")  # The old one, delivered late, does not come back.
 
 
-def test_other_words_under_the_same_version_are_no_new_version():
+def test_other_words_under_the_same_version_end_both():
+    """More of it is in test_evidence_permissions_r1.py."""
     state = told(world(), "R1")
     swapped = replace(R["R1"], digest=proposal.digest("整部都很快"))
-    assert receive(state, swapped) == (state, "content_changed")
-    assert why(state, swapped, "aggregate") == ("record:content_changed",)
-    assert found(state, "aggregate", "summary")  # What came first still stands.
+    state, news = receive(state, swapped)
+    assert news == "content_changed" and state.derived == ()
+    assert why(state, swapped, "aggregate") == why(state, R["R1"], "aggregate") == ("record:content_changed",)
 
 
 def test_the_text_is_compared_again_before_it_is_shown():
@@ -322,18 +345,18 @@ def test_a_record_that_is_withdrawn_stays_so_in_every_version():
     """Its author has deleted it, say. The grants of its source go on for the others."""
     state = revoke(world(), "event-1", R["R1"].reference, NOW)
     newer = replace(R["R1"], version="v2", digest=proposal.digest("整部都很快"))
-    state, _ = receive(state, newer)
+    state, _ = deliver(state, newer, rank=2)
     assert why(state, R["R1"], "aggregate") == ("record:withdrawn",)
     assert why(state, newer, "aggregate")[0] == "record:withdrawn"
-    state, _ = receive(state, other := replace(R["R1"], key="post/bo/2"))
+    state, _ = deliver(state, other := replace(R["R1"], key="post/bo/2"))
     assert why(state, other, "aggregate") == ()
 
 
 def test_a_summary_is_made_again_from_what_is_left():
-    """Taking one viewer out of a finished count is not possible without knowing what they said."""
+    """Taking one review out of a finished count is not possible without knowing what they said."""
     other = replace(R["R1"], key="post/bo/2")
     said = [(R["R1"], CLAIMS["R1"]), (other, CLAIMS["R1"][1:])]
-    state = aggregate(receive(world(), other)[0], said, ask("aggregate"))
+    state = aggregate(deliver(world(), other)[0], said, ask("aggregate"))
     state = revoke(state, "event-1", other.reference, NOW)
     assert state.derived == ()
     again = found(aggregate(state, said, ask("aggregate")), "aggregate", "summary")
@@ -343,8 +366,8 @@ def test_a_summary_is_made_again_from_what_is_left():
 def test_a_late_repetition_does_not_end_a_new_consent():
     state = revoke(world(), "event-1", "consent-0009", NOW)
     state = add_grant(state, replace(GRANTS[2], grant_id="consent-0a09"))
-    state, decision = remember(state, R["R9"], CLAIMS["R9"], ask("personalize"))
-    assert decision.allowed and decision.refs[1] == "consent-0a09"
+    state, decisions = remember(state, R["R9"], CLAIMS["R9"], ask("personalize"))
+    assert all(d.allowed and "consent-0a09" in d.refs for d in decisions)
     assert revoke(state, "event-1", "consent-0009", NOW) is state
     assert found(state, "personalize", "preference")
 
@@ -353,7 +376,7 @@ def test_a_revocation_that_overtakes_its_grant_still_counts():
     state = revoke(State(), "event-1", "approval-0010", NOW)
     for one in GRANTS:
         state = add_grant(state, one)
-    state, _ = receive(state, R["R10"])
+    state, _ = deliver(state, R["R10"])
     assert why(state, R["R10"], "display") == ("approval:revoked",)
 
 
@@ -388,7 +411,7 @@ def test_what_a_review_says_changes_no_decision(text):
 
 
 def test_the_decision_never_gets_the_text():
-    assert not {f.name for kind in (Label, Grant, Request, Decision, Derived, State) for f in fields(kind)} & {"text", "body", "quote"}
+    assert not {f.name for kind in (Label, proposal.Check, Grant, Request, Decision, Derived, State) for f in fields(kind)} & {"text", "body", "quote"}
     with pytest.raises(ValueError, match="unknown aspect"):  # Only words from a closed list are taken from it.
         Claim("grant:display", True)
 
@@ -416,6 +439,9 @@ def test_neither_logs_nor_printed_objects_hold_texts_names_or_accounts(caplog):
     lambda s: replace(R["R1"], voice=s), lambda s: replace(R["R1"], match=s), lambda s: replace(R["R1"], items=(s, s)),
     lambda s: Claim(s, True), lambda s: replace(GRANTS[0], grant_id=s), lambda s: replace(GRANTS[0], uses=frozenset({s})),
     lambda s: replace(GRANTS[0], kind=s), lambda s: replace(GRANTS[2], user=None, basis=s),
+    lambda s: replace(GRANTS[2], claims=frozenset(), basis=s),
+    lambda s: replace(GRANTS[0], claims=frozenset(CLAIMS["R9"]), basis=s), lambda s: replace(check(R["R1"]), check_id=s),
+    lambda s: replace(check(R["R1"]), version=s), lambda s: proposal.add_check(world(), replace(check(R["R1"]), basis=s)),
     lambda s: replace(GRANTS[0], until=NOW.replace(tzinfo=None), basis=s),
     lambda s: revoke(revoke(world(), s, "approval-0010", NOW), s, s, NOW),
     lambda s: keep(world(), Derived("cache", s, s, (decide(world(), R["R8"], ask("display")),)))])
