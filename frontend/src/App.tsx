@@ -279,6 +279,7 @@ export function App({
   const [observedItemsMap, setObservedItemsMap] = useState<Record<string, ObservedItemEntry>>({});
   const [displayEntries, setDisplayEntries] = useState<Record<string, DisplayItem>>({});
   const [withdrawnKeys, setWithdrawnKeys] = useState<string[]>([]);
+  const [lookupEpoch, setLookupEpoch] = useState<number>(0);
   const [displayLookupPending, setDisplayLookupPending] = useState<boolean>(false);
   const [displayLookupFailed, setDisplayLookupFailed] = useState<boolean>(false);
 
@@ -370,6 +371,8 @@ export function App({
     [serverFeedback, fallbackDerived.activeEventIds],
   );
 
+  const withdrawnKeySet = useMemo(() => new Set(withdrawnKeys), [withdrawnKeys]);
+
   const displayedHistory: FeedbackRecord[] = useMemo(() => {
     if (!serverFeedback) {
       return feedbackHistory;
@@ -378,11 +381,12 @@ export function App({
       event_id: ev.event_id,
       action: ev.action,
       item_key: ev.item_key,
-      item_title: ev.title,
+      // Keep Activity tab strictly consistent with Saved/Liked tabs when a key is withdrawn.
+      item_title: withdrawnKeySet.has(ev.item_key) ? '' : ev.title,
       state_version: ev.state_version,
       undone: false,
     }));
-  }, [serverFeedback, feedbackHistory]);
+  }, [serverFeedback, feedbackHistory, withdrawnKeySet]);
 
   const resolveSnapshotForItem = useCallback(
     (itemKey: string): string | null => {
@@ -411,8 +415,6 @@ export function App({
     },
     [observedItemsMap, session.filters, session.items],
   );
-
-  const withdrawnKeySet = useMemo(() => new Set(withdrawnKeys), [withdrawnKeys]);
 
   const libraryEntries: LibraryEntryView[] = useMemo(() => {
     const keys = Array.from(new Set([...savedKeys, ...likedKeys]));
@@ -528,45 +530,67 @@ export function App({
       prev.items.length > 0 &&
       next.items.length === 0;
 
-    // Identify explicitly withdrawn keys without touching unrelated healthy historical saves.
+    // Separate list/snapshot visibility from per-item display permission:
+    // - `emptiedSnapshotKeys` always lose stale cached item/runtime/detail/display data.
+    // - `eventEmptyKeys` (`title === ''`) ALWAYS win over `eventNonEmptyKeys` for the same key (order-independent).
+    // - On same-snapshot empty, an item with an explicit non-empty active event title (and no empty conflict)
+    //   remains displayable by title ONLY (no stale runtime/detail/explanation from the emptied snapshot).
+    // - An item from the emptied snapshot with NO active non-empty event stays withdrawn until explicitly restored.
     const nextWithdrawn = new Set(withdrawnKeysRef.current);
     let withdrawnChanged = false;
     const prevObserved = observedItemsRef.current;
 
-    if (next.items.length > 0) {
-      for (const item of next.items) {
-        if (nextWithdrawn.delete(item.item_key)) {
-          withdrawnChanged = true;
-        }
-      }
-    }
+    const nextItemKeys = new Set(next.items.map((item) => item.item_key));
+    const eventEmptyKeys = new Set<string>();
+    const eventNonEmptyKeys = new Set<string>();
     if (next.feedback) {
       for (const ev of next.feedback.active_events ?? []) {
         if (!ev.item_key) continue;
         if (ev.title === '') {
-          if (!nextWithdrawn.has(ev.item_key)) {
-            nextWithdrawn.add(ev.item_key);
-            withdrawnChanged = true;
-          }
+          eventEmptyKeys.add(ev.item_key);
         } else if (ev.title.trim() !== '') {
-          if (nextWithdrawn.delete(ev.item_key)) {
-            withdrawnChanged = true;
-          }
+          eventNonEmptyKeys.add(ev.item_key);
         }
       }
     }
+
+    const emptiedSnapshotKeys = new Set<string>();
     if (sameSnapshotEmptied) {
       for (const item of prev.items) {
-        if (!nextWithdrawn.has(item.item_key)) {
-          nextWithdrawn.add(item.item_key);
-          withdrawnChanged = true;
-        }
+        emptiedSnapshotKeys.add(item.item_key);
       }
       for (const [key, entry] of Object.entries(prevObserved)) {
-        if (entry.snapshotId === next.snapshot_id && !nextWithdrawn.has(key)) {
-          nextWithdrawn.add(key);
-          withdrawnChanged = true;
+        if (entry.snapshotId === next.snapshot_id) {
+          emptiedSnapshotKeys.add(key);
         }
+      }
+    }
+
+    // Restore explicitly re-allowed keys (present in next.items or non-empty event without empty conflict).
+    for (const key of nextItemKeys) {
+      if (!eventEmptyKeys.has(key) && nextWithdrawn.delete(key)) {
+        withdrawnChanged = true;
+      }
+    }
+    for (const key of eventNonEmptyKeys) {
+      if (!eventEmptyKeys.has(key) && nextWithdrawn.delete(key)) {
+        withdrawnChanged = true;
+      }
+    }
+
+    // Explicit empty titles always win regardless of array order.
+    for (const key of eventEmptyKeys) {
+      if (!nextWithdrawn.has(key)) {
+        nextWithdrawn.add(key);
+        withdrawnChanged = true;
+      }
+    }
+
+    // Items from an emptied snapshot with no explicit non-empty event cannot reuse old data.
+    for (const key of emptiedSnapshotKeys) {
+      if (!eventNonEmptyKeys.has(key) && !nextItemKeys.has(key) && !nextWithdrawn.has(key)) {
+        nextWithdrawn.add(key);
+        withdrawnChanged = true;
       }
     }
 
@@ -583,12 +607,13 @@ export function App({
       return next;
     });
 
-    // Update observedItemsRef: evict explicitly withdrawn / emptied-snapshot items,
-    // preserve unrelated healthy historical items, and store newly returned items.
+    // Evict BOTH withdrawn keys AND all emptied-snapshot keys from observedItemsRef so no
+    // item (not even a title-allowed sibling) retains stale runtime/tags/snapshotId/details.
+    const cacheEvictKeys = new Set<string>([...nextWithdrawn, ...emptiedSnapshotKeys]);
     let observedChanged = false;
     const updatedObserved: Record<string, ObservedItemEntry> = {};
     for (const [key, entry] of Object.entries(prevObserved)) {
-      if (nextWithdrawn.has(key)) {
+      if (cacheEvictKeys.has(key)) {
         observedChanged = true;
         continue;
       }
@@ -597,6 +622,7 @@ export function App({
     if (next.items.length > 0) {
       const snapshotCopy = cloneFilters(next.filters);
       for (const item of next.items) {
+        if (eventEmptyKeys.has(item.item_key)) continue;
         updatedObserved[item.item_key] = {
           item,
           snapshotId: next.snapshot_id,
@@ -610,13 +636,14 @@ export function App({
       setObservedItemsMap(updatedObserved);
     }
 
-    // Immediately scrub withdrawn entries from presentation lookup cache.
-    if (nextWithdrawn.size > 0) {
+    // Immediately scrub withdrawn and emptied-snapshot entries from presentation lookup cache,
+    // and bump lookupEpoch on sameSnapshotEmptied so pre-refresh in-flight lookups are cancelled.
+    if (cacheEvictKeys.size > 0) {
       setDisplayEntries((prevEntries) => {
         let pruned = false;
         const cleaned: Record<string, DisplayItem> = {};
         for (const [k, v] of Object.entries(prevEntries)) {
-          if (nextWithdrawn.has(k)) {
+          if (cacheEvictKeys.has(k)) {
             pruned = true;
             continue;
           }
@@ -624,6 +651,9 @@ export function App({
         }
         return pruned ? cleaned : prevEntries;
       });
+    }
+    if (sameSnapshotEmptied) {
+      setLookupEpoch((prevEpoch) => prevEpoch + 1);
     }
 
     if (next.feedback) {
@@ -865,7 +895,7 @@ export function App({
     return () => {
       controller.abort();
     };
-  }, [client.mode, movieLookupKeySignature]);
+  }, [client.mode, lookupEpoch, movieLookupKeySignature]);
 
   // Hydrate authoritative session on initial mount / page reload
   useEffect(() => {

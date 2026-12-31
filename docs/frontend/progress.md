@@ -867,3 +867,26 @@
   - `b3a061a` 旧列表停用语义在后端尚未实施，前端仅完成**模拟 HTTP 响应兼容性测试**，未宣称已联调。
   - Phase 5 Linux P95 ≤ 300 ms 验收与真实影评许可审批仍另行安排。
   - 本轮仅本地提交（**未推送、未新建分支、未合并、未部署**）。
+
+
+## 29. Phase 6A · R2 单项修复：同一清空快照下保留有效独立收藏片名
+
+- **开发分支与基线**：`feature/frontend`（基线 `dc4e5f1`，远端 `origin/feature/frontend` `dc4e5f1`；未修改后端、共享契约、默认主题、推荐逻辑或未跟踪的 `docs/frontend/HANDOFF.md`；保留 `19d3f62` 与 `dc4e5f1` 全部既有修复）。
+- **根因**：`App.tsx` 的 `applySessionState` 在 `sameSnapshotEmptied` 分支中无差别把 `prev.items` 与同 `snapshot_id` 的 `observedItemsRef` 条目全部加入 `withdrawnKeysRef`，覆盖了前面从 `active_events` 识别出的非空有效片名（导致收藏页 A/B 都显示 `Title temporarily unavailable`，而活动页仍显示 `Orbit 8`）。
+- **修复内容**（[App.tsx](../../frontend/src/App.tsx)）：
+  - **拆分列表可见性与单作品展示权**：
+    - 单遍扫描 `active_events` 汇总 `eventEmptyKeys`（`title === ''`）与 `eventNonEmptyKeys`（`title.trim() !== ''`）；**同一 `item_key` 同时出现空片名与非空片名时，空片名严格优先，不受数组顺序影响**。
+    - `sameSnapshotEmptied` 时将 `emptiedSnapshotKeys`（`prev.items` 及同 `snapshot_id` 的观测记录）全部从 `observedItemsRef` / `observedItemsMap` 和 `displayEntries` 中清除，并递增 `lookupEpoch` 取消刷新前的迟到展示资料查询；**但不把已有明确非空片名且无空片名冲突的 B 加入 `withdrawnKeysRef`**。
+    - 无明确非空事件的清空快照条目仍保持撤权（不因活动事件缺失推断旧资料可用）。
+  - `displayedHistory` 对 `withdrawnKeySet` 键统一掩码 `item_title: ''`，保证收藏页、喜欢页与活动页始终一致。
+  - 原列表保持为空（不局部恢复、不改编号、不自动重推）；A 仅中性占位且保留计数/撤销；B 仅展示当前响应片名（或刷新后的有效展示资料），不带旧快照片长/理由/详情；后续权威响应重新允许时自动恢复。
+- **TDD 与验证结果**：
+  - **先红后绿**（[phase6aCacheRegression.test.tsx](../../frontend/src/test/phase6aCacheRegression.test.tsx)）：在未修改的 `dc4e5f1` 上新增混合快照测试（A=`movie:synthetic:Q900023` `Echo Bay` `103 min`、B=`movie:wikidata:Q900018` `Orbit 8` `115 min` 同快照收藏 → C 返回 `404 ITEM_UNAVAILABLE` → 刷新清空），复现 `rowB` 显示 `作品暂时不能展示`；修复后 **3/3 通过**（覆盖中/英、两种冲突事件顺序、重复刷新、刷新前迟到 `lookup` 忽略、刷新后有效 B `lookup`、明确恢复 A、撤销 A 保留 B）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**26 个测试文件 / 154 项测试全部通过**（`58.86s`，未提高超时阈值；含 `phase6a.test.tsx` **9/9**、`phase6aCacheRegression.test.tsx` **3/3**、`phase5.test.tsx` **8/8**、`phase5Round2.test.tsx` **3/3**）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-DtGxFlyB.js` `479.58 kB`、`RecommendationLab-CsWdXXb8.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-Cyc19RFj.js` `479.58 kB`、`RecommendationLab-Of2xEy39.js` `582.36 kB`）
+  - **真实 Chromium 验证（HTTP 构建 `vite preview --port 4174` + CDP 拦截合成 `/api/v2/*`，`1440×900` 与 `390×844`）**：`candidateCount: "0"`，Saved 与 Activity 页完全一致（A：`Title temporarily unavailable`，B：`Orbit 8`，无 `103`/`115`/详情，Undo 可用），`overflowX: false`、零控制台错误、零页面异常。
+- **未测项与边界**：
+  - 后端拟议停用接口尚未实现，本轮全部使用合成响应验证，未连接真实数据库、外部模型或数据源。
+  - 本轮仅本地提交至 `feature/frontend`（**未推送、未新开分支、未强推、未合并、未部署**）。
