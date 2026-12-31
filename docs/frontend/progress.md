@@ -890,3 +890,32 @@
 - **未测项与边界**：
   - 后端拟议停用接口尚未实现，本轮全部使用合成响应验证，未连接真实数据库、外部模型或数据源。
   - 本轮仅本地提交至 `feature/frontend`（**未推送、未新开分支、未强推、未合并、未部署**）。
+
+
+## 30. Phase 6A R3 完成：撤权/清空快照时清理助手卡片、无卡追问与旧回复
+
+- **开发分支与基线**：`feature/frontend`（基线 `c4f8c9c`，远端 `origin/feature/frontend` `c4f8c9c`；复现环境上下文：`main a4171cb` + 后端 `0d95d14` + 推荐 `053d94e` + 前端 `c4f8c9c`；未修改后端、推荐、共享契约、配色布局或未跟踪的 `docs/frontend/HANDOFF.md`）。
+- **核心修复**（[contract.ts](../../frontend/src/types/contract.ts)、[messages.ts](../../frontend/src/i18n/messages.ts)、[AssistantPanel.tsx](../../frontend/src/components/AssistantPanel.tsx)、[App.tsx](../../frontend/src/App.tsx)）：
+  - **结构化归属（零自然语言解析、零片名字符串匹配）**：
+    - `ChatTranscriptEntry` 新增纯 UI 字段 `referenced_item_keys?: string[]`（直接取自服务端 `data.items.map((it) => it.item_key)`，包括 `listChanged === false` 的同快照追问轮次）与 `redacted?: boolean`。
+    - 新增 `emptiedSnapshotsRef` 记录同快照被服务器清空的 `snapshot_id`（仅在后续权威响应返回非空 `items` 时移出）。
+  - **定向撤下受影响的助手回复与入口**（`applySessionState`）：
+    - 仅在 `sameSnapshotEmptied` 或服务端显式返回 `active_events[].title === ''` 时触发；**普通换片、搜索空结果与切频道绝不触发**。
+    - 匹配 `msg.snapshot_id === emptiedSnap`（同时覆盖带卡片的第 1 轮与**无卡片**的第 2 轮「第二部多长」）或 `msg.items` / `msg.referenced_item_keys` 命中撤权键的助手消息（包含更早快照中的同一作品）。
+    - 被撤下消息从 React 状态中彻底清空 `text: ''`、`items: undefined`、`referenced_item_keys: undefined`、`catalog_search: null`、`listChanged: false`，置 `redacted: true`（非 CSS 隐藏）；`AssistantPanel` 改为渲染中性纯文本占位（无 `SafeMessageContent` 可点击片名、无内联卡片、无同步标记）；保留用户原话、独立无关聊天与有效 `event_id` 撤销按钮。
+  - **防复活与旧回调拦截**：
+    - `executeChat` 拒绝 `state_version <= sessionRef.current.state_version` 且命中 `emptiedSnapshotsRef`（带非空 `items`）或 `withdrawnKeysRef` 的迟到响应。
+    - `openItemDetail` 对 `withdrawnKeysRef` 命中的旧回调直接拦截并提示 `t.toasts.itemUnavailable`，不打开旧详情。
+    - 无任何反馈记录（`feedback: undefined`）时同样按 `sameSnapshotEmptied` 生效；不重放 `/chat` 探测权限，不新增接口。
+- **TDD 与验证结果**：
+  - **先红后绿**（[phase6aR3ChatRedaction.test.tsx](../../frontend/src/test/phase6aR3ChatRedaction.test.tsx)）：在 `c4f8c9c` 上复现 **2 failed**（主回复卡片 `Echo Bay 103 min` 与无卡追问 `《Echo Bay》片长 103 分钟。` 均残留在助手面板）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`：**27 个测试文件 / 156 项测试全部通过**（`36.04s`，零未捕获错误；含 `phase6aR3ChatRedaction.test.tsx` **2/2** 覆盖 EN 桌面+收藏 B、ZH 窄屏抽屉收起刷新后重开+收藏 B、EN 无反馈记录、更早快照撤权、无关聊天保留、普通换片与空搜索不误清、迟到聊天不复活；注：首轮跑全量时 `phase3b.test.tsx` 曾出现一次既有的卸载后 `window is not defined` 异步警告，复跑全绿）。
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-hytvqtNn.js` `481.12 kB`、`RecommendationLab-ByXX0e_I.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-yOJI-OwY.js` `481.12 kB`、`RecommendationLab-CFXIzJQX.js` `582.36 kB`）
+- **保守处理边界与最小契约建议**：
+  1. **早期快照中既无 `items` 也无 `referenced_item_keys` 的纯文本回复**：前端在无法取得结构化归属时不解析自然语言或匹配片名字符串，目前保守保持不盲删；同理，同快照清空时整条混合回复（如同时提及 Orbit 8 和 Echo Bay）会整体替换为中性占位。
+  2. **最小契约建议（供后续评审）**：在 `POST /api/v2/chat` 响应中增加可选的 `mentioned_item_keys?: string[]`（由后端按本轮实际引用的作品键填充）以及可选的 `withdrawn_item_keys?: string[]`（在 `GET /api/v2/session` 返回当前被停用的键），这样即便跨多轮快照或无反馈记录，前端也能按精确键级撤下而无需整份清空。
+- **剩余风险与未测项**：
+  - 本轮仅使用合成数据与 Vitest HTTP 桩验证；**真实 HTTP 构建 + 临时 PostgreSQL 的完整联调由集成负责人复验**。
+  - 本轮仅本地提交至 `feature/frontend`（**不推送、不合并、不部署、不建分支或 PR**）。

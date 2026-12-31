@@ -287,6 +287,10 @@ export interface ChatTranscriptEntry {
   listChanged?: boolean;
   /** UI-only: server-returned recommendation items attached to this assistant turn */
   items?: Item[];
+  /** UI-only: structured item keys from server `data.items` (never parsed from reply text) */
+  referenced_item_keys?: string[];
+  /** UI-only: true when redacted because a referenced snapshot or item was withdrawn */
+  redacted?: boolean;
   /** UI-only: backend-directed catalog search metadata attached to this assistant turn */
   catalog_search?: CatalogLookup | null;
   /** UI-only flag for retryable failed user messages */

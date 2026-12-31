@@ -259,7 +259,9 @@ export function AssistantPanel({
           const hasEvent = msg.role === 'assistant' && Boolean(msg.event_id);
           const canUndo =
             hasEvent && activeEventIds.includes(msg.event_id as string);
+          const isRedacted = msg.role === 'assistant' && msg.redacted === true;
           const syncedList =
+            !isRedacted &&
             msg.role === 'assistant' &&
             (msg.listChanged === true ||
               (msg.listChanged === undefined && Boolean(msg.snapshot_id)));
@@ -269,20 +271,29 @@ export function AssistantPanel({
           return (
             <div key={msg.id} className={`msg-row msg-row--${msg.role}`}>
               <div className="msg-bubble">
-                <SafeMessageContent
-                  text={renderedText}
-                  onTitleClick={
-                    onTitleClick
-                      ? (clickedTitle) =>
-                          onTitleClick(
-                            clickedTitle,
-                            msg.catalog_search?.domain ?? msg.domain,
-                          )
-                      : undefined
-                  }
-                />
+                {isRedacted ? (
+                  <span
+                    className="msg-redacted-note"
+                    data-testid="assistant-redacted-msg"
+                  >
+                    {t.assistant.redactedMessage}
+                  </span>
+                ) : (
+                  <SafeMessageContent
+                    text={renderedText}
+                    onTitleClick={
+                      onTitleClick
+                        ? (clickedTitle) =>
+                            onTitleClick(
+                              clickedTitle,
+                              msg.catalog_search?.domain ?? msg.domain,
+                            )
+                        : undefined
+                    }
+                  />
+                )}
               </div>
-              {msg.role === 'assistant' && msg.items && msg.items.length > 0 && (
+              {!isRedacted && msg.role === 'assistant' && msg.items && msg.items.length > 0 && (
                 <div className="msg-inline-cards" data-testid="assistant-inline-cards">
                   {msg.items.slice(0, 3).map((recItem) => {
                     const isRecAnime = recItem.item_key.startsWith('anime:');

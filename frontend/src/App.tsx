@@ -108,6 +108,7 @@ type NoticeText =
         | 'staleChat'
         | 'staleRecommend'
         | 'missingSnapshot'
+        | 'itemUnavailable'
         | 'onboardingClearedSkip'
         | 'onboardingClearedComplete'
         | 'devNeedFeedback'
@@ -333,6 +334,7 @@ export function App({
   const detailOpenedFromSearchRef = useRef<boolean>(false);
   detailOpenedFromSearchRef.current = detailOpenedFromSearch;
   const withdrawnKeysRef = useRef<Set<string>>(new Set());
+  const emptiedSnapshotsRef = useRef<Set<string>>(new Set());
   const lastRecommendLimitRef = useRef<number | null>(null);
   const legacyDisplayRefreshRef = useRef<string | null>(null);
   const prevLocaleRef = useRef<'zh-CN' | 'en'>(locale);
@@ -674,6 +676,56 @@ export function App({
           (prev.items.some((it) => it.item_key === activeDetail.item_key) ||
             prevObserved[activeDetail.item_key]?.snapshotId === prev.snapshot_id)));
 
+    // Track emptied snapshots so delayed pre-revocation responses cannot resurrect items.
+    if (sameSnapshotEmptied && next.snapshot_id) {
+      emptiedSnapshotsRef.current.add(next.snapshot_id);
+    } else if (next.items.length > 0 && next.snapshot_id) {
+      emptiedSnapshotsRef.current.delete(next.snapshot_id);
+    }
+
+    // Redact affected assistant messages strictly via structured snapshot_id or item_key
+    // attribution — NEVER by parsing natural language or matching title strings.
+    // Normal snapshot switches, empty searches, domain switches, user messages, and
+    // unrelated assistant replies are never redacted.
+    if (sameSnapshotEmptied || eventEmptyKeys.size > 0) {
+      const emptiedSnap = sameSnapshotEmptied ? next.snapshot_id : null;
+      const redactKeys = new Set<string>(eventEmptyKeys);
+      if (sameSnapshotEmptied) {
+        for (const key of emptiedSnapshotKeys) {
+          if (!eventNonEmptyKeys.has(key) && !nextItemKeys.has(key)) {
+            redactKeys.add(key);
+          }
+        }
+      }
+      setMessages((prevMsgs) => {
+        let changed = false;
+        const updated = prevMsgs.map((msg) => {
+          if (msg.role !== 'assistant' || msg.id === 'welcome' || msg.redacted) {
+            return msg;
+          }
+          const matchesEmptiedSnap =
+            emptiedSnap !== null && msg.snapshot_id === emptiedSnap;
+          const matchesWithdrawnItem =
+            (msg.items?.some((it) => redactKeys.has(it.item_key)) ?? false) ||
+            (msg.referenced_item_keys?.some((k) => redactKeys.has(k)) ?? false);
+          if (!matchesEmptiedSnap && !matchesWithdrawnItem) {
+            return msg;
+          }
+          changed = true;
+          return {
+            ...msg,
+            text: '',
+            items: undefined,
+            referenced_item_keys: undefined,
+            catalog_search: null,
+            listChanged: false,
+            redacted: true,
+          };
+        });
+        return changed ? updated : prevMsgs;
+      });
+    }
+
     // Whenever the snapshot changes, the same snapshot empties, or the active item is withdrawn,
     // immediately abort in-flight requests and clear cached explanations.
     if (snapshotChanged || sameSnapshotEmptied || activeDetailWithdrawn) {
@@ -1000,6 +1052,18 @@ export function App({
           showToast({ kind: 'staleChat' });
           return;
         }
+        // Reject delayed pre-revocation responses targeting an emptied snapshot or withdrawn item
+        // at or below the current authoritative state_version.
+        if (
+          data.state_version <= sessionRef.current.state_version &&
+          ((data.snapshot_id !== null &&
+            emptiedSnapshotsRef.current.has(data.snapshot_id) &&
+            data.items.length > 0) ||
+            data.items.some((it) => withdrawnKeysRef.current.has(it.item_key)))
+        ) {
+          showToast({ kind: 'staleChat' });
+          return;
+        }
         const prevFilters = prevSession.filters;
         const nextFilters = data.filters;
 
@@ -1085,6 +1149,8 @@ export function App({
             wasUndoable: isUndoableChatEvent,
             listChanged,
             items: listChanged && data.items.length > 0 ? data.items : undefined,
+            referenced_item_keys:
+              data.items.length > 0 ? data.items.map((it) => it.item_key) : undefined,
             catalog_search: data.catalog_search ?? null,
           },
         ]);
@@ -1433,6 +1499,11 @@ export function App({
 
   const openItemDetail = useCallback(
     (item: Item, options?: { focusWhy?: boolean; fromSearch?: boolean }) => {
+      // Defend against any stale buffered click callback for an explicitly withdrawn item.
+      if (withdrawnKeysRef.current.has(item.item_key)) {
+        showToast({ kind: 'itemUnavailable' });
+        return;
+      }
       // Capture poster rect for smooth FLIP shared-element theatre transition.
       let originRect: PosterOriginRect | null = null;
       if (typeof document !== 'undefined') {
@@ -1523,7 +1594,7 @@ export function App({
           setExplanationError(null);
         });
     },
-    [client, resolveSnapshotForItem],
+    [client, resolveSnapshotForItem, showToast],
   );
 
   const handleOpenSearchDetail = useCallback(
@@ -2018,6 +2089,7 @@ export function App({
     sessionRef.current = fresh;
     observedItemsRef.current = {};
     withdrawnKeysRef.current = new Set();
+    emptiedSnapshotsRef.current = new Set();
     setWithdrawnKeys([]);
     onboardingQueueEpochRef.current += 1;
     onboardingQueueAbortedEpochRef.current = -1;

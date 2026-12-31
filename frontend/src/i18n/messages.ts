@@ -308,6 +308,7 @@ export interface UiDictionary {
     inputAria: string;
     sendAria: string;
     welcome: string;
+    redactedMessage: string;
     starters: Record<Domain, string[]>;
     followups: Record<Domain, string[]>;
   };
@@ -334,6 +335,7 @@ export interface UiDictionary {
     staleChat: string;
     staleRecommend: string;
     missingSnapshot: string;
+    itemUnavailable: string;
     conflictChatMsg: string;
     staleChatMsg: string;
     devNeedFeedback: string;
@@ -638,6 +640,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       inputAria: '发送给 Prism 助手的消息',
       sendAria: '发送消息',
       welcome: 'Hi！想看什么题材、集数或片长？可以直接说，比如“今天有点累”或“90 分钟以内的喜剧”。',
+      redactedMessage: '该条回复引用的作品当前已停用，内容已隐藏。',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
@@ -678,6 +681,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       staleChat: '已忽略较旧的响应，保留当前最新列表',
       staleRecommend: '已忽略较旧的推荐响应',
       missingSnapshot: '该作品缺少有效列表快照，暂不支持提交新反馈',
+      itemUnavailable: '该作品当前暂时不能展示。',
       conflictChatMsg: '请求标识冲突，系统已阻止自动重发，请刷新列表后重新发起。',
       staleChatMsg: '列表状态已过期，请刷新当前列表后再继续。',
       devNeedFeedback: '请先执行一次卡片反馈或撤销，再测试幂等重发',
@@ -983,6 +987,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       inputAria: 'Message Prism Assistant',
       sendAria: 'Send message',
       welcome: 'Hi! Tell me a mood, genre, episode count, or runtime limit — like “something light under 90 min”.',
+      redactedMessage: 'Content from this reply is hidden because a referenced title is currently unavailable.',
       starters: {
         anime: ['想看心理博弈类动漫，最多12集', '推荐短篇悬疑动漫', '换成电影频道'],
         movie: ['推荐科幻或犯罪电影', '换成电影，两小时以内', '推荐节奏紧凑的悬疑电影'],
@@ -1028,6 +1033,7 @@ export const MESSAGES: Record<Locale, UiDictionary> = {
       staleChat: 'Ignored an older response to keep the latest list.',
       staleRecommend: 'Ignored an older recommendation response.',
       missingSnapshot: 'Refresh this list to leave feedback.',
+      itemUnavailable: 'This title is currently unavailable.',
       conflictChatMsg: 'Request ID conflict — auto-retry blocked. Please refresh and try again.',
       staleChatMsg: 'Session state is outdated. Please refresh before continuing.',
       devNeedFeedback: 'Submit a feedback action or undo first to test idempotency.',
