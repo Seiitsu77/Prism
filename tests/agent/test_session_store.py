@@ -47,6 +47,29 @@ def test_history_is_bounded_but_keeps_the_current_snapshot(monkeypatch):
     assert store.load(token, RequestKey("request", "6", "content")).original is None
 
 
+def test_what_replies_were_about_is_read_without_a_trace(monkeypatch):
+    """Not even the order in which sessions are forgotten changes. Buttons have ids of their own, and lists have no note."""
+    monkeypatch.setattr(memory, "HISTORY_LIMIT", 3)
+    now = [0.0]
+    store = InMemorySessionStore(ttl_seconds=10, max_sessions=2, clock=lambda: now[0])
+    first, second, empty = store.create(), store.create(), SessionState()
+
+    def answer(token, kind, name, **extra):
+        store.commit(token, Write(RequestKey(kind, name, "content"), 0, empty, None, empty.answer(**extra)))
+    answer(first, "request", "old", reply="x", agent={"about": []})
+    answer(first, "request", "list")
+    answer(first, "request", "noted", reply="x", agent={"about": [["movie:a:1", 1, None, None]]})
+    answer(first, "event", "button")
+    answer(second, "request", "noted", reply="x", agent={"tool": "chat"})
+    names = ["noted", "button", "list", "old", "none"]
+    now[0] = 9
+    assert store.told(first, names) == {"noted": [["movie:a:1", 1, None, None]], "list": None} and store.told(second, names) == {"noted": None}
+    assert store.told(None, names) == store.told("made-up", names) == {}
+    now[0] = 10.5
+    assert store.told(first, names) == {} and len(store._sessions) == 2  # It is over, and to look does not make it last.
+    assert store.load(second) is None and not store._sessions
+
+
 @pytest.mark.parametrize("settings, reason", [
     (Settings(storage="postgres"), "^PRISM_STORAGE=postgres requires PRISM_DATABASE_URL$"),
     (Settings(storage="postgres", database_url=""), "^PRISM_STORAGE=postgres requires PRISM_DATABASE_URL$"),

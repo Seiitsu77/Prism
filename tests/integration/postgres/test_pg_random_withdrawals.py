@@ -10,6 +10,8 @@ import random
 import pytest
 
 from app.catalog import rights
+from app.past import GONE
+from app.visibility import PATH, add_to
 from tests.integration.postgres.sources import ANIME, ENDS, MOVIES, allow, erase, ids, name, record
 
 SOURCES = ("synthetic", "wikidata", "other")
@@ -67,15 +69,32 @@ class World:
         return self.dead.union(*(self.old[source] for source in self.ended))
 
 
+def replies_that_stay(api, chats, forbidden):
+    """What the page may keep, asked for all at once. It has to be what is left if each message is sent once more, and
+    none of these replies, as it was given at the time, has anything that must not be seen now."""
+    asked = [*chats][-50:]
+    if not asked:
+        return
+    visible = api.http.post(PATH, json={"request_ids": asked}).json()["visible_request_ids"]
+    again = {turn: api.http.post("/api/v2/chat", json=chats[turn][0]).json()["reply"] for turn in asked}
+    assert visible == [turn for turn in asked if again[turn] != GONE]
+    shown = "\n".join(chats[turn][1] for turn in visible)
+    assert not [title for title in forbidden if title in shown], shown
+
+
 def walk(shop, browser, storage, seed, steps):
     world = World(shop, seed)
     pick, new_id = world.random, ids()
     settings = {"personalization": pick.choice(("off", "labels", "structured"))}
-    api, sent, found = browser(shop.boot(storage=storage, new_id=new_id, settings=settings)), [], None
+    boot = lambda: add_to(shop.boot(storage=storage, new_id=new_id, settings=settings))
+    api, sent, found, chats = browser(boot()), [], None, {}
 
     def post(path, body):
         sent.append((path, body))
-        return api.http.post(f"/api/v2/{path}?include=feedback&include=agent", json=body)
+        response = api.http.post(f"/api/v2/{path}?include=feedback&include=agent", json=body)
+        if path == "chat" and response.status_code == 200:
+            chats[body["request_id"]] = body, response.json()["reply"]
+        return response
 
     def state():
         return api.http.get("/api/v2/session?include=feedback").json()
@@ -87,6 +106,7 @@ def walk(shop, browser, storage, seed, steps):
         if what < 0.10:
             source = pick.choice(SOURCES)
             world.back(source) if source in world.ended else world.end(source)
+            replies_that_stay(api, chats, world.forbidden())
             continue
         if what < 0.16:
             key = pick.choice([*FILMS])
@@ -94,7 +114,7 @@ def walk(shop, browser, storage, seed, steps):
                 pick.choice((world.publish, world.rename))(key) if world.whose[key] not in world.ended else world.rename(key)
             continue
         if what < 0.18 and storage == "postgres":
-            api = browser(shop.boot(storage=storage, new_id=new_id, settings=settings), api)
+            api = browser(boot(), api)
             continue
         if what < 0.34:
             answer = post("recommend", body | {"request_id": f"r{step}", "filters": pick.choice((MOVIES, MOVIES, ANIME)), "limit": 10,
@@ -126,6 +146,7 @@ def walk(shop, browser, storage, seed, steps):
             told = [title for title in world.forbidden() if title in text]
             assert not told, (seed, step, told, sorted(world.ended), text)
         assert all(item["title"] for item in state()["items"])
+    replies_that_stay(api, chats, world.forbidden())
 
 
 @pytest.mark.parametrize("storage", ["postgres", "memory"])

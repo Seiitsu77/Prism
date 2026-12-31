@@ -9,6 +9,8 @@ from typing import Any
 from app.schemas import AnimeFilters, Item, MovieFilters, make_filters
 
 DEFAULT_LIMIT = 10
+# Where an answer keeps what it was about, among what is said about how it was made. Never part of a response.
+ABOUT = "about"
 
 
 def utcnow() -> datetime:
@@ -215,6 +217,11 @@ class Answer:
     body: dict[str, Any]
     active: tuple[FeedbackEvent, ...]
     origin: Origin = field(default=Origin(), compare=False)  # Of the list in it.
+
+    @property
+    def about(self) -> Any:
+        """The works that the reply goes by, as they were noted. None if nobody has: see app/past.py."""
+        return (self.body.get("agent") or {}).get(ABOUT)
 
     def to_wire(self, *, include_feedback: bool, include_agent: bool = False) -> dict[str, Any]:
         """`agent` says how a message was answered. It is recorded with the body, and only shown on request."""

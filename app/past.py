@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from app.agent.memory import Memory
-from app.session import Answer, FeedbackEvent, Origin, Reference, SessionState, Snapshot
+from app.session import ABOUT, Answer, FeedbackEvent, Origin, Reference, SessionState, Snapshot
 from app.storage import Loaded
 
 # In place of an earlier answer that cannot be shown to be fine. It says nothing about the reason, because it does not
@@ -23,8 +23,6 @@ GONE = "这段回复现在不能再显示了，请重新提问。 This reply can
 # Nobody knows where it came from. No state of the catalogue has this number, so it can never be shown to be the same.
 UNKNOWN = Origin(catalog=-1)
 _ANYTHING = Reference("unknown:unknown:unknown", UNKNOWN)
-# Where an answer keeps what it was about, among what is said about how it was made. Never part of a response.
-ABOUT = "about"
 
 
 class Checks(Protocol):
@@ -78,12 +76,16 @@ class View:
         return tuple(replace(event, title="") if event.item_key and self.hides(event.item_key, event.origin) else event
                      for event in active)
 
+    def tells(self, works: Iterable[Reference]) -> bool:
+        """Whether a reply that goes by these works may be shown. Its words and the list next to it say nothing about that."""
+        return not any(one in self.hidden for one in works)
+
     def answer(self, answer: Answer) -> Answer:
         """An answer as it is sent, whether it is a new one or a repeated one."""
         body = answer.body
         if any(self.hides(item["item_key"], answer.origin) for item in body["items"]):
             body = body | {"items": []}
-        if "reply" in body and any(one in self.hidden for one in told(answer)):
+        if "reply" in body and not self.tells(told(answer)):
             body = body | {"reply": GONE}
         if ABOUT in (trace := body.get("agent") or {}):
             body = body | {"agent": {name: value for name, value in trace.items() if name != ABOUT}}
@@ -107,10 +109,16 @@ def remembered(state: SessionState) -> list[Reference]:
 
 def told(answer: Answer) -> list[Reference]:
     """What a reply was about. Without a note of it nobody can tell, so such a reply is about something unknown."""
+    works = noted(answer.about)
+    return [_ANYTHING] if works is None else works
+
+
+def noted(about: Any) -> list[Reference] | None:
+    """The works in such a note. None if there is no note, or none that can be read."""
     try:
-        return [Reference.of(one) for one in answer.body["agent"][ABOUT]]
-    except (KeyError, TypeError, ValueError):
-        return [_ANYTHING]
+        return [Reference.of(one) for one in about] if isinstance(about, list) else None
+    except (TypeError, ValueError):
+        return None
 
 
 def everything(state: SessionState) -> list[Reference]:

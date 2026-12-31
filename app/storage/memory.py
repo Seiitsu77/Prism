@@ -4,7 +4,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -88,6 +88,14 @@ class InMemorySessionStore:
             record.answers[write.key.kind, write.key.id] = (write.key.fingerprint, write.answer)
             _trim(record.answers, HISTORY_LIMIT)
             return token or self._add(record), write.answer
+
+    def told(self, token: str | None, request_ids: Collection[str]) -> dict[str, Any]:
+        with self._lock:
+            record = self._sessions.get(token) if token else None  # Not _find, which is a use of the session.
+            if record is None or record.last_used < self._clock() - self._ttl:
+                return {}
+            known = {one: record.answers.get(("request", one)) for one in request_ids}
+        return {one: found[1].about for one, found in known.items() if found}
 
     def remember(self, token: str | None, search: Search, now: datetime) -> str:
         with self._lock:

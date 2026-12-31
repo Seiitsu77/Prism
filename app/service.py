@@ -12,7 +12,7 @@ what it has found, so that a like can refer to it.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -133,6 +133,17 @@ class PrismService:
         token, answer = self._once(token, RequestKey.of("request", request.request_id, request), request, work,
                                    request.snapshot_id)
         return token, self._with_search(answer, request.message)
+
+    def visible(self, token: str | None, request_ids: Sequence[str]) -> list[str]:
+        """Those of these requests whose replies may still be shown, by the rule for a request that is sent again.
+
+        It is about the words alone, and not about the list that came with them. What cannot be shown is left out
+        without a reason. Nothing is written, and no session begins. Only for app/visibility.py so far.
+        """
+        with self._checks.request():
+            replies = {one: past.noted(about) for one, about in self._store.told(token, request_ids).items()}
+            view = View(self._checks.hidden(work for works in replies.values() for work in works or ()))
+        return [one for one in request_ids if (works := replies.get(one)) is not None and view.tells(works)]
 
     def _with_search(self, answer: Answer, message: str) -> Answer:
         """The title that the message asks for, so that the page can open its search with it.

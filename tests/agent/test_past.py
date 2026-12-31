@@ -74,6 +74,34 @@ def test_a_reply_without_a_usable_note_of_what_it_is_about_is_about_something_un
     assert sent.body == {"items": [], "reply": past.GONE, "agent": {"tool": "get_item"}}
 
 
+def test_a_note_is_a_list_or_it_is_none():
+    works = [Reference(A, FROM), Reference(B, Origin())]
+    assert past.noted([one.stored() for one in works]) == works and past.noted([]) == []
+    assert [past.noted(about) for about in (None, {}, "", (), 0, "x", [[]], [[A, 3, 2, "yesterday"]])] == [None] * 8
+
+
+def test_what_a_reply_goes_by_decides_and_not_the_list_next_to_it():
+    about_orbit = Answer({"items": [{"item_key": A}, {"item_key": B}], "reply": "115 分钟", "agent": {past.ABOUT: [Reference(B, FROM).stored()]}}, (), FROM)
+    assert hiding(A).tells(past.told(about_orbit)) and not hiding(B).tells(past.told(about_orbit)) and hiding(A).tells([])
+    assert hiding(A).answer(about_orbit).body == {"items": [], "reply": "115 分钟", "agent": {}}
+
+
+@pytest.mark.parametrize("looked_at, reply, names", [
+    ([], "《Same》", {A, "movie:b:3"}),  # Nobody knows which of the two it is.
+    ([(A, "Same")], "《Same》片长 90 分钟。", set()),  # The other one just has the same name.
+    ([(A, "Same")], "《Same》和《Orbit 8》", {B, "movie:b:4"}),  # Rather one too many, unless it is certain.
+    ([(B, "Orbit 8")], "《Orbit 8》", set()),
+    ([(B, "Orbit 8")], "《Orbit 8》和《Orbit》", {"movie:b:4"}),
+    ([("movie:b:4", "Orbit")], "《Orbit 8》", {B}),  # The shorter name does not account for the longer one.
+    ([(B, "Orbit 8"), ("movie:b:4", "Orbit")], "《Orbit 8》和《Orbit》", set()),
+    ([(A, None)], "《Same》", {A, "movie:b:3"}),
+])
+def test_a_name_belongs_to_what_the_reply_goes_by(looked_at, reply, names):
+    page = replace(LIST, items=tuple(item(key, title) for key, title in ((A, "Same"), (B, "Orbit 8"), ("movie:b:3", "Same"), ("movie:b:4", "Orbit"))))
+    turn = _Turn(SimpleNamespace(state=SessionState(1, page)), page, Memory(), "zh", "seed", {Reference(key, FROM): title for key, title in looked_at})
+    assert {one.item_key for one in turn.named_in(reply)} - {key for key, _ in looked_at} == names - {key for key, _ in looked_at}
+
+
 def test_a_reply_about_nothing_is_fine_and_the_note_is_never_sent():
     answer = Answer({"items": [], "reply": "你好", "agent": {"tool": "chat", past.ABOUT: []}}, ())
     assert past.answered(answer) == [] and past.View().answer(answer).body["agent"] == {"tool": "chat"}

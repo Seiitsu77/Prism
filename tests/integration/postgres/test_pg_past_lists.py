@@ -295,8 +295,8 @@ def test_a_repeated_request_is_answered_once_and_shown_as_of_now(films, api, hel
     assert sent(api, "recommend", first).json() == listed and sent(api, "feedback", like).json() == done
 
 
-# What each of them says is about Echo Bay, or it stands on the list that comes with the answer.
-QUESTIONS = ["{echo}讲什么", "{echo}多长", "比较第一部和第二部", "收藏{echo}", "《回声湾》讲什么", "为什么推荐{echo}", "{orbit}看过了"]
+# What each of them says is about Echo Bay.
+QUESTIONS = ["{echo}讲什么", "{echo}多长", "比较第一部和第二部", "收藏{echo}", "《回声湾》讲什么", "为什么推荐{echo}"]
 
 
 @pytest.mark.parametrize("message", QUESTIONS)
@@ -315,6 +315,20 @@ def test_an_old_reply_is_replaced_by_a_neutral_one(films, api, message):
     assert reply != first.json()["reply"] and "请重新提问" in reply and "ask again" in reply
     for field in ("state_version", "snapshot_id", "event_id"):
         assert again.json().get(field) == first.json().get(field)
+
+
+@pytest.mark.parametrize("message", ["{orbit}看过了", "收藏{orbit}", "喜欢{orbit}"])
+def test_what_was_said_about_the_other_film_stays(films, api, message):
+    """Echo Bay is only on the list that comes with the answer. The list goes, and the words are not about it."""
+    place = places(api.recommend(MOVIES, locale="zh-CN").json())
+    body = {"request_id": "c", "state_version": 1, "domain": "movie", "message": message.format(orbit=place[ORBIT]), "snapshot_id": api.state["snapshot_id"]}
+    first = sent(api, "chat", body).json()
+    assert ECHO in keys(first) and first["event_id"]
+    deny(films)
+    again = sent(api, "chat", body)
+    assert again.json()["reply"] == first["reply"] and again.json()["items"] == [] and not leaks(again)
+    deny(films, source="wikidata")
+    assert sent(api, "chat", body).json()["reply"] == GONE
 
 
 def asked(api, message):

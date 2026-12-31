@@ -9,6 +9,7 @@ two queries of a load cannot mix two versions.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Collection
 from dataclasses import asdict, fields
 from datetime import datetime, timedelta
 from typing import Any
@@ -29,6 +30,7 @@ from app.db.tables import (
 from app.errors import IdempotencyConflict, StaleState
 from app.schemas import ITEM_MODEL, parse_filters
 from app.session import (
+    ABOUT,
     Answer,
     Display,
     FeedbackEvent,
@@ -119,6 +121,15 @@ class PostgreSQLSessionStore:
                 session_id=session_id, kind=write.key.kind, key=write.key.id, fingerprint=write.key.fingerprint,
                 state_version=write.state.version, response=write.answer.body))
         return token, write.answer
+
+    def told(self, token: str | None, request_ids: Collection[str]) -> dict[str, Any]:
+        if not token:
+            return {}
+        record = idempotency_records.c
+        asked = select(record.key, record.response["agent"][ABOUT]).join(sessions).where(
+            *self._owned_by(token), record.kind == "request", record.key.in_(request_ids))
+        with available(), self._engine.execution_options(postgresql_readonly=True).begin() as db:
+            return {key: about for key, about in db.execute(asked)}
 
     def remember(self, token: str | None, search: Search, now: datetime) -> str:
         with available(), self._engine.begin() as db:

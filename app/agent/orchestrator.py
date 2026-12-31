@@ -97,19 +97,23 @@ class _Turn:
     memory: Memory
     lang: str
     seed: str
-    about: dict[Reference, None] = field(default_factory=dict)  # What has been looked at so far. See Turn.
+    # What has been looked at so far, with its title where that is known. See Turn.
+    about: dict[Reference, str | None] = field(default_factory=dict)
 
     @property
     def items(self) -> tuple[Item, ...]:
         return self.seen.items if self.seen else ()
 
     def used(self, works: Iterable[Work | Reference]) -> None:
-        self.about.update(dict.fromkeys(one if isinstance(one, Reference) else one.reference for one in works))
+        for one in works:
+            if isinstance(one, Reference):
+                self.about.setdefault(one)
+            else:
+                self.about[one.reference] = one.title
 
-    def listed(self, found: Proposal, shortage: Shortage | None = None) -> None:
-        """A new list, or the attempts to explain that there is none."""
-        self.used(Reference(item.item_key, found.origin) for item in found.items)
-        self.used(shortage.works if shortage else ())
+    def listed(self, found: Proposal) -> None:
+        """A new list that the reply presents."""
+        self.about.update({Reference(item.item_key, found.origin): item.title for item in found.items})
 
     def on_the_page(self) -> dict[Reference, str]:
         """What the session already had, with the titles."""
@@ -119,8 +123,16 @@ class _Turn:
                 **{Reference(event.item_key, event.origin): event.title for event in state.active if event.origin and event.title}}
 
     def named_in(self, reply: str) -> list[Reference]:
-        """What of it a reply names, wherever the words come from."""
-        return [one for one, title in self.on_the_page().items() if title in reply]
+        """What of it a reply names, wherever the words come from. Where the reply has the name of something that it goes
+        by anyway, it means that and nothing else with the same name, or with a part of it."""
+        meant = sorted({title for title in self.about.values() if title}, key=len, reverse=True)
+
+        def names(title: str) -> bool:
+            rest = reply
+            for other in meant:
+                rest = rest.replace(other, "\n") if title in other else rest
+            return title in rest
+        return [one for one, title in self.on_the_page().items() if names(title)]
 
     def resting(self, memory: Memory) -> Memory:
         """The memory for the next message, with where each work in it has come from."""
@@ -254,12 +266,16 @@ class Agent:
                                      avoided=current.avoided if intent.avoid is None else intent.avoid)
         if not proposal.items and (elsewhere := self._elsewhere(now, proposal.filters, message)):
             return elsewhere
+        now.listed(proposal)
         return Turn(report.found(proposal, self._shortage(now, proposal), now.lang, now.seed), proposal, trace={"tool": "recommend"})
 
     def _shortage(self, now: _Turn, proposal: Proposal) -> Shortage | None:
-        """Why there is nothing on the list, if that is so. Either way the reply is about what was found."""
-        shortage = None if proposal.items else self._toolbox.why_empty(now.context, proposal)
-        now.listed(proposal, shortage)
+        """Why there is nothing on the list, if that is so. The reply goes by what has been tried then. After feedback it
+        says nothing about a list that has something on it, so it is not about that."""
+        if proposal.items:
+            return None
+        shortage = self._toolbox.why_empty(now.context, proposal)
+        now.used(shortage.works if shortage else ())
         return shortage
 
     def _record(self, now: _Turn, intent: FeedbackIntent) -> Turn:

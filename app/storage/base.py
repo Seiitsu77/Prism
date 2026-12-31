@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -76,6 +76,14 @@ class SessionStore(Protocol):
         Without a token this starts a session. If another copy of the request got there first, its
         answer is returned instead. Raises StaleState if the session has moved on since `load`, and
         IdempotencyConflict as `load` does.
+        """
+
+    def told(self, token: str | None, request_ids: Collection[str]) -> dict[str, Any]:
+        """What the answers to these requests go by, by request id and as Answer.about has it: None without a note, which
+        a list never has.
+
+        Only what this session has asked for. Anything else is left out, whatever the reason. Only reads: it does not
+        even count as a use of the session.
         """
 
     def remember(self, token: str | None, search: Search, now: datetime) -> str:
