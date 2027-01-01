@@ -148,40 +148,51 @@ export function Phase6bDisplayView({
   // Empty state (S4): pacing cannot be confirmed — invite user to relax explicitly.
   if (trial.order.length === 0 || !leadMeta) {
     return (
-      <section
-        className="p6b-empty"
-        aria-live="polite"
-        data-testid="p6b-empty-state"
-      >
-        <div className="p6b-row">
-          <span className="p6b-pill p6b-pill--accent">
-            <Info size={13} aria-hidden="true" />
-            <span>{isEn ? 'Pacing unverified' : '节奏暂无法确认'}</span>
-          </span>
-        </div>
-        <h2 className="p6b-lead-title">
-          {isEn
-            ? 'No picks can be verified right now'
-            : '当前没有可核验的候选影片'}
-        </h2>
-        <p className="p6b-body" data-testid="p6b-empty-copy">
-          {isEn
-            ? 'Plot and pacing annotations were revoked, so I can’t confirm which films open briskly. Nothing was silently relaxed.'
-            : '相关剧情与节奏标注已撤权，暂时无法确认哪些影片开场利落。页面没有悄悄放宽你的限制。'}
-        </p>
-        {onRelaxTonight && (
-          <button
-            type="button"
-            className="p6b-btn p6b-btn--primary"
-            data-testid="p6b-empty-relax-btn"
-            onClick={onRelaxTonight}
+      <div className="p6b-main-col" data-testid="p6b-display-view">
+        {transitionReason && (
+          <div
+            className="p6b-transition-note"
+            role="status"
+            data-testid="p6b-transition-reason"
           >
-            <span>
-              {isEn ? 'Relax tonight’s pacing' : '放宽今晚节奏限制'}
-            </span>
-          </button>
+            {transitionReason}
+          </div>
         )}
-      </section>
+        <section
+          className="p6b-empty"
+          aria-live="polite"
+          data-testid="p6b-empty-state"
+        >
+          <div className="p6b-row">
+            <span className="p6b-pill p6b-pill--accent">
+              <Info size={13} aria-hidden="true" />
+              <span>{isEn ? 'Pacing unverified' : '节奏暂无法确认'}</span>
+            </span>
+          </div>
+          <h2 className="p6b-lead-title">
+            {isEn
+              ? 'No picks can be verified right now'
+              : '当前没有可核验的候选影片'}
+          </h2>
+          <p className="p6b-body" data-testid="p6b-empty-copy">
+            {isEn
+              ? 'Plot and pacing annotations were revoked, so I can’t confirm which films open briskly. Nothing was silently relaxed.'
+              : '相关剧情与节奏标注已撤权，暂时无法确认哪些影片开场利落。页面没有悄悄放宽你的限制。'}
+          </p>
+          {onRelaxTonight && (
+            <button
+              type="button"
+              className="p6b-btn p6b-btn--primary"
+              data-testid="p6b-empty-relax-btn"
+              onClick={onRelaxTonight}
+            >
+              <span>
+                {isEn ? 'Relax tonight’s pacing' : '放宽今晚节奏限制'}
+              </span>
+            </button>
+          )}
+        </section>
+      </div>
     );
   }
 

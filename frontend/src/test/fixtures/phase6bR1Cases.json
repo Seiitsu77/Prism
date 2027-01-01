@@ -1,0 +1,2413 @@
+{
+  "version": "synthetic-prism-6b-v1",
+  "ranker": "01dca25",
+  "advisor": "bdf435b",
+  "cases": [
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b3",
+          "b2"
+        ],
+        "lead": "b3",
+        "reply": "今晚我会先挑《失拍一秒》。直播开场就断了一秒，导播马上追查，不用等它慢慢铺开。你说喜欢前面的小细节在后面派上用场，这部里，开头的两声杂音就值得留心。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。发车铃一响，骑手就去追一辆送错的邮车，今晚看也够快。你喜欢的那种前后呼应，它的资料里没有提到，有没有我说不准，所以排在《失拍一秒》后面。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》和你点过喜欢的《潮汐档案》叙事标注相同，这计入了排序。这只说明标注相同，不代表剧情一样。",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2",
+              "r9.taste",
+              "b3.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的叙事标注是前后呼应，对得上你说过的喜好（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的叙事标注没有提到前后呼应，这不等于没有（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.narrative",
+              "r9.taste"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b3",
+          "b2"
+        ],
+        "lead": "b3",
+        "reply": "Tonight I'd start with “A Beat Missing”. A live broadcast drops a second as the film opens, and the director looks into it at once. You won't have to wait for it to get going. You said you like small early details that matter later, and here the two faint noises at the start are worth noticing. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. That's quick enough for tonight, too. Its notes don't mention the kind of early detail you like. I can't say whether it has any, so it comes after “A Beat Missing”. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” has the same narrative label as “Tide Archive”, which you liked, and that counted in the ranking. It only means that the labels match, not the stories.",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2",
+              "r9.taste",
+              "b3.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “A Beat Missing” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“A Beat Missing” is labelled as a film where early details matter later, which is what you said you like (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The narrative label of “Midnight Dispatch” does not mention early details that matter later, which does not mean that there are none (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.narrative",
+              "r9.taste"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "你今晚不想看慢热的，可眼下没有哪部能确认节奏够快，我就先不硬推了。如果慢一点也可以，告诉我，我再重新挑。",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "You don't want a slow burn tonight, but right now I can't confirm the pace of any film, so I'd rather not push one on you. If a slower one would be fine after all, tell me and I'll choose again.",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b3",
+          "b2",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "可以从《静水索引》看起。一位编目员逐周整理渡口来信，故事慢慢铺开。你说喜欢前面的小细节在后面派上用场，这部里，那些错位的页码就值得留心。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《失拍一秒》。直播开场就断了一秒，导播马上追查，节奏偏快。开头的两声杂音也值得留心，正是你喜欢的那种小细节。按现有资料，这两部排不出高下。想慢慢看就选《静水索引》，想快点进正题就选《失拍一秒》。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和你点过喜欢的《潮汐档案》叙事标注相同，这计入了排序。这只说明标注相同，不代表剧情一样。",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2",
+              "r9.taste",
+              "b1.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》和你点过喜欢的《潮汐档案》叙事标注相同，这计入了排序。这只说明标注相同，不代表剧情一样。",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2",
+              "r9.taste",
+              "b3.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和《失拍一秒》的排序结果相同，先后不代表高下。",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《静水索引》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》的节奏标注是慢（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b1.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》的叙事标注是前后呼应，对得上你说过的喜好（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b1.narrative",
+              "r9.taste",
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的节奏标注是快（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的叙事标注是前后呼应，对得上你说过的喜好（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b3",
+          "b2",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "You could start with “Stillwater Index”. A clerk sorts ferry letters, week by week. It takes its time. You said you like small early details that matter later, and here the misplaced page numbers are worth noticing. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “A Beat Missing”. A live broadcast drops a second as the film opens, and the director looks into it at once. It moves quickly. The two faint noises at the start are worth noticing too, just the kind of small detail you like. On what I have, the two come out level. Go for “Stillwater Index” if you feel like taking it slow, or “A Beat Missing” if you'd rather get going. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” has the same narrative label as “Tide Archive”, which you liked, and that counted in the ranking. It only means that the labels match, not the stories.",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2",
+              "r9.taste",
+              "b1.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” has the same narrative label as “Tide Archive”, which you liked, and that counted in the ranking. It only means that the labels match, not the stories.",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2",
+              "r9.taste",
+              "b3.narrative",
+              "f2.narrative"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” and “A Beat Missing” came out level, so the order does not say which is better.",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Stillwater Index” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Stillwater Index” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Stillwater Index” is labelled slow (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b1.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Stillwater Index” is labelled as a film where early details matter later, which is what you said you like (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b1.narrative",
+              "r9.taste",
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “A Beat Missing” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“A Beat Missing” is labelled fast (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“A Beat Missing” is labelled as a film where early details matter later, which is what you said you like (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "可以从《静水索引》看起。它是 2021 年的悬疑惊悚片，和你点过喜欢的《潮汐档案》类型相同。这次没有用到剧情资料，所以照顾不到你喜欢的那种写法，情节我也先不讲。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。它同样是 2021 年的悬疑惊悚片。按现有资料，这两部排不出高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》这次的排序没有用到叙事标注。",
+            "refs": [
+              "v3.b1.ranking",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和《零点急件》的排序结果相同，先后不代表高下。",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《静水索引》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b1.year",
+              "b1.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "You could start with “Stillwater Index”. It's a mystery thriller from 2021, like “Tide Archive”, which you liked. No notes about the stories were used this time, so I can't go by the kind of storytelling you like, and I'll leave the plot out. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. It's also a mystery thriller from 2021. On what I have, the two come out level. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "No narrative label took part in ranking “Stillwater Index” this time.",
+            "refs": [
+              "v3.b1.ranking",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” and “Midnight Dispatch” came out level, so the order does not say which is better.",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Stillwater Index” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Stillwater Index” is a mystery thriller from 2021.",
+            "refs": [
+              "b1.year",
+              "b1.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is a mystery thriller from 2021.",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "可以从《零点急件》看起。发车铃一响，骑手就去追一辆送错的邮车，正合你今晚不想慢热的要求。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《失拍一秒》。直播开场就断了一秒，导播马上追查，今晚看也够快。按现有资料，这两部排不出高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和《失拍一秒》的排序结果相同，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking",
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "You could start with “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. That suits a night when you don't want a slow burn. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “A Beat Missing”. A live broadcast drops a second as the film opens, and the director looks into it at once. That's quick enough for tonight, too. On what I have, the two come out level. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b3.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” and “A Beat Missing” came out level, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking",
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “A Beat Missing” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "你今晚不想看慢热的，可眼下没有哪部能确认节奏够快，我就先不硬推了。如果慢一点也可以，告诉我，我再重新挑。",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "You don't want a slow burn tonight, but right now I can't confirm the pace of any film, so I'd rather not push one on you. If a slower one would be fine after all, tell me and I'll choose again.",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "可以从《静水索引》看起。一位编目员逐周整理渡口来信，故事慢慢铺开。它和你点过喜欢的《潮汐档案》同是悬疑惊悚片。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。发车铃一响，骑手就去追一辆送错的邮车，节奏偏快。按现有资料，这两部排不出高下。想慢慢看就选《静水索引》，想快点进正题就选《零点急件》。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和《零点急件》的排序结果相同，先后不代表高下。",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《静水索引》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》的节奏标注是慢（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b1.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的节奏标注是快（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "You could start with “Stillwater Index”. A clerk sorts ferry letters, week by week. It takes its time. Like “Tide Archive”, which you liked, it's a mystery thriller. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. It moves quickly. On what I have, the two come out level. Go for “Stillwater Index” if you feel like taking it slow, or “Midnight Dispatch” if you'd rather get going. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” and “Midnight Dispatch” came out level, so the order does not say which is better.",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Stillwater Index” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Stillwater Index” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b1.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Stillwater Index” is labelled slow (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b1.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is labelled fast (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "可以从《静水索引》看起。它是 2021 年的悬疑惊悚片，和你点过喜欢的《潮汐档案》类型相同。这次没有用到剧情资料，情节我先不讲。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。它同样是 2021 年的悬疑惊悚片。按现有资料，这两部排不出高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》这次的排序没有用到叙事标注。",
+            "refs": [
+              "v3.b1.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》和你点过喜欢的《潮汐档案》同是悬疑惊悚片，年份也接近，这也计入了排序。",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《静水索引》和《零点急件》的排序结果相同，先后不代表高下。",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《静水索引》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《静水索引》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b1.year",
+              "b1.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [
+          "f2"
+        ],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b1",
+          "b2",
+          "b3",
+          "b5"
+        ],
+        "lead": "b1",
+        "reply": "You could start with “Stillwater Index”. It's a mystery thriller from 2021, like “Tide Archive”, which you liked. No notes about the stories were used this time, so I'll leave the plot out. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. It's also a mystery thriller from 2021. On what I have, the two come out level. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b1.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "No narrative label took part in ranking “Stillwater Index” this time.",
+            "refs": [
+              "v3.b1.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is a mystery thriller like “Tide Archive”, which you liked, and from about the same time. That counted too.",
+            "refs": [
+              "v3.b2.ranking",
+              "like.f2"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Stillwater Index” and “Midnight Dispatch” came out level, so the order does not say which is better.",
+            "refs": [
+              "v3.b1.ranking",
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Stillwater Index” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b1.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Stillwater Index” is a mystery thriller from 2021.",
+            "refs": [
+              "b1.year",
+              "b1.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is a mystery thriller from 2021.",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "可以从《零点急件》看起。发车铃一响，骑手就去追一辆送错的邮车，不用等它慢慢铺开。你喜欢的那种前后呼应，它的资料里没有提到，有没有我说不准。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《失拍一秒》。直播开场就断了一秒，导播马上追查，今晚看也够快。开头的两声杂音也值得留心，正是你喜欢的那种小细节。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的叙事标注没有提到前后呼应，这不等于没有（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.narrative",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的叙事标注是前后呼应，对得上你说过的喜好（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "You could start with “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. You won't have to wait for it to get going. Its notes don't mention the kind of early detail you like, so I can't say whether it has any. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “A Beat Missing”. A live broadcast drops a second as the film opens, and the director looks into it at once. That's quick enough for tonight, too. The two faint noises at the start are worth noticing too, just the kind of small detail you like. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The narrative label of “Midnight Dispatch” does not mention early details that matter later, which does not mean that there are none (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.narrative",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “A Beat Missing” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“A Beat Missing” is labelled as a film where early details matter later, which is what you said you like (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.narrative",
+              "r9.taste",
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "你今晚不想看慢热的，可眼下没有哪部能确认节奏够快，我就先不硬推了。如果慢一点也可以，告诉我，我再重新挑。",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "You don't want a slow burn tonight, but right now I can't confirm the pace of any film, so I'd rather not push one on you. If a slower one would be fine after all, tell me and I'll choose again.",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "可以从《雾站》看起。它是 2021 年的悬疑惊悚片。它的剧情和节奏都还没有记录，我就不猜了。你喜欢的那种前后呼应，它的资料里没有提到，有没有我说不准。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。发车铃一响，骑手就去追一辆送错的邮车，节奏偏快。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《雾站》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《雾站》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》没有剧情梗概和节奏标注。",
+            "refs": [
+              "b5.premise",
+              "b5.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》的叙事标注没有提到前后呼应，这不等于没有（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b5.narrative",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的节奏标注是快（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "You could start with “Fog Station”. It's a mystery thriller from 2021. Nothing is on record yet about its story or its pace, so I won't guess. Its notes don't mention the kind of early detail you like, so I can't say whether it has any. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. It moves quickly. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Fog Station” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Fog Station” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” is a mystery thriller from 2021.",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” has no outline and no label for its pace.",
+            "refs": [
+              "b5.premise",
+              "b5.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The narrative label of “Fog Station” does not mention early details that matter later, which does not mean that there are none (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b5.narrative",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is labelled fast (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "可以从《雾站》看起。它是 2021 年的悬疑惊悚片。这次没有用到剧情资料，所以照顾不到你喜欢的那种写法，情节我也先不讲。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。它同样是 2021 年的悬疑惊悚片。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《雾站》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《雾站》这次的排序没有用到叙事标注。",
+            "refs": [
+              "v3.b5.ranking",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《雾站》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": true,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "You could start with “Fog Station”. It's a mystery thriller from 2021. No notes about the stories were used this time, so I can't go by the kind of storytelling you like, and I'll leave the plot out. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. It's also a mystery thriller from 2021. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Fog Station” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "No narrative label took part in ranking “Fog Station” this time.",
+            "refs": [
+              "v3.b5.ranking",
+              "r9.taste"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Fog Station” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” is a mystery thriller from 2021.",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is a mystery thriller from 2021.",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "可以从《零点急件》看起。发车铃一响，骑手就去追一辆送错的邮车，正合你今晚不想慢热的要求。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《失拍一秒》。直播开场就断了一秒，导播马上追查，今晚看也够快。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《失拍一秒》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》的节奏标注是快，符合你今晚不想慢热的要求（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《失拍一秒》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《失拍一秒》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b2",
+          "b3"
+        ],
+        "lead": "b2",
+        "reply": "You could start with “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. That suits a night when you don't want a slow burn. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “A Beat Missing”. A live broadcast drops a second as the film opens, and the director looks into it at once. That's quick enough for tonight, too. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“A Beat Missing” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b3.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” is labelled fast, which fits your wish for no slow burn tonight (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.pacing",
+              "r9.tonight"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“A Beat Missing” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b3.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “A Beat Missing” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b3.premise"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "你今晚不想看慢热的，可眼下没有哪部能确认节奏够快，我就先不硬推了。如果慢一点也可以，告诉我，我再重新挑。",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": true,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [],
+        "lead": null,
+        "reply": "You don't want a slow burn tonight, but right now I can't confirm the pace of any film, so I'd rather not push one on you. If a slower one would be fine after all, tell me and I'll choose again.",
+        "alternative": null,
+        "basis": []
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "可以从《雾站》看起。它是 2021 年的悬疑惊悚片。它的剧情和节奏都还没有记录，我就不猜了。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。发车铃一响，骑手就去追一辆送错的邮车，节奏偏快。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《雾站》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《雾站》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》没有剧情梗概和节奏标注。",
+            "refs": [
+              "b5.premise",
+              "b5.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的开场取自不含剧透的梗概（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》的节奏标注是快（虚构编辑部 · 6B v1）。",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": true
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "You could start with “Fog Station”. It's a mystery thriller from 2021. Nothing is on record yet about its story or its pace, so I won't guess. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. At the first bell, a rider takes off after a misrouted mail truck. It moves quickly. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Fog Station” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Fog Station” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” is a mystery thriller from 2021.",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” has no outline and no label for its pace.",
+            "refs": [
+              "b5.premise",
+              "b5.pacing"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "The opening of “Midnight Dispatch” is from a spoiler-free outline (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.premise"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is labelled fast (Fictional Editorial Desk · 6B v1).",
+            "refs": [
+              "b2.pacing"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "zh-CN",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "可以从《雾站》看起。它是 2021 年的悬疑惊悚片。这次没有用到剧情资料，情节我先不讲。98 分钟，刚好在你留的 110 分钟里。",
+        "alternative": "那就看《零点急件》。它同样是 2021 年的悬疑惊悚片。眼下没有可以参考的喜欢，先后不代表高下。片长也是 98 分钟。",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "《雾站》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《雾站》这次的排序没有用到叙事标注。",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "《零点急件》排在这里，不是因为你的喜欢。眼下没有可以参考的喜欢，先后不代表高下。",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《雾站》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "《零点急件》片长 98 分钟，在你设的 110 分钟以内。",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《雾站》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "《零点急件》是 2021 年的悬疑惊悚片。",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "liked": [],
+        "max_minutes": 110,
+        "taste": false,
+        "tonight": false,
+        "evidence": false
+      },
+      "locale": "en",
+      "view": {
+        "snapshot": "synthetic-prism-6b-v1",
+        "order": [
+          "b5",
+          "b2",
+          "b3",
+          "b1"
+        ],
+        "lead": "b5",
+        "reply": "You could start with “Fog Station”. It's a mystery thriller from 2021. No notes about the stories were used this time, so I'll leave the plot out. It runs 98 minutes, inside the 110 you set aside.",
+        "alternative": "Then there's “Midnight Dispatch”. It's also a mystery thriller from 2021. There's no like to go by right now, so neither is ahead of the other. It runs 98 minutes as well.",
+        "basis": [
+          {
+            "kind": "ranking",
+            "text": "“Fog Station” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "No narrative label took part in ranking “Fog Station” this time.",
+            "refs": [
+              "v3.b5.ranking"
+            ]
+          },
+          {
+            "kind": "ranking",
+            "text": "“Midnight Dispatch” is not placed here because of a like. There is none to go by now, so the order does not say which is better.",
+            "refs": [
+              "v3.b2.ranking"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Fog Station” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b5.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "filter",
+            "text": "“Midnight Dispatch” runs 98 minutes, within the 110 you set.",
+            "refs": [
+              "b2.minutes",
+              "manual.max_minutes"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Fog Station” is a mystery thriller from 2021.",
+            "refs": [
+              "b5.year",
+              "b5.genres"
+            ]
+          },
+          {
+            "kind": "content",
+            "text": "“Midnight Dispatch” is a mystery thriller from 2021.",
+            "refs": [
+              "b2.year",
+              "b2.genres"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

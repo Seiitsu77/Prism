@@ -28,7 +28,9 @@ import type {
   Phase6bQuickPromptId,
   Phase6bRenderTrialOutput,
   Phase6bScenarioId,
+  Phase6bTransitionRecord,
   Phase6bTrialState,
+  Phase6bUserAction,
 } from './types';
 import './phase6b.css';
 
@@ -72,7 +74,7 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
   const [locale, setLocale] = useState<Phase6bLocale>('zh-CN');
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [trialState, setTrialState] = useState<Phase6bTrialState>(cloneInitialState);
-  const [prevScenarioId, setPrevScenarioId] = useState<Phase6bScenarioId | null>(null);
+  const [lastTransition, setLastTransition] = useState<Phase6bTransitionRecord | null>(null);
   const [basisOpen, setBasisOpen] = useState(false);
   const [mobileAdvisorOpen, setMobileAdvisorOpen] = useState(false);
   const [simNotice, setSimNotice] = useState<string | null>(null);
@@ -101,10 +103,12 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
 
   const { scenarioId, output } = resolved;
   const hasLikedF2 = trialState.liked.includes('f2');
+  const tasteConfirmed = trialState.taste;
+  const tasteUsedInRanking = tasteConfirmed && hasLikedF2 && trialState.evidence;
 
   const transitionReason = useMemo(
-    () => getTransitionReason(prevScenarioId, scenarioId, locale),
-    [locale, prevScenarioId, scenarioId],
+    () => getTransitionReason(lastTransition, locale),
+    [lastTransition, locale],
   );
 
   // Immediately clear stale evidence-dependent advisor replies when evidence is revoked.
@@ -115,28 +119,53 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
         : entry,
     );
 
+  const resolveForState = (
+    targetState: Phase6bTrialState,
+  ): { scenarioId: Phase6bScenarioId; output: Phase6bRenderTrialOutput } => {
+    const internal = selectTrialFixture(targetState, locale);
+    if (resolveTrial) {
+      return {
+        scenarioId: internal.scenarioId,
+        output: resolveTrial(targetState, locale),
+      };
+    }
+    return internal;
+  };
+
   const applyNextState = (
-    updater: (prev: Phase6bTrialState) => Phase6bTrialState,
-    options?: { notice?: string | null; collapseBasis?: boolean },
+    action: Phase6bUserAction,
+    nextState: Phase6bTrialState,
+    options?: { notice?: string | null; collapseBasis?: boolean; clearHistory?: boolean },
   ) => {
     stateEpochRef.current += 1;
-    setPrevScenarioId(scenarioId);
-    setTrialState((prev) => {
-      const next = updater(prev);
-      if (prev.evidence && !next.evidence) {
-        setHistory((h) => scrubEvidenceHistory(h));
-        setBasisOpen(false);
-      }
-      return next;
+    const prevState = trialState;
+    const nextResolved = resolveForState(nextState);
+    const prevLead = output.lead ?? output.order[0] ?? null;
+    const nextLead = nextResolved.output.lead ?? nextResolved.output.order[0] ?? null;
+
+    setLastTransition({
+      action,
+      prevState: { ...prevState, liked: [...prevState.liked] },
+      nextState: { ...nextState, liked: [...nextState.liked] },
+      prevScenario: scenarioId,
+      nextScenario: nextResolved.scenarioId,
+      prevLead,
+      nextLead,
     });
-    if (options?.collapseBasis) {
+
+    if (options?.clearHistory) {
+      setHistory([]);
+    } else if (prevState.evidence && !nextState.evidence) {
+      setHistory((h) => scrubEvidenceHistory(h));
+    }
+
+    if (options?.collapseBasis || (prevState.evidence && !nextState.evidence)) {
       setBasisOpen(false);
     }
-    if (options?.notice !== undefined) {
-      setSimNotice(options.notice);
-    } else {
-      setSimNotice(null);
-    }
+
+    setTrialState(nextState);
+    setSimNotice(options?.notice ?? null);
+    return nextResolved;
   };
 
   // Scroll advisor log to the latest reply when quick prompts append history.
@@ -229,19 +258,11 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
     if (promptId === 'relax_tonight') {
       // ONLY withdraws `tonight`; preserves `taste`, explicit Like, and manual 110 min.
       const nextState: Phase6bTrialState = { ...trialState, tonight: false };
-      const nextResolved = selectTrialFixture(nextState, locale);
-      applyNextState(
-        (prev) => ({ ...prev, tonight: false }),
-        {
-          notice: isEn
-            ? 'Relaxed tonight’s pacing only; your preference and Like are preserved.'
-            : '已仅撤回“今晚不想慢热”，其余偏好与喜欢均已保留。',
-        },
-      );
+      const nextResolved = applyNextState('relax_tonight', nextState);
       appendTurn(
         promptId,
         labels.relax_tonight,
-        resolveTrial ? resolveTrial(nextState, locale).reply : nextResolved.output.reply,
+        nextResolved.output.reply,
         nextState.evidence,
         nextResolved.scenarioId,
       );
@@ -276,26 +297,14 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
   };
 
   const handleUndoNote = () => {
-    applyNextState(
-      (prev) => ({ ...prev, taste: false, tonight: false }),
-      {
-        notice: isEn
-          ? 'Undid both short-note confirmations. Independent Like and manual 110-min cap stay intact.'
-          : '已撤销本次短评的两项确认；独立喜欢与手动 110 分钟筛选均已保留。',
-      },
-    );
+    applyNextState('undo_note', { ...trialState, taste: false, tonight: false });
   };
 
   const handleClearDerived = () => {
-    setHistory([]);
     applyNextState(
-      (prev) => ({ ...prev, taste: false, tonight: false }),
-      {
-        collapseBasis: true,
-        notice: isEn
-          ? 'Cleared all session-derived preferences and chat history. Independent Like and manual 110-min cap stay intact.'
-          : '已清除全部会话派生偏好与对话记录；独立喜欢与手动 110 分钟筛选均未受影响。',
-      },
+      'clear_derived',
+      { ...trialState, taste: false, tonight: false },
+      { collapseBasis: true, clearHistory: true },
     );
   };
 
@@ -312,21 +321,16 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
   };
 
   const handleSimulateSessionExpiry = () => {
-    setHistory([]);
     applyNextState(
-      (prev) => ({ ...prev, taste: false, tonight: false }),
-      {
-        collapseBasis: true,
-        notice: isEn
-          ? 'Simulated session expiry: derived preferences cleared, independent Like and manual cap preserved.'
-          : '已模拟跨会话/到期：会话派生偏好已清空，独立喜欢与手动 110 分钟筛选保留。',
-      },
+      'expire_session',
+      { ...trialState, taste: false, tonight: false },
+      { collapseBasis: true, clearHistory: true },
     );
   };
 
   const handleResetPreview = () => {
     stateEpochRef.current += 1;
-    setPrevScenarioId(null);
+    setLastTransition(null);
     setTrialState(cloneInitialState());
     setBasisOpen(false);
     setHistory([]);
@@ -335,10 +339,32 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
 
   const jumpToScenario = (id: Phase6bScenarioId) => {
     const target = PHASE6B_SCENARIO_STATES[id];
-    applyNextState(() => ({ ...target, liked: [...target.liked] }), {
-      notice: null,
-    });
+    applyNextState('jump_scenario', { ...target, liked: [...target.liked] });
   };
+
+  const tasteUsedLabel = (() => {
+    if (tasteUsedInRanking) {
+      return isEn ? 'Ranking: Uses note pref' : '本轮排序：已使用';
+    }
+    if (tasteConfirmed && !hasLikedF2 && !trialState.evidence) {
+      return isEn
+        ? 'Ranking: Unused (no Like & revoked)'
+        : '本轮排序：未使用（无喜欢且已撤权）';
+    }
+    if (tasteConfirmed && !hasLikedF2) {
+      return isEn
+        ? 'Ranking: Unused (no active Like)'
+        : '本轮排序：未使用（无有效喜欢）';
+    }
+    if (tasteConfirmed && !trialState.evidence) {
+      return isEn
+        ? 'Ranking: Unused (revoked)'
+        : '本轮排序：未使用（已撤权）';
+    }
+    return isEn
+      ? 'Ranking: Unused (not confirmed)'
+      : '本轮排序：未使用（未确认）';
+  })();
 
   return (
     <div
@@ -346,6 +372,11 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
       data-domain="movie"
       data-theme={theme}
       data-scenario={scenarioId}
+      data-like-active={String(hasLikedF2)}
+      data-taste-confirmed={String(tasteConfirmed)}
+      data-taste-used={String(tasteUsedInRanking)}
+      data-tonight-active={String(trialState.tonight)}
+      data-evidence-active={String(trialState.evidence)}
       data-testid="phase6b-preview"
     >
       <div className="p6b-container">
@@ -438,7 +469,10 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                         aria-pressed={trialState.taste}
                         data-testid="p6b-toggle-taste"
                         onClick={() =>
-                          applyNextState((prev) => ({ ...prev, taste: !prev.taste }))
+                          applyNextState(
+                            trialState.taste ? 'withdraw_taste' : 'confirm_taste',
+                            { ...trialState, taste: !trialState.taste },
+                          )
                         }
                       >
                         {trialState.taste
@@ -466,7 +500,10 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                         aria-pressed={trialState.tonight}
                         data-testid="p6b-toggle-tonight"
                         onClick={() =>
-                          applyNextState((prev) => ({ ...prev, tonight: !prev.tonight }))
+                          applyNextState(
+                            trialState.tonight ? 'withdraw_tonight' : 'confirm_tonight',
+                            { ...trialState, tonight: !trialState.tonight },
+                          )
                         }
                       >
                         {trialState.tonight
@@ -522,12 +559,15 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                       aria-pressed={hasLikedF2}
                       data-testid="p6b-like-f2-btn"
                       onClick={() =>
-                        applyNextState((prev) => ({
-                          ...prev,
-                          liked: prev.liked.includes('f2')
-                            ? prev.liked.filter((k) => k !== 'f2')
-                            : [...prev.liked, 'f2'],
-                        }))
+                        applyNextState(
+                          hasLikedF2 ? 'unlike_f2' : 'like_f2',
+                          {
+                            ...trialState,
+                            liked: hasLikedF2
+                              ? trialState.liked.filter((k) => k !== 'f2')
+                              : [...trialState.liked, 'f2'],
+                          },
+                        )
                       }
                     >
                       <Heart
@@ -541,6 +581,37 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                           : `独立喜欢：${PHASE6B_FILM_DISPLAY_META.f2.zh}（${hasLikedF2 ? '保留' : '已取消'}）`}
                       </span>
                     </button>
+                  </div>
+
+                  <div
+                    className="p6b-state-strip"
+                    aria-label={isEn ? 'Preference state summary' : '偏好与排序状态'}
+                    data-testid="p6b-state-strip"
+                  >
+                    <span
+                      className={`p6b-state-chip ${hasLikedF2 ? 'is-on' : ''}`}
+                      data-testid="p6b-state-like"
+                    >
+                      {isEn
+                        ? `Like: ${hasLikedF2 ? 'Active' : 'Removed'}`
+                        : `独立喜欢：${hasLikedF2 ? '保留' : '已取消'}`}
+                    </span>
+                    <span
+                      className={`p6b-state-chip ${tasteConfirmed ? 'is-on' : ''}`}
+                      data-testid="p6b-state-taste"
+                    >
+                      {isEn
+                        ? `Note pref: ${tasteConfirmed ? 'Confirmed' : 'Off'}`
+                        : `短评偏好：${tasteConfirmed ? '已确认' : '未确认'}`}
+                    </span>
+                    <span
+                      className={`p6b-state-chip ${
+                        tasteUsedInRanking ? 'is-on' : tasteConfirmed ? 'is-paused' : ''
+                      }`}
+                      data-testid="p6b-state-taste-used"
+                    >
+                      {tasteUsedLabel}
+                    </span>
                   </div>
                 </div>
               </section>
@@ -598,14 +669,10 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                     disabled={!trialState.evidence}
                     data-testid="p6b-sim-revoke-btn"
                     onClick={() =>
-                      applyNextState(
-                        (prev) => ({ ...prev, evidence: false }),
-                        {
-                          notice: isEn
-                            ? 'Simulated plot & annotation revocation: related text, old cards, basis, and dependent history were cleared.'
-                            : '已模拟剧情与标注撤权：相关文字、旧卡、依据与依赖旧资料的历史回复已立即撤下。',
-                        },
-                      )
+                      applyNextState('revoke_evidence', {
+                        ...trialState,
+                        evidence: false,
+                      })
                     }
                   >
                     <ShieldOff size={14} aria-hidden="true" />
@@ -617,14 +684,10 @@ export function Phase6bPreview({ resolveTrial }: Phase6bPreviewProps = {}) {
                     disabled={trialState.evidence}
                     data-testid="p6b-sim-restore-btn"
                     onClick={() =>
-                      applyNextState(
-                        (prev) => ({ ...prev, evidence: true }),
-                        {
-                          notice: isEn
-                            ? 'Restored simulated editorial license.'
-                            : '已恢复模拟编辑部许可。',
-                        },
-                      )
+                      applyNextState('restore_evidence', {
+                        ...trialState,
+                        evidence: true,
+                      })
                     }
                   >
                     <span>{isEn ? 'Restore demo license' : '恢复模拟许可'}</span>

@@ -165,7 +165,9 @@ describe('Prism Phase 6B — Standalone synthetic movie-pick preview (/?preview=
     // Unliking f2 pauses taste boost -> falls back to S1 order (零点急件 first) without claiming Like!
     await user.click(screen.getByTestId('p6b-like-f2-btn'));
     expect(screen.getByTestId('p6b-lead-title')).toHaveTextContent('零点急件');
-    expect(screen.getByTestId('p6b-advisor-current-reply')).toHaveTextContent('已取消对《潮汐档案》的独立喜欢');
+    expect(screen.getByTestId('p6b-transition-reason')).toHaveTextContent('已取消《潮汐档案》的独立喜欢');
+    expect(screen.getByTestId('p6b-transition-reason')).toHaveTextContent('仍保持确认');
+    expect(screen.getByTestId('p6b-advisor-current-reply')).toHaveTextContent('没有可以参考的喜欢');
 
     // Re-like f2 -> back to S3, test stale discard, expiry, EN, and light theme
     await user.click(screen.getByTestId('p6b-like-f2-btn'));

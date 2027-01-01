@@ -1003,3 +1003,38 @@
   - 本轮仅使用本地合成夹具验证前端展示与交互；**不代表真实推荐质量提升或 Linux 性能验收通过**。
   - 待集成负责人在临时副本中以 `<Phase6bDisplayView trial={claudeOutput} />` 或 `<Phase6bPreview resolveTrial={...} />` 换入 Claude 的 `render_trial` 输出复验。
   - 本轮仅本地提交至 `feature/frontend`（**不推送、不开新分支、不建 PR、不合并、不部署**）。
+
+
+## 34. Phase 6B · R1 完成：分离独立 Like、短评偏好确认与排序实际使用
+
+- **开发分支与基线**：`feature/frontend`（验收基线 `f3b9936`，远端 `origin/feature/frontend` 同步于 `f3b9936`；未修改 `contracts/`、`app/`、`backend/`、`ml/`、共享脚本、默认配置或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **根因（单个核心问题）**：
+  - `f3b9936` 把「是否点过喜欢（`liked`）」「是否确认短评偏好（`taste`）」「本轮排序是否使用该偏好（`taste && hasLikeF2 && evidence`）」混在 `S0–S5` 场景编号中：
+    1. `selectTrialFixture` 未覆盖 `liked: []` 组合，无 Like 且无今晚限制时错误返回 `['b1', 'b2', 'b3', 'b5']` 而非 `['b5', 'b2', 'b3', 'b1']`，且撤权或无 Like 文案错误声称「独立喜欢仍保留」及「你已亲自取消今晚的节奏限制」。
+    2. `getTransitionReason` 与 `Phase6bPreview` 仅靠 `prevScenarioId -> nextScenarioId` 猜测用户动作，导致取消独立 Like（`S3 -> S1`）时误报「已撤回“喜欢伏笔回收” / Withdrew」，重开 Like（`S1 -> S3`）时误报「因为你确认了“喜欢伏笔回收”」（**自带与 `resolveTrial` 注入模式同时受影响**）。
+- **修前失败（TDD Red，未修改 `f3b9936` 上运行 `src/test/phase6bR1.test.tsx`）**：
+  - **9 failed / 9 total**（`1285ms`）：
+    1. 32 组语义校验：`S5` 通用文案误写「你已亲自取消今晚的节奏限制。」。
+    2. `[built-in · zh-CN]`、`[built-in · en]`、`[injected · zh-CN]`、`[injected · en]` 仅取消 `f2` Like 时，`aria-pressed` 仍为 `true`，过渡提示却误报「已撤回“喜欢伏笔回收”」/「Withdrew “Enjoys setups & payoffs”」。
+    3. `[built-in · zh-CN]`、`[built-in · en]` 从 `S0` 直接取消 `f2` Like 后仍返回 `['b1', 'b2', 'b3', 'b5']`，未切至 `['b5', 'b2', 'b3', 'b1']`。
+    4. `[injected · zh-CN]`、`[injected · en]` 从 `S0` 直接取消 `f2` Like 时缺少 `p6b-transition-reason` 说明。
+- **修复内容**：
+  - [types.ts](../../frontend/src/dev/phase6b/types.ts)：新增 `Phase6bUserAction` 与 `Phase6bTransitionRecord`（记录真实用户动作、`prevState`/`nextState`、`prevScenario`/`nextScenario` 与实际渲染前后 `prevLead`/`nextLead`）。
+  - [fixtures.ts](../../frontend/src/dev/phase6b/fixtures.ts)：
+    - `selectTrialFixture(state, locale)` 完整覆盖 **16 种状态 × 2 种语言 = 32 组**组合，严格对齐规则表（`!tonight && !hasLikeF2` → `['b5', 'b2', 'b3', 'b1']`，不猜测《雾站》剧情/节奏，明确「先后不代表高下」；无 Like 绝不写「独立喜欢仍保留」；通用 `S5` 绝不假定用户主动取消今晚限制；`evidence: false` 零剧情/节奏泄露）。
+    - `getTransitionReason(transition, locale)` 严格根据实际用户操作与前后状态/首选差异生成中英双语提示（支持切换语言实时重译，**自带与 `resolveTrial` 注入模式行为完全一致**）。
+  - [Phase6bDisplayView.tsx](../../frontend/src/dev/phase6b/Phase6bDisplayView.tsx)：在 `S4` 空状态同样渲染 `transitionReason`，确保直接撤销剧情许可等动作有准确过渡反馈；`evidenceActive === false` 仍从 DOM 彻底卸载全部 `content` 依据条目及剧情/节奏标注。
+  - [Phase6bPreview.tsx](../../frontend/src/dev/phase6b/Phase6bPreview.tsx) 与 [phase6b.css](../../frontend/src/dev/phase6b/phase6b.css)：
+    - 记录 `lastTransition` 替代 `prevScenarioId`；将撤权清理 `history` / `basisOpen` 移出 `setTrialState` updater；移除真实状态变化与 `simNotice` 的重复提示（`simNotice` 仅用于迟到旧响应模拟）。
+    - 新增三态状态条（`p6b-state-like` / `p6b-state-taste` / `p6b-state-taste-used`）与根属性 `data-like-active` / `data-taste-confirmed` / `data-taste-used` / `data-tonight-active` / `data-evidence-active`，清晰区分「保留/已取消 Like」「已确认/未确认短评偏好」「已使用/未使用（原因）」。
+  - 测试夹具与用例：[phase6bR1Cases.json](../../frontend/src/test/fixtures/phase6bR1Cases.json)（来自随附 `Prism-6B-R1-Cases.json`，仅限测试目录导入，业务代码不读取外部文件）、[phase6bR1.test.tsx](../../frontend/src/test/phase6bR1.test.tsx)（10 项测试，含 32 组对照、自带/注入 × 中/英全链路与反向操作、直接从 `S0` 取消 Like、语言切换零残留、以及 `S3` 直接撤权 / `S4 -> S5` 跳转不误报主动放宽）、[phase6b.test.tsx](../../frontend/src/test/phase6b.test.tsx)（更新 `unlike_f2` 文案断言区分过渡提示与通用无 Like 回复）。
+- **验证命令与修后结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`；首轮捕获 `Phase6bPreview.tsx` 未使用导入 `resolveScenarioId`，移除后复跑 `typecheck=0`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`（`task-1449`）：**31 个测试文件 / 177 项测试全部通过**（`66.87s`，含 `phase6bR1.test.tsx` **10/10**、`phase6b.test.tsx` **5/5**、`phase6aR5SelectiveHold.test.tsx` **2/2**、`phase6aR4ChatVisibility.test.tsx` **4/4**、`phase6aR3ChatRedaction.test.tsx` **2/2**、`phase6aCacheRegression.test.tsx` **3/3**）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-25PWUy9P.js` `484.14 kB`、`RecommendationLab-DOQ_XDVT.js` `582.36 kB`，`4.17s`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-LVDggE1S.js` `484.14 kB`、`RecommendationLab-Bfu2OlV5.js` `582.36 kB`，`3.30s`），`frontend/dist/` 产物共 4 个文件，6A/6B 及 `phase6bR1Cases` / `雾站` 等关键词扫描 **`hitCount: 0`**
+  - **真实 Chromium 验证（`http://127.0.0.1:5173/?preview=phase6b`，`1440×900` 与 `390×844` × `zh-CN` 深色 / `en` 浅色）**：四组矩阵全部通过（确认今晚→确认偏好→仅取消 Like→放宽今晚至《雾站》首位→撤权并展开依据→恢复并重开 Like→单独撤 `taste`→清除派生偏好→模拟到期→重置后直接从 `S0` 取消 Like）；`overflowX: false`、`localStorage.length === 0`、`sessionStorage.length === 0`、`apiRequests: []`、零控制台错误、零页面异常；目视核对 7 张截图（`phase6b-r1-screenshots/`），注：`390×844` 英文初屏未滚动时右下角固定 `Advisor` 浮钮轻压 `Independent Like` 行末括号，滚动后正常避让，无横向溢出。
+- **未验证项与限制**：
+  - 本轮仅验证本地合成数据、Vitest 用例与 `Prism-6B-R1-Cases.json` 对照（注入模式由本地测试加载该 JSON）；未连接真实推荐/后端/模型/数据库服务，不代表真实推荐效果或 Linux 性能达标。
+  - `Phase6bDisplayView` 在 `evidenceActive === false` 时保守移除全部 `kind: 'content'` 条目（含 `Prism-6B-R1-Cases.json` 中的 `year`/`genres` 类 `content` 条目），防止误泄任何剧情/节奏正文；`filter` 与 `ranking` 依据仍正常展示。
+  - 本轮仅在 `feature/frontend` **本地提交**（**不新建分支、不推送、不合并、不开 PR、不部署**）。

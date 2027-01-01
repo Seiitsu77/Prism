@@ -10,6 +10,32 @@ export type Phase6bBasisKind = 'ranking' | 'filter' | 'content';
 export type Phase6bScenarioId = 'S0' | 'S1' | 'S2' | 'S3' | 'S4' | 'S5';
 export type Phase6bQuickPromptId = 'alternative' | 'why' | 'relax_tonight';
 
+export type Phase6bUserAction =
+  | 'confirm_taste'
+  | 'withdraw_taste'
+  | 'confirm_tonight'
+  | 'withdraw_tonight'
+  | 'relax_tonight'
+  | 'like_f2'
+  | 'unlike_f2'
+  | 'undo_note'
+  | 'clear_derived'
+  | 'revoke_evidence'
+  | 'restore_evidence'
+  | 'expire_session'
+  | 'jump_scenario'
+  | 'reset';
+
+export interface Phase6bTransitionRecord {
+  action: Phase6bUserAction;
+  prevState: Phase6bTrialState;
+  nextState: Phase6bTrialState;
+  prevScenario: Phase6bScenarioId;
+  nextScenario: Phase6bScenarioId;
+  prevLead: Phase6bFilmCode | null;
+  nextLead: Phase6bFilmCode | null;
+}
+
 export interface Phase6bTrialState {
   liked: Phase6bFilmCode[];
   max_minutes: number | null;

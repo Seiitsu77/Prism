@@ -359,12 +359,42 @@
 
 .p6b-baseline-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--p6b-border);
+}
+
+/* Explicit 3-state clarity strip (Like vs Confirmed Taste vs Used in Ranking) */
+.p6b-state-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.p6b-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--p6b-border);
+  background: var(--p6b-surface-strong);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p6b-ink-soft);
+}
+
+.p6b-state-chip.is-on {
+  border-color: var(--p6b-border-strong);
+  color: var(--p6b-ink);
+}
+
+.p6b-state-chip.is-paused {
+  border-style: dashed;
+  border-color: var(--p6b-border-strong);
+  color: var(--p6b-ink-muted);
 }
 
 /* Transition highlight */
