@@ -1,3 +1,63 @@
+# Phase 6B · 确认叙事偏好后的本地排序试验
+
+[交接示例、S0–S5 逐片结果、正贡献、过滤与覆盖率](phase6b.md) · [纯函数](../../ml/phase6b_trial.py) · [离线复验](../../tests/ml/test_phase6b_trial.py)
+
+- 起点为 feature/recommendation 本地与远端 `053d94e3b73abe333d765ea68d1d91f28ac39dc3`，远端 main a4171cb、后端 a13963b、前端 47f92d3。只提交 `ml/phase6b_trial.py`、`tests/ml/test_phase6b_trial.py`、`docs/ml/phase6b.md`、`docs/ml/progress.md` 本节。保留其余六个已有工作区文件及其未提交内容。
+- 固定合成夹具下，快开场要求将候选缩至 b2、b3。确认叙事偏好后 b3 排第一，单独交换叙事标签后 b2 排第一。整组证据撤权且仍要求快开场时为空，主动取消快开场后恢复四部的纯结构排序。无公共契约请求，默认路径未改。
+- Windows 11 AMD64，Python 3.13.15，pytest 9.2.0。原有 V3 与 6A 共 35 项通过。6B 专项首批 8 项通过，加入会话模拟后 12 项通过，补充通道输入断言后仍为 12 项通过。交接示例重复调用结果相等。
+- **暂存区独立副本 254 项通过，工作区 262 项通过**。两次各有 1,726 个子测试通过，0 失败，0 跳过，均主动排除 38 项模型训练、推理与相关研究实验测试。工作区多出的 8 项来自既有 test_anime_pilot.py 与 test_anime_snapshot.py，不叠加统计。scope 与两项空白检查均通过，Git 有换行转换提示。
+- 当前状态、会话失效与用途许可仅进程内模拟，未验证三方集成、真实数据、模型效果、用户收益或 Linux 性能。集成负责人需在临时副本复验 Claude 双语解释、Gemini 展示及实际调用方的失效处理。无推送、合并或部署。
+
+仓库根 PowerShell，修改前先跑原有专项，修改后运行 6B 专项和受限回归。
+
+```powershell
+git status -sb
+git branch --show-current
+git log -1 --format="%H %s"
+git ls-remote --heads origin refs/heads/main refs/heads/feature/recommendation refs/heads/feature/agent-backend refs/heads/feature/frontend
+git fetch origin --no-write-fetch-head --no-tags --refmap= refs/heads/feature/recommendation refs/heads/main
+python -B -S -m unittest tests.ml.test_phase5 tests.ml.test_phase6a_audit -q
+python -B -S -m unittest tests.ml.test_phase6b_trial -v
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$env:OMP_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+$env:PRISM_TESTS = 'not (BenchmarkTests or ProfileTest or ExperimentTest or ReportTest or TemporalTest or IsolationTest or test_sparse_cosine or test_movie_fields_and_cosine or test_local_mean_pooling or test_unified_report or test_tuned_fold or test_composite_prior or test_batches_early) or test_existing_seal or test_recovery_never'
+& $py -B -c "import os, sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs','-k',os.environ['PRISM_TESTS']]))"
+```
+
+在上述环境中，暂存本轮代码和测试后复验独立副本。检查范围时已单独暂存本节，未包含进度文件原有本地改动。
+
+```powershell
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git","ls-files","-z","--","backend/*.py","ml/*.py","ml/*.json","app/*.py",
+                      "tests/ml/*.py","tests/ml/fixtures/cases.jsonl","contracts/flow.json",
+                      "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase6b-check-") as folder:
+    root = Path(folder).resolve()
+    run(["git","checkout-index","--prefix=" + root.as_posix() + "/","-z","--stdin"],input=paths,check=True)
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    site = Path("ml/.venv/Lib/site-packages").resolve()
+    code = "import os, sys, pytest; from pathlib import Path; sys.path.append(sys.argv[1]); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs','-k',os.environ['PRISM_TESTS']]))"
+    run([sys.executable,"-B","-c",code,str(site)],cwd=root,check=True)
+'@ | & $py -B -S -
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git diff --cached --name-only
+git diff --cached --stat
+git status -sb
+git log -1 --format="%H %P"
+```
+
 # Phase 6A R1 · 合成授权与跨批复验
 
 **重放**　`python -B -S -m ml.phase6a_audit`。仅改审计工具、[专项测试](../../tests/ml/test_phase6a_audit.py)和本模块文档。[跨批示例与 C1–C5 判定](phase6a-sources.md#r1-复验与分批重放)。
