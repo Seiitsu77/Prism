@@ -607,11 +607,12 @@ export function App({
                   listChanged: false,
                   redacted: true,
                   visibilityHeld: false,
+                  riskHeld: false,
                 };
               }
-              if (msg.visibilityHeld) {
+              if (msg.visibilityHeld || msg.riskHeld) {
                 changed = true;
-                return { ...msg, visibilityHeld: false };
+                return { ...msg, visibilityHeld: false, riskHeld: false };
               }
               return msg;
             });
@@ -624,8 +625,31 @@ export function App({
             err instanceof PrismApiError &&
             (err.status === 404 || err.status === 405 || err.status === 501)
           ) {
-            // Legacy backend without the draft endpoint: disable gracefully without wiping messages.
+            // Legacy backend without the draft endpoint: disable gracefully, and downgrade
+            // any risk-held turns to permanent R3 redaction (never default-allow risky text).
             visibilityUnsupportedRef.current = true;
+            setMessages((prevMsgs) => {
+              let changed = false;
+              const nextMsgs = prevMsgs.map((msg) => {
+                if (msg.role === 'assistant' && !msg.redacted && msg.riskHeld) {
+                  changed = true;
+                  return {
+                    ...msg,
+                    text: '',
+                    items: undefined,
+                    referenced_item_keys: undefined,
+                    catalog_search: null,
+                    listChanged: false,
+                    redacted: true,
+                    visibilityHeld: false,
+                    riskHeld: false,
+                  };
+                }
+                return msg;
+              });
+              if (changed) messagesRef.current = nextMsgs;
+              return changed ? nextMsgs : prevMsgs;
+            });
             return;
           }
           // Transient 503 / network error: hold ONLY this batch hidden until a later retry succeeds.
@@ -826,6 +850,8 @@ export function App({
           }
         }
       }
+      const canDeferToVisibility =
+        chatVisibilityEnabled && !visibilityUnsupportedRef.current;
       setMessages((prevMsgs) => {
         let changed = false;
         const updated = prevMsgs.map((msg) => {
@@ -841,6 +867,22 @@ export function App({
             return msg;
           }
           changed = true;
+          const hasVerifiableId =
+            typeof msg.request_id === 'string' && msg.request_id.trim().length > 0;
+          // Stage 1: ALWAYS clear old cards, referenced keys, search directives, and sync cues.
+          // Stage 2: If opt-in visibility check is active and message has a request_id, hold text
+          //          temporarily (hidden while waiting) instead of permanently erasing it.
+          if (canDeferToVisibility && hasVerifiableId) {
+            return {
+              ...msg,
+              items: undefined,
+              referenced_item_keys: undefined,
+              catalog_search: null,
+              listChanged: false,
+              visibilityHeld: true,
+              riskHeld: true,
+            };
+          }
           return {
             ...msg,
             text: '',
@@ -849,8 +891,11 @@ export function App({
             catalog_search: null,
             listChanged: false,
             redacted: true,
+            visibilityHeld: false,
+            riskHeld: false,
           };
         });
+        if (changed) messagesRef.current = updated;
         return changed ? updated : prevMsgs;
       });
     }
@@ -878,7 +923,7 @@ export function App({
     // Opt-in draft read-only batch check for visible historical assistant replies.
     // Runs non-blocking after every new session state (same snapshot, same version, no feedback).
     scheduleChatVisibilityCheck();
-  }, [scheduleChatVisibilityCheck]);
+  }, [chatVisibilityEnabled, scheduleChatVisibilityCheck]);
 
   const recordFeedbackEvent = useCallback((record: FeedbackRecord) => {
     setFeedbackHistory((prev) => {

@@ -302,8 +302,10 @@ export interface ChatTranscriptEntry {
   referenced_item_keys?: string[];
   /** UI-only: true when confirmed withdrawn/redacted (text permanently erased in memory) */
   redacted?: boolean;
-  /** UI-only: true when temporarily hidden because /chat/visibility failed transiently */
+  /** UI-only: true when temporarily hidden because /chat/visibility failed or is in-flight */
   visibilityHeld?: boolean;
+  /** UI-only: true when held due to an emptied snapshot/withdrawn item (must redact on legacy 404) */
+  riskHeld?: boolean;
   /** UI-only: backend-directed catalog search metadata attached to this assistant turn */
   catalog_search?: CatalogLookup | null;
   /** UI-only flag for retryable failed user messages */

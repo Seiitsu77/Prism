@@ -949,3 +949,26 @@
   - `POST /api/v2/chat/visibility` 仍为**本地技术草案**，尚未进入公共契约 `contracts/` 或默认生产服务；本轮全部基于合成数据与 Vitest HTTP 桩验证，未联网、未连真实数据库。
   - 若需端到端复验，待后端分支在本地启用对应试验端点后由集成负责人统一联调。
   - 本轮仅本地提交至 `feature/frontend`（**不建分支、不推送、不合并、不部署**）。
+
+
+## 32. Phase 6A · R5 完成：分离清卡、暂隐核验与确认撤下（保留获准纯文字 t3 / t4）
+
+- **开发分支与基线**：`feature/frontend`（基线 `46e857d`，远端 `origin/feature/frontend` `46e857d`；集成上下文：`main a4171cb` + 后端 `a13963b` + 推荐 `053d94e` + 前端 `46e857d`；未修改 `contracts/`、后端、推荐、共享脚本、默认配置或未跟踪的 `docs/frontend/HANDOFF.md`）。
+- **根因**：`App.tsx` 的 `applySessionState` 在 `sameSnapshotEmptied` / `eventEmptyKeys` 分支中先将受影响的 `t1–t4` 全部写入 `redacted: true` 并清空 `text`，随后 `scheduleChatVisibilityCheck()` 返回 `visible_request_ids: ['t3', 't4']` 时跳过了已标记 `redacted` 的消息，导致页面出现四条隐藏提示。
+- **修复内容**（[contract.ts](../../frontend/src/types/contract.ts)、[App.tsx](../../frontend/src/App.tsx)）：
+  - **三段分离**：
+    1. **立即清卡与旧入口**：`sameSnapshotEmptied` 或 `eventEmptyKeys` 触发时，立即清空 `items`、`referenced_item_keys`、`catalog_search`、`listChanged`，旧卡、旧详情与旧序号同步标记立即消失且不可恢复。
+    2. **暂隐待核验 vs 永久撤下**：当启用 `VITE_ENABLE_CHAT_VISIBILITY_CHECK=true`（或 `<App enableChatVisibilityCheck />`）、服务支持且消息含真实 `request_id` 时，置 `visibilityHeld: true` + `riskHeld: true`（等待核验期间文字隐藏、不泄露风险内容，同时**同步更新 `messagesRef.current`**）；未启用、旧服务或无 `request_id` 时仍立即走 R3 永久撤下。
+    3. **仅按最新有效批次 `request_id` 决议正文**：核验通过 → 清除 `visibilityHeld` / `riskHeld`，保留获准纯文字原文（**绝不恢复旧卡、旧详情或旧同步标**）；核验拒绝 → 永久清空 `text` 并置 `redacted: true`；临时 `503` → 保持暂隐，后续有效重试可恢复纯文字或确认撤下；旧服务 `404`/`405`/`501` → 立即把 `riskHeld` 消息降级为永久撤下（绝不默认放行风险文字）。
+  - 零聊天重发、零片名解析、零持久化正文、零轮询、零新增接口。
+- **TDD 与验证结果**：
+  - **先红后绿**（[phase6aR5SelectiveHold.test.tsx](../../frontend/src/test/phase6aR5SelectiveHold.test.tsx)）：在未修改的 `46e857d` 上复现 `expected length 2 but got 4`（四条均被隐藏）。
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - **全量 Vitest**（`task-1308`）：28/29 个测试文件 / **161/162 通过**（含 `phase6aR4ChatVisibility.test.tsx` **4/4**、`phase6aR3ChatRedaction.test.tsx` **2/2**、`phase6aCacheRegression.test.tsx` **3/3**、`phase6aR5SelectiveHold.test.tsx` 用例 1 通过；用例 2 因测试中 `max_minutes: 120` 渲染放宽按钮而非 `re-recommend-btn`，仅调整测试输入后单独复跑）。
+  - `npm --prefix frontend test -- src/test/phase6aR5SelectiveHold.test.tsx`（`task-1314`）：**2/2 通过**（`4.76s`，覆盖 EN 桌面 + ZH 窄屏抽屉收起/刷新/重开、核验在途时零风险泄露与零旧卡、返回 `['t3', 't4']` 后 2 条隐藏 + 2 条原文 + 4 条用户消息 + 零旧卡 + 零 `/chat` 重放、`503` 暂隐→重试恢复、`404` 旧服务降级永久撤下）。
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-25PWUy9P.js` `484.14 kB`、`RecommendationLab-DOQ_XDVT.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; $env:VITE_ENABLE_CHAT_VISIBILITY_CHECK='true'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-DbNM5Xz7.js` `484.14 kB`、`RecommendationLab-NTStI2yd.js` `582.36 kB`）
+- **未验证项与限制**：
+  - 本轮仅使用合成响应与 Vitest HTTP 桩验证；未连接真实数据库、外部模型或后端服务。
+  - `POST /api/v2/chat/visibility` 仍为本地试验草案，未修改共享契约；真实联调待集成负责人统一复验。
+  - 本轮仅本地提交至 `feature/frontend`（**不推送、不新建分支、不合并、不建 PR、不部署**）。
