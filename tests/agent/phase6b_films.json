@@ -1,0 +1,13 @@
+{
+ "snapshot": "synthetic-prism-6b-v1",
+ "columns": ["id", "zh", "en", "year", "minutes", "pacing", "narrative", "premise_zh", "premise_en"],
+ "films": [
+  ["f2", "潮汐档案", "Tide Archive", 2019, 118, "slow", "payoff", "档案员对照几个月的潮汐日志，早先的笔误后来成为线索。", "An archivist compares months of tide logs. Early slips of the pen become clues."],
+  ["b1", "静水索引", "Stillwater Index", 2021, 98, "slow", "payoff", "编目员逐周整理渡口来信，先前错位的页码慢慢显出联系。", "A clerk sorts ferry letters week by week. Misplaced page numbers gradually connect."],
+  ["b2", "零点急件", "Midnight Dispatch", 2021, 98, "fast", "chase", "发车铃一响，骑手立刻追赶送错的邮车。", "At the first bell, a rider races after a misrouted mail truck."],
+  ["b3", "失拍一秒", "A Beat Missing", 2021, 98, "fast", "payoff", "开场直播就断了一秒。导播立刻追查，开头两次不起眼的杂音后来都派上用场。", "A live broadcast drops a second as the film opens. The director investigates at once. Two faint noises from the opening matter later."],
+  ["b4", "长夜回铃", "Long Night Callback", 2021, 124, "fast", "payoff", "开场电话就被切断，接线员马上追查，先前的停顿后来成为线索。", "The first call cuts out. An operator investigates immediately. An early pause becomes a clue."],
+  ["b5", "雾站", "Fog Station", 2021, 98, null, null, null, null]
+ ],
+ "initial": {"liked": ["f2"], "max_minutes": 110, "taste": false, "tonight": false, "evidence": true}
+}

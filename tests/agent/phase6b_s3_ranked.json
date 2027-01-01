@@ -1,0 +1,256 @@
+{
+ "snapshot": "synthetic-prism-6b-v1",
+ "order": [
+  "b3",
+  "b2"
+ ],
+ "likes": [
+  "movie:synthetic:f2"
+ ],
+ "rows": [
+  {
+   "version": "recommendation-evidence-3",
+   "item_key": "movie:synthetic:b3",
+   "source": "synthetic",
+   "snapshot": "synthetic-prism-6b-v1",
+   "filters": {
+    "themes": [],
+    "matched": [],
+    "max_minutes": 110,
+    "minutes": 98,
+    "avoided": []
+   },
+   "ranking": {
+    "strategy": "structured-movie-2+semantic",
+    "space": "trial-narrative-v1",
+    "requested_share": 0.5,
+    "effective_share": 0.5,
+    "relevance": 0.6058201058201058,
+    "factors": [
+     {
+      "channel": "structured",
+      "reference_key": "movie:synthetic:f2",
+      "origin": "fact",
+      "use": "ranking",
+      "contributions": {
+       "genres": 0.05952380952380951,
+       "repetition": 0.01587301587301587,
+       "year": 0.02149470899470899,
+       "minutes": 0.008928571428571426
+      },
+      "repetition_sources": {
+       "mystery": [
+        "movie:synthetic:f2"
+       ],
+       "thriller": [
+        "movie:synthetic:f2"
+       ]
+      },
+      "shared": {
+       "genres": [
+        "mystery",
+        "thriller"
+       ],
+       "release_year": [
+        2021,
+        2019
+       ]
+      },
+      "confidence": "observed_fields_only"
+     },
+     {
+      "channel": "semantic",
+      "reference_key": "movie:synthetic:f2",
+      "origin": "computed",
+      "use": "ranking",
+      "space": "trial-narrative-v1",
+      "cosine": 1.0,
+      "contributions": {
+       "cosine": 0.5
+      },
+      "confidence": "similarity_only"
+     }
+    ]
+   },
+   "selection": {
+    "method": "families",
+    "rank": 1,
+    "mmr_penalty": 0.0,
+    "family_id": null,
+    "exploration": null
+   },
+   "comparisons": [
+    {
+     "dimension": "narrative",
+     "relation": "shared",
+     "use": "display_only",
+     "candidate": {
+      "item_key": "movie:synthetic:b3",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "narrative",
+      "value": "payoff",
+      "origin": "fact",
+      "locator": "b3.narrative",
+      "method_version": "editorial-6b-v1"
+     },
+     "reference": {
+      "item_key": "movie:synthetic:f2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "narrative",
+      "value": "payoff",
+      "origin": "fact",
+      "locator": "f2.narrative",
+      "method_version": "editorial-6b-v1"
+     },
+     "confidence": [
+      "recorded",
+      "recorded"
+     ]
+    },
+    {
+     "dimension": "pacing",
+     "relation": "different",
+     "use": "display_only",
+     "candidate": {
+      "item_key": "movie:synthetic:b3",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "pacing",
+      "value": "fast",
+      "origin": "fact",
+      "locator": "b3.pacing",
+      "method_version": "editorial-6b-v1"
+     },
+     "reference": {
+      "item_key": "movie:synthetic:f2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "pacing",
+      "value": "slow",
+      "origin": "fact",
+      "locator": "f2.pacing",
+      "method_version": "editorial-6b-v1"
+     },
+     "confidence": [
+      "recorded",
+      "recorded"
+     ]
+    }
+   ]
+  },
+  {
+   "version": "recommendation-evidence-3",
+   "item_key": "movie:synthetic:b2",
+   "source": "synthetic",
+   "snapshot": "synthetic-prism-6b-v1",
+   "filters": {
+    "themes": [],
+    "matched": [],
+    "max_minutes": 110,
+    "minutes": 98,
+    "avoided": []
+   },
+   "ranking": {
+    "strategy": "structured-movie-2+semantic",
+    "space": "trial-narrative-v1",
+    "requested_share": 0.5,
+    "effective_share": 0.5,
+    "relevance": 0.1058201058201058,
+    "factors": [
+     {
+      "channel": "structured",
+      "reference_key": "movie:synthetic:f2",
+      "origin": "fact",
+      "use": "ranking",
+      "contributions": {
+       "genres": 0.05952380952380951,
+       "repetition": 0.01587301587301587,
+       "year": 0.02149470899470899,
+       "minutes": 0.008928571428571426
+      },
+      "repetition_sources": {
+       "mystery": [
+        "movie:synthetic:f2"
+       ],
+       "thriller": [
+        "movie:synthetic:f2"
+       ]
+      },
+      "shared": {
+       "genres": [
+        "mystery",
+        "thriller"
+       ],
+       "release_year": [
+        2021,
+        2019
+       ]
+      },
+      "confidence": "observed_fields_only"
+     }
+    ]
+   },
+   "selection": {
+    "method": "families",
+    "rank": 2,
+    "mmr_penalty": 0.0,
+    "family_id": null,
+    "exploration": null
+   },
+   "comparisons": [
+    {
+     "dimension": "narrative",
+     "relation": "different",
+     "use": "display_only",
+     "candidate": {
+      "item_key": "movie:synthetic:b2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "narrative",
+      "value": "chase",
+      "origin": "fact",
+      "locator": "b2.narrative",
+      "method_version": "editorial-6b-v1"
+     },
+     "reference": {
+      "item_key": "movie:synthetic:f2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "narrative",
+      "value": "payoff",
+      "origin": "fact",
+      "locator": "f2.narrative",
+      "method_version": "editorial-6b-v1"
+     },
+     "confidence": [
+      "recorded",
+      "recorded"
+     ]
+    },
+    {
+     "dimension": "pacing",
+     "relation": "different",
+     "use": "display_only",
+     "candidate": {
+      "item_key": "movie:synthetic:b2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "pacing",
+      "value": "fast",
+      "origin": "fact",
+      "locator": "b2.pacing",
+      "method_version": "editorial-6b-v1"
+     },
+     "reference": {
+      "item_key": "movie:synthetic:f2",
+      "snapshot": "synthetic-prism-6b-v1",
+      "dimension": "pacing",
+      "value": "slow",
+      "origin": "fact",
+      "locator": "f2.pacing",
+      "method_version": "editorial-6b-v1"
+     },
+     "confidence": [
+      "recorded",
+      "recorded"
+     ]
+    }
+   ]
+  }
+ ]
+}
