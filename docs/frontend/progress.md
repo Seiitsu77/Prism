@@ -972,3 +972,34 @@
   - 本轮仅使用合成响应与 Vitest HTTP 桩验证；未连接真实数据库、外部模型或后端服务。
   - `POST /api/v2/chat/visibility` 仍为本地试验草案，未修改共享契约；真实联调待集成负责人统一复验。
   - 本轮仅本地提交至 `feature/frontend`（**不推送、不新建分支、不合并、不建 PR、不部署**）。
+
+
+## 33. Phase 6B 完成：「今晚看哪部」独立合成试用预览（`/?preview=phase6b`）
+
+- **开发分支与基线**：`feature/frontend`（基线 `47f92d3`，远端 `origin/feature/frontend` `47f92d3`，协调基线 `main a4171cb` + 后端 `a13963b` + 推荐 `053d94e`；未修改 `contracts/`、共享脚本、其他模块、默认排序、服务配置或未跟踪的 `docs/frontend/HANDOFF.md`）。
+- **交付模块（保留原 6A 预览与 R5 保护）**：
+  - [types.ts](../../frontend/src/dev/phase6b/types.ts)：与 Claude `render_trial(state, ranked, locale)` 同形的纯 JSON 类型（不引入 V3 内部 `rows`）。
+  - [fixtures.ts](../../frontend/src/dev/phase6b/fixtures.ts)：固定 `synthetic-prism-6b-v1` 合成数据集与可替换场景夹具（`S0–S5` × `zh-CN` / `en`）。
+  - [Phase6bDisplayView.tsx](../../frontend/src/dev/phase6b/Phase6bDisplayView.tsx)：**纯只读展示组件**，可直接接收 Claude `render_trial` 输出；默认折叠「依据」，展开后按筛选/排序/内容对照可读展示并隐藏 `refs`、完整 `item_key` 与数值；`evidenceActive === false` 时从 DOM 卸载全部剧情、标注与内容对照。
+  - [Phase6bPreview.tsx](../../frontend/src/dev/phase6b/Phase6bPreview.tsx)：交互容器（支持 `resolveTrial` 替换夹具），包含 R9 双项独立确认/撤回/撤销/清除、独立 Like《潮汐档案》与手动 110 分钟、`S1 → S3` 首选切换解释、温柔推荐顾问侧栏/窄屏抽屉（含 3 个固定快捷追问与焦点陷阱/`Escape` 恢复）以及独立标识的预览模拟区（撤权、恢复、迟到响应丢弃、跨会话到期、重置）。
+  - [phase6b.css](../../frontend/src/dev/phase6b/phase6b.css)：仅由 `Phase6bPreview.tsx` 动态导入，延续电影 `#ED9874` / `#E9EEB9` 与动漫 `#31e5ff` / `#ffc2ee` 双主题规范。
+  - [main.tsx](../../frontend/src/main.tsx)：新增 `import.meta.env.DEV` 动态导入入口 `/?preview=phase6b`（未触碰 `App.tsx`）。
+  - [phase6b.test.tsx](../../frontend/src/test/phase6b.test.tsx) 与说明文档 [phase6b-preview.md](./phase6b-preview.md)。
+- **S0–S5 实际对齐结果**（中/英双语一致）：
+  - `S0`：`b1, b2, b3, b5`（首选 `b1`《静水索引》）
+  - `S1`：`b2, b3`（首选 `b2`《零点急件》）
+  - `S2`：`b1, b3, b2, b5`（首选 `b1`《静水索引》）
+  - `S3`：`b3, b2`（首选 `b3`《失拍一秒》）
+  - `S4`：`[]`（`lead: null`，`alternative: null`，`basis: []`，空状态邀请用户显式放宽）
+  - `S5`：`b1, b2, b3, b5`（首选 `b1`《静水索引》，仅结构排序，无剧情与节奏说明）
+  - `b4`（124 分钟）与参考片 `f2`（118 分钟）均未进入候选；`b5` 未知节奏未当作快或慢；取消 `f2` 独立 Like 后 `S3 → S1` 且不声称仍喜欢。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`（`task-1351`）：**30 个测试文件 / 167 项测试全部通过**（`74.35s`，含新增 `phase6b.test.tsx` **5/5**、`phase6aR5SelectiveHold.test.tsx` **2/2**、`phase6aR4ChatVisibility.test.tsx` **4/4**、`phase6aR3ChatRedaction.test.tsx` **2/2**、`phase6aCacheRegression.test.tsx` **3/3**、`phase6a.test.tsx` **9/9**）
+  - `npm --prefix frontend run build`（默认模式）：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-25PWUy9P.js` `484.14 kB`、`RecommendationLab-DOQ_XDVT.js` `582.36 kB`）
+  - `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：通过（`index-CbyaB_hQ.css` `121.34 kB`、`index-LVDggE1S.js` `484.14 kB`、`RecommendationLab-Bfu2OlV5.js` `582.36 kB`），`frontend/dist/` 6A/6B 关键词扫描 **`hitCount: 0`**
+  - **真实 Chromium 验证（`http://127.0.0.1:5173/?preview=phase6b`，`1440×900` 与 `390×844`）**：桌面右侧顾问栏精确并列（`x=980, w=360`）、`overflowX: false`、`hasRefLeak: false`、`leakedPremise: false`、`drawerTrap: true`、`Escape` 焦点回归 `p6b-mobile-advisor-fab`、`localStorage.length === 0`、`sessionStorage.length === 0`、`apiRequests: []`、零控制台错误/页面异常；目视检出语言切换后旧 `simNotice` 未清除并已修复（同时补充顾问消息滚底）。
+- **限制与说明**：
+  - 本轮仅使用本地合成夹具验证前端展示与交互；**不代表真实推荐质量提升或 Linux 性能验收通过**。
+  - 待集成负责人在临时副本中以 `<Phase6bDisplayView trial={claudeOutput} />` 或 `<Phase6bPreview resolveTrial={...} />` 换入 Claude 的 `render_trial` 输出复验。
+  - 本轮仅本地提交至 `feature/frontend`（**不推送、不开新分支、不建 PR、不合并、不部署**）。

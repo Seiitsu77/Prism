@@ -22,15 +22,24 @@ import App from './App';
 
 const root = createRoot(document.getElementById('root')!);
 
-if (
-  import.meta.env.DEV &&
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('preview') === 'phase6a'
-) {
+const previewParam =
+  import.meta.env.DEV && typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('preview')
+    : null;
+
+if (import.meta.env.DEV && previewParam === 'phase6a') {
   void import('./dev/phase6a/Phase6aPreview').then(({ Phase6aPreview }) => {
     root.render(
       <StrictMode>
         <Phase6aPreview />
+      </StrictMode>,
+    );
+  });
+} else if (import.meta.env.DEV && previewParam === 'phase6b') {
+  void import('./dev/phase6b/Phase6bPreview').then(({ Phase6bPreview }) => {
+    root.render(
+      <StrictMode>
+        <Phase6bPreview />
       </StrictMode>,
     );
   });
