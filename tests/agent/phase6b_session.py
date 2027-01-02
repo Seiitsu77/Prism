@@ -121,8 +121,12 @@ class Desk:
         self.sessions.pop(session, None)
 
     def confirm(self, session: str, what: str, lasts: timedelta = timedelta(hours=4)) -> None:
-        """Only this one thing, only in this session and only for so long. What was taken back takes a new consent."""
+        """Only this one thing, only in this session and only for so long. What was taken back takes a new consent.
+
+        Confirmed again, it takes the place of the last one. Otherwise that one would go on when this one is taken back.
+        """
         one = self._session(session)
+        self.undo(session, what)
         self.events += 1
         given = consent(number(self.events), SAID, CLAIMS[what], session=session, until=self.now + lasts)
         one.ledger, _ = remember(add_grant(one.ledger, given), SAID, [CLAIMS[what]], self._asks(session))
@@ -173,10 +177,13 @@ class Desk:
     def finish(self, ticket: Ticket, ranked: Mapping[str, Any], locale: str, answer: str = "pick", *, seed: int = 0) -> dict[str, Any]:
         """Checked before and after the writing. What was taken back in between is not told, even if the sentences are ready."""
         quiet = self._still(ticket).quiet
-        said = advisor.render(ticket.state, ranked, locale, answer, seed=seed, quiet=quiet)
+        said = self._render(ticket.state, ranked, locale, answer, seed=seed, quiet=quiet)
         one = self._still(ticket)
         one.told, one.shown = ticket.number, said["order"]
         return said
+
+    def _render(self, state: Mapping[str, Any], ranked: Mapping[str, Any], locale: str, answer: str, **how: Any) -> dict[str, Any]:
+        return advisor.render(state, ranked, locale, answer, **how)
 
     def ask(self, session: str, locale: str, answer: str = "pick", *, seed: int = 0) -> dict[str, Any]:
         """Always with a list that is made now. None is kept, so none can come back."""

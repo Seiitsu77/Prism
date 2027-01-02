@@ -74,6 +74,18 @@ def test_each_thing_is_taken_back_on_its_own(desk, evening):
     assert desk.state(evening) == STATES["S0"]
 
 
+@pytest.mark.parametrize("what", ["taste", "tonight"])
+def test_once_is_enough_to_take_back_what_was_confirmed_twice(desk, evening, what):
+    desk.confirm(evening, what, timedelta(hours=1))
+    assert desk.state(evening) == STATES["S3"] and len(desk.sessions[evening].ledger.derived) == 2
+    desk.undo(evening, what)
+    assert desk.state(evening) == {**STATES["S3"], what: False} and len(desk.sessions[evening].ledger.derived) == 1
+    desk.confirm(evening, what)
+    desk.confirm(evening, what, timedelta(hours=1))
+    desk.now = NOW + timedelta(hours=1)  # And it ends when the last one does.
+    assert desk.state(evening) == {**STATES["S3"], what: False}
+
+
 def test_the_plots_are_withdrawn(desk, evening):
     desk.withdraw()
     assert desk.state(evening) == STATES["S4"]
