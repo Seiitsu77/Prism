@@ -1,3 +1,136 @@
+# Phase 6C · 无 Like 时应用确认过的叙事偏好
+
+[32 行对照、最短调用及虚构素材审核清单](phase6c.md) · [隔离入口](../../ml/phase6c_trial.py) · [专项与对照表生成](../../tests/ml/test_phase6c_trial.py)
+
+- 分支 feature/recommendation，起点本地与远端均为 `01dca25e89b4991b7804cca355d897dfa93ae56d`，main a4171cb。后端从 bdf435b 更新至 73fc0d9，前端从 9de7192 更新至 035859c，核对差异后接口仍与约定一致。只提交 `ml/phase6c_trial.py`、`tests/ml/test_phase6c_trial.py`、`docs/ml/phase6c.md` 及 `docs/ml/progress.md` 本节。六个原有工作区文件的未提交内容保留。
+- 修改前锁定 16 个完整 6B 返回值的 JSON 摘要，见专项 FROZEN。两组的 base、V3 原始行和候选集合均与原版一致。32 组中硬限制违规共 0 项。仅 direct 的 0111、0101 改变顺序，首个有 payoff 标注的候选分别从第 2、第 3 位移至首位。单独交换两部影片的叙事标注后，0111 优先对象随之切换。无 Like 不传参考片标注或向量，不从文本推断偏好。
+- 原有专项 47 项通过，6C 专项 9 项通过，合跑 56 项通过。**暂存区独立副本 263 项通过，工作区 271 项通过**，各有 1,758 个子测试通过。沿用 6B 无模型回归范围，各排除 38 项模型训练、推理及相关研究实验。所选用例 0 失败、0 跳过。工作区多出的 8 项来自原有 test_anime_pilot.py 和 test_anime_snapshot.py。scope 及两次空白检查通过，Git 提示换行转换。
+- 另用后端已提交的合成 render_trial 与当前推荐结果在临时目录复验，64 个双语对象全部通过 JSON 往返、顺序、首位、模式和空结果约束，direct 4、reference 8、none 52。仅核对两方数据，尚未验证前端渲染、三方联验或真实会话。没有公共接口请求。未接真实内容、模型、数据库或服务，未验证真实收益和 Linux 性能。未推送、合并或部署。
+
+### 仓库根 PowerShell 复验
+
+下列命令分别在开发前、完成后执行。Git 只获取指定提交对象，不更新跟踪引用。完整回归使用本模块原有 Windows 环境。
+
+```powershell
+git status -sb
+git branch --show-current
+git log -1 --format="%H %s"
+git ls-remote --heads origin refs/heads/main refs/heads/feature/recommendation refs/heads/feature/agent-backend refs/heads/feature/frontend
+git fetch origin --no-write-fetch-head --no-tags --refmap= refs/heads/feature/recommendation refs/heads/main
+git fetch origin --no-write-fetch-head --no-tags --refmap= refs/heads/feature/agent-backend refs/heads/feature/frontend
+if ($LASTEXITCODE) {exit 1}
+git log --oneline bdf435b..73fc0d9
+git diff --stat bdf435b 73fc0d9
+git log --oneline 9de7192..035859c
+git diff --stat 9de7192 035859c
+python -B -S -m unittest tests.ml.test_phase5 tests.ml.test_phase6a_audit tests.ml.test_phase6b_trial -q
+@'
+import hashlib, json
+from itertools import product
+from ml.phase6b_trial import run_trial
+states = {}
+for like,taste,tonight,evidence in product((False,True),repeat=4):
+    bits = f"{int(like)}{int(taste)}{int(tonight)}{int(evidence)}"
+    states[bits] = run_trial(dict(liked=["f2"] if like else [],max_minutes=110,taste=taste,tonight=tonight,evidence=evidence))
+    print(bits,states[bits]["order"])
+print(hashlib.sha256(json.dumps(states,sort_keys=True,allow_nan=False).encode()).hexdigest())
+'@ | python -B -S -
+python -B -S -m unittest tests.ml.test_phase6c_trial -v
+python -B -S -m unittest tests.ml.test_phase5 tests.ml.test_phase6a_audit tests.ml.test_phase6b_trial tests.ml.test_phase6c_trial -q
+python -B -S -m tests.ml.test_phase6c_trial
+$env:PYTHONIOENCODING = 'utf-8'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:MLFLOW_DISABLE_TELEMETRY = 'true'
+$env:OMP_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$py = '.\ml\raw\v23\Scripts\python.exe'
+$env:PRISM_TESTS = 'not (BenchmarkTests or ProfileTest or ExperimentTest or ReportTest or TemporalTest or IsolationTest or test_sparse_cosine or test_movie_fields_and_cosine or test_local_mean_pooling or test_unified_report or test_tuned_fold or test_composite_prior or test_batches_early) or test_existing_seal or test_recovery_never'
+& $py -B -c "import os, sys, pytest; from pathlib import Path; sys.path.append(str(Path('ml/.venv/Lib/site-packages').resolve())); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs','-k',os.environ['PRISM_TESTS']]))"
+```
+
+在同一环境中单独导出暂存区代码与合成依赖复验。以下范围检查在单独暂存本节后运行，原有进度文件内容未随本轮提交。
+
+```powershell
+@'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output, run
+import sys
+paths = check_output(["git","ls-files","-z","--","backend/*.py","ml/*.py","ml/*.json","app/*.py",
+                      "tests/ml/*.py","tests/ml/fixtures/cases.jsonl","contracts/flow.json",
+                      "docs/agent/wikidata-adapter-handoff.md"])
+with TemporaryDirectory(dir="ml", prefix="phase6c-check-") as folder:
+    root = Path(folder).resolve()
+    run(["git","checkout-index","--prefix=" + root.as_posix() + "/","-z","--stdin"],input=paths,check=True)
+    assert not (root/"tests/ml/test_anime_snapshot.py").exists()
+    site = Path("ml/.venv/Lib/site-packages").resolve()
+    code = "import os, sys, pytest; from pathlib import Path; sys.path.append(sys.argv[1]); sys.exit(pytest.main(['-q','-p','no:cacheprovider','tests/ml','--tb=short','-rs','-k',os.environ['PRISM_TESTS']]))"
+    run([sys.executable,"-B","-c",code,str(site)],cwd=root,check=True)
+'@ | & $py -B -S -
+python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+git diff --cached --name-only
+git diff --cached --stat
+git status -sb
+git log -1 --format="%H %P"
+```
+
+### 额外的双语适配器复验
+
+仅此可选复验需要本地已有后端提交对象和本模块虚拟环境。临时副本限定在 ml 下，使用固定的合成测试适配器，拦截网络与数据库连接，不保存回复。
+
+```powershell
+@'
+import json, sys
+from collections import Counter
+from io import BytesIO
+from pathlib import Path
+from subprocess import check_output
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+from ml.phase6c_trial import run_trial
+
+rev = "73fc0d976a7a709c14a426ebf1baf37044480e37"
+paths = ["app/evidence_v3.py", "app/catalog/*.py", "app/db/*.py", "app/errors.py", "app/files.py",
+         "app/telemetry.py", "tests/agent/phase6b_films.json", "tests/agent/evidence_permissions.py",
+         "tests/agent/phase6[bc]_cases.py", "tests/agent/phase6[bc]_advisor.py"]
+archive = check_output(["git","archive","--format=zip",rev,"--",*paths])
+with TemporaryDirectory(dir="ml", prefix="phase6c-advisor-") as tmp:
+    root = Path(tmp).resolve()
+    with ZipFile(BytesIO(archive)) as z:
+        z.extractall(root)
+    for package in ("tests","tests/agent","app"):
+        (root/package/"__init__.py").touch()
+    sys.path.insert(0,str(root))
+    with (patch("socket.socket.connect", side_effect=AssertionError("offline")),
+          patch("sqlalchemy.create_engine", side_effect=AssertionError("no db")),
+          patch("psycopg.connect", side_effect=AssertionError("no db"))):
+        from tests.agent.phase6c_advisor import render_trial
+        from tests.agent.phase6c_cases import STATES, VARIANTS
+        modes = Counter()
+        for code, state in STATES.items():
+            for variant in VARIANTS:
+                result = json.loads(json.dumps(run_trial(state, variant), allow_nan=False))
+                expected = ("reference" if code in ("1111","1101") else
+                            "direct" if code in ("0111","0101") and variant == "direct" else "none")
+                for locale in ("zh-CN","en"):
+                    view = render_trial(state, result, locale, variant)
+                    assert json.loads(json.dumps(view, allow_nan=False)) == view
+                    assert view["snapshot"] == result["snapshot"] and view["order"] == result["order"]
+                    assert view["lead"] == next(iter(result["order"]), None)
+                    assert view["preference_mode"] == expected
+                    if not result["order"]:
+                        assert view["alternative"] is None and view["basis"] == []
+                    modes[expected] += 1
+        assert modes == {"reference":8,"direct":4,"none":52}
+        print(modes)
+'@ | .\ml\.venv\Scripts\python.exe -B -
+```
+
 # Phase 6B · 确认叙事偏好后的本地排序试验
 
 [交接示例、S0–S5 逐片结果、正贡献、过滤与覆盖率](phase6b.md) · [纯函数](../../ml/phase6b_trial.py) · [离线复验](../../tests/ml/test_phase6b_trial.py)
