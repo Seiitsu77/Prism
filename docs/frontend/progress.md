@@ -1038,3 +1038,30 @@
   - 本轮仅验证本地合成数据、Vitest 用例与 `Prism-6B-R1-Cases.json` 对照（注入模式由本地测试加载该 JSON）；未连接真实推荐/后端/模型/数据库服务，不代表真实推荐效果或 Linux 性能达标。
   - `Phase6bDisplayView` 在 `evidenceActive === false` 时保守移除全部 `kind: 'content'` 条目（含 `Prism-6B-R1-Cases.json` 中的 `year`/`genres` 类 `content` 条目），防止误泄任何剧情/节奏正文；`filter` 与 `ranking` 依据仍正常展示。
   - 本轮仅在 `feature/frontend` **本地提交**（**不新建分支、不推送、不合并、不开 PR、不部署**）。
+
+
+## 35. Phase 6C 完成：让用户看见一句偏好怎样改变推荐（`/?preview=phase6c`）
+
+- **开发分支与基线**：`feature/frontend`（基线 `9de7192`，已推送至 `origin/feature/frontend`；协调基线 `main a4171cb` + 后端 `bdf435b` + 推荐 `01dca25`；未修改 `contracts/`、`app/`、`backend/`、`ml/`、共享脚本、正式首页、6A/6B 逻辑或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **交付模块（严格通过 `main.tsx` 的 `import.meta.env.DEV` 动态导入隔离）**：
+  - [types.ts](../../frontend/src/dev/phase6c/types.ts)：镜像 `render_trial(state, ranked, locale, variant)` 的可 JSON 往返类型（含 `preference_mode: 'direct' | 'reference' | 'none'` 与显式用户动作类型）。
+  - [fixtures.ts](../../frontend/src/dev/phase6c/fixtures.ts)：按完整输入键直接查表的 **64 组确定性合成样例**（16 状态 × 2 实验组 × 2 语言；零排序、零 V3 分数计算、零外链、零导入 `src/test/`）、虚构来源署名/修订/许可/修改说明、折叠剧透数据，以及基于真实动作与前后 `lead`/`preference_mode` 的双语过渡提示生成。
+  - [Phase6cDisplayView.tsx](../../frontend/src/dev/phase6c/Phase6cDisplayView.tsx)：纯只读展示组件，按「基础片单 / 按今晚节奏筛选 / 按你的短评偏好 / 结合你的喜欢与偏好」清晰呈示，隐藏 `refs`、内部编号与数值；默认折叠依据、剧透与「资料署名与修订」；`evidenceActive === false` 时从 DOM 彻底卸载摘录、标签、剧透、署名与内容依据。
+  - [Phase6cPreview.tsx](../../frontend/src/dev/phase6c/Phase6cPreview.tsx)：面向用户的成品预览（默认 `0001` + `direct`），提供「没有点赞也参考已确认偏好 / 沿用原排序」对比切换、「对照 6B」入口、四个顾问快捷操作（为什么 / 另一部呢 / 只撤回短评偏好 / 今晚可以慢一点）、同步 `resolveTrial(state, locale, variant)` 与异步可控延迟 `resolveTrialAsync`（严格序号守卫防旧结果复活）；仅内存状态，零自由文本、零网络请求、零存储写入。
+  - [phase6c.css](../../frontend/src/dev/phase6c/phase6c.css)：延续电影 `#ED9874` / `#E9EEB9` 与动漫 `#31e5ff` / `#ffc2ee` 双主题，窄屏使用独立全宽底栏（预留底部空间，零遮挡）。
+  - [main.tsx](../../frontend/src/main.tsx)：仅新增 DEV 动态导入 `/?preview=phase6c`。
+  - [phase6c.test.tsx](../../frontend/src/test/phase6c.test.tsx) 与说明文档 [phase6c-preview.md](./phase6c-preview.md)。
+- **两组差异验证**：
+  - 全部 16 状态 × 2 组 × 2 语言 = **64 组**通过精确顺序、`preference_mode`、JSON 往返及零泄露校验；仅 `0111`（`b2, b3` vs `b3, b2`）与 `0101`（`b5, b2, b3, b1` vs `b3, b1, b5, b2`）改变顺序；`1111` 与 `1101` 两组均为 `reference`；`0110` 为空且 `preference_mode: 'none'`；`1111 ↔ 0111` 首位不变但理由与依据实时在参考片与短评偏好之间切换。
+- **验证命令与结果**：
+  - `npm --prefix frontend run typecheck`：通过（`tsc -b --pretty false`；二次微调后复跑亦通过）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`（`task-1525`）：**32 个测试文件 / 184 项测试全部通过**（`63.75s`，含 `phase6c.test.tsx` **7/7**：64 组表校验、自带/注入 × 中/英完整链路、切组/撤 `taste`/撤权 3 组可控延迟竞态防复活、`main.tsx` DEV 隔离与无外部导入）
+  - `npm --prefix frontend run build`（默认模式）与 `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`（`task-1530`）：全部通过；`frontend/dist/` 产物共 4 个文件，6A/6B/6C 关键词扫描 **`hitCount: 0`**
+  - **真实 Chromium CDP 验收**（`http://127.0.0.1:5173/?preview=phase6c`，`1440×900` 与 `390×844` × `zh-CN` 深色 / `en` 浅色）：
+    - 桌面走通 `0001 → 0011 → 0111`（`失拍一秒` / `direct`）→ 切 `control`（`零点急件`）→ 切回 `direct` → `1111`（`reference`）→ `0111`（`direct`）→ 展开依据/署名/剧透 → 撤下剧情资料（`0110`，空状态、无署名/无剧透/无剧情泄露、保留用户原话）→ 恢复并切英文浅色。
+    - 窄屏 `390×844` 独立底栏 `barHeight: 57px`，`.p6c-shell` `paddingBottom: 92px`，滚动至底部 `cardBottom: 751.8px <= barTop: 787px`、`btnBottom: 675.75px`、`elementFromPoint` 直接命中按钮（`hitInsideBar: false`、`hitInsideBtn: true`）；打开抽屉后 `bgInert: true`，`Tab`（7 次）与 `Shift+Tab`（6 次）**`tabEscapes: 0`**，`Escape` 关闭并归还焦点至 `p6c-mobile-advisor-btn`；`overflowX: false`、`localStorage`/`sessionStorage` 零写入、`apiRequests: []`、零控制台错误、零页面异常。
+    - 目视检查 7 张截图后顺手完成两项细节打磨：为选中态策略卡片补充 `--p6c-lead-bg` 背景提升区分度；为固定快捷提问记录 `promptId` 使中英切换时用户快捷气泡同步更新语言。
+- **未验证项与边界**：
+  - 仅使用本地合成夹具验证前端交互、展示与并发竞态；**待集成负责人将 Codex `01dca25` / 6C 与 Claude `render_trial` 实际 JSON 注入 `resolveTrial` 联调复验**。
+  - 本试验仅限固定候选集内的会话内重排演示，**不代表候选召回、真实冷启动质量提升、开放式语言理解、真实资料许可获批、Linux 性能达标或可上线状态**。
+  - 本轮仅在 `feature/frontend` **本地提交**（**不推送、不开新分支、不建 PR、不合并、不部署**）。

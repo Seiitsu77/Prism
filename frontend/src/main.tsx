@@ -43,6 +43,14 @@ if (import.meta.env.DEV && previewParam === 'phase6a') {
       </StrictMode>,
     );
   });
+} else if (import.meta.env.DEV && previewParam === 'phase6c') {
+  void import('./dev/phase6c/Phase6cPreview').then(({ Phase6cPreview }) => {
+    root.render(
+      <StrictMode>
+        <Phase6cPreview />
+      </StrictMode>,
+    );
+  });
 } else {
   root.render(
     <StrictMode>
