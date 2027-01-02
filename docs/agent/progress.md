@@ -10,9 +10,61 @@ Phase 2.4 的第 1、2、4 步已完成：来源许可登记、展示资料表�
 
 用户喜欢的作品可以影响之后的推荐，**默认关闭**，由 `PRISM_PERSONALIZATION` 开启。关闭时推荐结果、版本记录和日志都与以前相同。四个 v2 接口的格式不变，`contracts/flow.json` 的六步响应在内存和 PostgreSQL 上都一致，开启后也一致。只有 `reply` 的文字从 2026-12-28 起不再与示例逐字相同，见[契约说明](#需要配合)。真实 Gemini 尚未接入，**Docker Compose 环境尚未实际启动过**，原因见[测试结果](#测试结果)。
 
+## Phase 6C：没有点赞也能解释推荐（合成试验）
+
+2027-01-01，起点 `bdf435b`，当时本地与远端一致，工作区干净，`main`、推荐和前端分支都与任务写的基线相同。**只在本地提交，没有推送、合并或部署。** 代码和测试在本地提交 `45680a14428a7eef2ffdc0d0ffab37db6e505844`，本节在紧接着的文档提交里。
+
+用户没有点赞，只确认过喜好时，direct 组把资料里写着有这种写法的影片排到前面，并说清依据。两组的差别、0111 的逐句证据表、核对规则和局限都在 **[phase6c-advisor.md](phase6c-advisor.md)**。
+
+没有改 `app/`、`contracts/` 和其他模块，没有新依赖。影片、标注、署名和许可都是虚构的，没有调用模型、网络或真实数据。
+
+| 文件 | 改动 |
+|---|---|
+| `tests/agent/phase6c_advisor.py`、`phase6c_session.py`、`phase6c_cases.py`、`phase6c_show.py` | 新增 |
+| `tests/agent/test_phase6c_advisor.py`、`test_phase6c_session.py`、`test_phase6c_attribution.py` | 新增 |
+| `tests/agent/phase6b_session.py`、`test_phase6b_session.py` | 修复重复确认，补 2 个用例 |
+| `docs/agent/phase6c-advisor.md` | 新增 |
+| `docs/agent/phase6b-advisor.md`、`progress.md` | 更新 |
+
+### 结果
+
+| 测试 | 最终结果 |
+|---|---|
+| 新增的三个 6C 测试文件 | 169 通过 |
+| 6B 的两个测试文件 | 135 通过（原有 133 项照常通过，新增 2 项） |
+| `tests/agent` 全部，含以上两行 | 3,482 通过，跳过 2（与以前相同） |
+| `tests/api`，内存和 PostgreSQL 存储各一遍 | 每遍 417 通过 |
+| `tests/integration` 全部，临时的 PostgreSQL 16 | 2,764 通过 |
+
+- **16 个状态 × 两组 × 两种语言，共 64 个展示对象**，顺序、命中和 `preference_mode` 与任务的对照表一致。只有 0111 和 0101 在两组之间不同。
+- **旧结果**：32 种状态和组合两两交叉，凡是不同的都拒绝解释。
+- **破坏性检查**：在副本里逐个去掉 48 处保护，每一处都有测试失败。第一轮有三处没被发现，都不是漏洞，已补用例。
+- **没有 Like 时的探索顺序现在会重新算一遍再比对**，6B 做不到这一点。
+
+发现并修复的问题：**6B 的模拟会话里，同一项喜好确认两次再撤回一次，它仍然有效。** 现在新的确认取代旧的，撤回一次就停用。这只是测试用的模拟会话，`app/` 里没有这段代码。
+
+**仍未验证**：没有与推荐模块的 `ml.phase6c_trial`、前端的 `Phase6cPreview` 串联过。
+
+### 重放
+
+```powershell
+app\.venv\Scripts\python -B -m pytest -q tests/agent/test_phase6c_advisor.py tests/agent/test_phase6c_session.py tests/agent/test_phase6c_attribution.py
+app\.venv\Scripts\python -B -m pytest -q tests/agent/test_phase6b_advisor.py tests/agent/test_phase6b_session.py
+app\.venv\Scripts\python -B -m tests.agent.phase6c_show
+app\.venv\Scripts\python -B -m pytest -q tests/agent tests/api
+app\.venv\Scripts\python -B -m pytest -q tests/integration
+app\.venv\Scripts\python scripts/check_scope.py
+git diff --check
+git diff --cached --check
+```
+
+`tests/integration` 需要 `PRISM_TEST_DATABASE_URL`，指向可以建临时数据库的 PostgreSQL。
+
+**这些都是合成验收，不说明真实推荐变好，也不表示真实数据获批或可以上线。Linux P95 ≤ 300 毫秒仍未通过。**
+
 ## Phase 6B：有依据的电影推荐文案（合成试验）
 
-2027-01-01，起点 `a13963b`，当时本地与远端一致，工作区干净。**只在本地提交，没有推送、合并或部署。** 代码和测试在本地提交 `b6096c16618be3da97ca4ff35753986824530fa3`，本节在紧接着的文档提交里。
+2027-01-01，起点 `a13963b`，当时本地与远端一致，工作区干净。代码和测试在提交 `b6096c16618be3da97ca4ff35753986824530fa3`，本节在紧接着的 `bdf435b`。**两个提交已推送到原分支，没有合并或部署。**
 
 只新增了 `tests/agent/` 里的文件和文档，没有改 `app/`、`contracts/`、R5 和 `KNOWN_EVIDENCE`，没有新依赖。影片、梗概、标注和许可都是虚构的，没有调用模型、网络或真实数据。
 
