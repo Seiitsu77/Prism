@@ -22,6 +22,7 @@ import {
   PHASE6C_SHORT_NOTE,
   PHASE6C_SNAPSHOT,
   PHASE6C_SOURCE_INFO,
+  buildPhase6cKey,
   getPhase6cQuickLabels,
   getPhase6cTransitionReason,
   lookupPhase6cFixture,
@@ -89,6 +90,15 @@ function clearedOutputForRevoke(): Phase6cRenderTrialOutput {
   };
 }
 
+type AsyncPhase = 'idle' | 'loading' | 'ready' | 'error';
+
+interface AsyncEnvelope {
+  phase: AsyncPhase;
+  /** Exact full input key (`liked`, `max_minutes`, `taste`, `tonight`, `evidence`, `variant`, `locale`) matching `output`. */
+  outputKey: string | null;
+  output: Phase6cRenderTrialOutput | null;
+}
+
 /**
  * Standalone Phase 6C consumer-oriented synthetic preview (`/?preview=phase6c`).
  * - Pure React memory state: ZERO network requests, ZERO localStorage/sessionStorage writes,
@@ -107,26 +117,32 @@ export function Phase6cPreview({
   const [trialState, setTrialState] = useState<Phase6cTrialState>(cloneInitialState);
   const [variant, setVariant] = useState<Phase6cVariant>(PHASE6C_DEFAULT_VARIANT);
   const [lastTransition, setLastTransition] = useState<Phase6cTransitionRecord | null>(null);
+  const [syncError, setSyncError] = useState(false);
   const [basisOpen, setBasisOpen] = useState(false);
   const [mobileAdvisorOpen, setMobileAdvisorOpen] = useState(false);
   const [history, setHistory] = useState<AdvisorHistoryEntry[]>([]);
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [asyncOutput, setAsyncOutput] = useState<Phase6cRenderTrialOutput | null>(() =>
-    resolveTrialAsync
-      ? null
-      : resolveTrial
-        ? resolveTrial(cloneInitialState(), 'zh-CN', PHASE6C_DEFAULT_VARIANT)
-        : lookupPhase6cFixture(cloneInitialState(), 'zh-CN', PHASE6C_DEFAULT_VARIANT),
-  );
+  const [asyncState, setAsyncState] = useState<AsyncEnvelope>({
+    phase: resolveTrialAsync ? 'loading' : 'idle',
+    outputKey: null,
+    output: null,
+  });
 
   const nextMsgIdRef = useRef(1);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const trialStateRef = useRef<Phase6cTrialState>(trialState);
+  const variantRef = useRef<Phase6cVariant>(variant);
+  const localeRef = useRef<Phase6cLocale>(locale);
+  const lastRevokeNoticeRef = useRef(false);
   const advisorRef = useRef<HTMLElement>(null);
   const chatLogRef = useRef<HTMLDivElement>(null);
   const mobileBarBtnRef = useRef<HTMLButtonElement>(null);
   const closeDrawerBtnRef = useRef<HTMLButtonElement>(null);
   const mainWrapRef = useRef<HTMLDivElement>(null);
+
+  trialStateRef.current = trialState;
+  variantRef.current = variant;
+  localeRef.current = locale;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -137,31 +153,125 @@ export function Phase6cPreview({
 
   const isEn = locale === 'en';
   const labels = getPhase6cQuickLabels(locale);
+  const currentKey = buildPhase6cKey(trialState, variant, locale);
 
-  const syncOutput = useMemo<Phase6cRenderTrialOutput>(() => {
-    if (resolveTrial) return resolveTrial(trialState, locale, variant);
-    return lookupPhase6cFixture(trialState, locale, variant);
-  }, [locale, resolveTrial, trialState, variant]);
+  const syncResolution = useMemo<{
+    output: Phase6cRenderTrialOutput;
+    error: boolean;
+  }>(() => {
+    if (resolveTrialAsync) return { output: clearedOutputForRevoke(), error: false };
+    try {
+      const result = resolveTrial
+        ? resolveTrial(trialState, locale, variant)
+        : lookupPhase6cFixture(trialState, locale, variant);
+      return { output: result, error: false };
+    } catch {
+      return { output: clearedOutputForRevoke(), error: true };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale, resolveTrial, resolveTrialAsync, syncError, trialState, variant]);
 
-  const output = resolveTrialAsync ? asyncOutput ?? clearedOutputForRevoke() : syncOutput;
+  const asyncMatchesCurrent =
+    asyncState.phase === 'ready' &&
+    asyncState.outputKey === currentKey &&
+    asyncState.output !== null;
 
-  // Trigger initial async resolution when `resolveTrialAsync` is injected.
-  useEffect(() => {
+  const viewStatus: 'ready' | 'loading' | 'error' = resolveTrialAsync
+    ? asyncState.phase === 'error'
+      ? 'error'
+      : asyncMatchesCurrent
+        ? 'ready'
+        : 'loading'
+    : syncResolution.error
+      ? 'error'
+      : 'ready';
+
+  const output = resolveTrialAsync
+    ? asyncMatchesCurrent
+      ? asyncState.output!
+      : clearedOutputForRevoke()
+    : syncResolution.output;
+
+  const isUpdating = viewStatus === 'loading';
+
+  const runAsyncRequest = (
+    targetState: Phase6cTrialState,
+    targetLocale: Phase6cLocale,
+    targetVariant: Phase6cVariant,
+    meta?: {
+      action: Phase6cUserAction;
+      prevState: Phase6cTrialState;
+      prevVariant: Phase6cVariant;
+      prevLead: Phase6cRenderTrialOutput['lead'];
+      prevMode: Phase6cRenderTrialOutput['preference_mode'];
+      keepTransitionDuringLoad?: boolean;
+      afterResolved?: (resolved: Phase6cRenderTrialOutput) => void;
+    },
+  ) => {
     if (!resolveTrialAsync) return;
     const seq = ++requestSeqRef.current;
-    setIsUpdating(true);
-    void resolveTrialAsync(trialState, locale, variant).then(
-      (res) => {
+    const targetKey = buildPhase6cKey(targetState, targetVariant, targetLocale);
+
+    // Immediately drop stale cards/mode/basis/reply/spoiler/attribution before awaiting.
+    setBasisOpen(false);
+    setAsyncState({ phase: 'loading', outputKey: null, output: null });
+    if (!meta?.keepTransitionDuringLoad) {
+      setLastTransition(null);
+      lastRevokeNoticeRef.current = false;
+    }
+
+    let promise: Promise<Phase6cRenderTrialOutput>;
+    try {
+      promise = Promise.resolve(resolveTrialAsync(targetState, targetLocale, targetVariant));
+    } catch {
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setAsyncState({ phase: 'error', outputKey: null, output: null });
+        if (!meta?.keepTransitionDuringLoad) {
+          setLastTransition(null);
+        }
+      }
+      return;
+    }
+
+    void promise.then(
+      (resolved) => {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
-        setAsyncOutput(res);
-        setIsUpdating(false);
+        const liveKey = buildPhase6cKey(trialStateRef.current, variantRef.current, localeRef.current);
+        if (liveKey !== targetKey) return;
+
+        setAsyncState({ phase: 'ready', outputKey: targetKey, output: resolved });
+        if (meta && meta.action !== 'reset') {
+          const nextLead = resolved.lead ?? resolved.order[0] ?? null;
+          setLastTransition({
+            action: meta.action,
+            prevState: { ...meta.prevState, liked: [...meta.prevState.liked] },
+            nextState: { ...targetState, liked: [...targetState.liked] },
+            prevVariant: meta.prevVariant,
+            nextVariant: targetVariant,
+            prevLead: meta.prevLead,
+            nextLead,
+            prevMode: meta.prevMode,
+            nextMode: resolved.preference_mode,
+          });
+          lastRevokeNoticeRef.current = meta.action === 'revoke_evidence';
+        }
+        meta?.afterResolved?.(resolved);
       },
       () => {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
-        setIsUpdating(false);
+        setAsyncState({ phase: 'error', outputKey: null, output: null });
+        if (!lastRevokeNoticeRef.current) {
+          setLastTransition(null);
+        }
       },
     );
-    // Run only on initial mount when async mode is used; subsequent updates go through `applyChange`.
+  };
+
+  // StrictMode-safe initial async resolution.
+  useEffect(() => {
+    if (!resolveTrialAsync) return;
+    runAsyncRequest(trialStateRef.current, localeRef.current, variantRef.current);
+    // Run on initial mount / resolver swap; subsequent updates flow through `applyChange` / `handleRetry`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolveTrialAsync]);
 
@@ -169,8 +279,11 @@ export function Phase6cPreview({
   const tasteConfirmed = trialState.taste;
 
   const transitionReason = useMemo(
-    () => getPhase6cTransitionReason(lastTransition, locale),
-    [lastTransition, locale],
+    () =>
+      viewStatus === 'ready' || lastRevokeNoticeRef.current
+        ? getPhase6cTransitionReason(lastTransition, locale)
+        : null,
+    [lastTransition, locale, viewStatus],
   );
 
   // Immediately scrub any assistant history entries that relied on revoked story notes.
@@ -203,11 +316,11 @@ export function Phase6cPreview({
     nextLocale: Phase6cLocale = locale,
     options?: { afterResolved?: (resolved: Phase6cRenderTrialOutput) => void },
   ) => {
-    const prevState = trialState;
-    const prevVariant = variant;
-    const prevOutput = output;
-    const prevLead = prevOutput.lead ?? prevOutput.order[0] ?? null;
-    const prevMode = prevOutput.preference_mode;
+    const prevState = trialStateRef.current;
+    const prevVariant = variantRef.current;
+    const hadComparableOutput = viewStatus === 'ready';
+    const prevLead = hadComparableOutput ? (output.lead ?? output.order[0] ?? null) : null;
+    const prevMode = hadComparableOutput ? output.preference_mode : 'none';
 
     const evidenceRevoked = prevState.evidence && !nextState.evidence;
     if (evidenceRevoked) {
@@ -215,20 +328,51 @@ export function Phase6cPreview({
       setBasisOpen(false);
     }
 
+    trialStateRef.current = nextState;
+    variantRef.current = nextVariant;
+    localeRef.current = nextLocale;
     setTrialState(nextState);
     setVariant(nextVariant);
     setLocale(nextLocale);
 
     if (resolveTrialAsync) {
-      const seq = ++requestSeqRef.current;
-      // Never leave revoked story excerpts or stale basis visible while awaiting async update.
       if (evidenceRevoked) {
-        setAsyncOutput(clearedOutputForRevoke());
+        setLastTransition({
+          action: 'revoke_evidence',
+          prevState: { ...prevState, liked: [...prevState.liked] },
+          nextState: { ...nextState, liked: [...nextState.liked] },
+          prevVariant,
+          nextVariant,
+          prevLead: null,
+          nextLead: null,
+          prevMode,
+          nextMode: 'none',
+        });
+        lastRevokeNoticeRef.current = true;
+      } else {
+        lastRevokeNoticeRef.current = false;
       }
-      if (action === 'withdraw_taste' || action === 'switch_variant_control' || action === 'switch_variant_direct') {
-        setBasisOpen(false);
-      }
-      setIsUpdating(true);
+
+      runAsyncRequest(nextState, nextLocale, nextVariant, {
+        action,
+        prevState,
+        prevVariant,
+        prevLead,
+        prevMode,
+        keepTransitionDuringLoad: evidenceRevoked,
+        afterResolved: options?.afterResolved,
+      });
+      return;
+    }
+
+    lastRevokeNoticeRef.current = action === 'revoke_evidence';
+    try {
+      const nextOutput = resolveTrial
+        ? resolveTrial(nextState, nextLocale, nextVariant)
+        : lookupPhase6cFixture(nextState, nextLocale, nextVariant);
+      const nextLead = nextOutput.lead ?? nextOutput.order[0] ?? null;
+
+      setSyncError(false);
       setLastTransition(
         action === 'reset'
           ? null
@@ -239,63 +383,26 @@ export function Phase6cPreview({
               prevVariant,
               nextVariant,
               prevLead,
-              nextLead: evidenceRevoked ? null : prevLead,
-              prevMode,
-              nextMode: evidenceRevoked ? 'none' : prevMode,
-            },
-      );
-
-      void resolveTrialAsync(nextState, nextLocale, nextVariant).then(
-        (resolved) => {
-          // Strict stale-response guard: late promises from earlier requests never resurrect!
-          if (!mountedRef.current || seq !== requestSeqRef.current) return;
-          setAsyncOutput(resolved);
-          setIsUpdating(false);
-          const nextLead = resolved.lead ?? resolved.order[0] ?? null;
-          if (action !== 'reset') {
-            setLastTransition({
-              action,
-              prevState: { ...prevState, liked: [...prevState.liked] },
-              nextState: { ...nextState, liked: [...nextState.liked] },
-              prevVariant,
-              nextVariant,
-              prevLead,
               nextLead,
               prevMode,
-              nextMode: resolved.preference_mode,
-            });
-          }
-          options?.afterResolved?.(resolved);
-        },
-        () => {
-          if (!mountedRef.current || seq !== requestSeqRef.current) return;
-          setIsUpdating(false);
-        },
+              nextMode: nextOutput.preference_mode,
+            },
       );
+      options?.afterResolved?.(nextOutput);
+    } catch {
+      setBasisOpen(false);
+      setSyncError(true);
+      setLastTransition(null);
+    }
+  };
+
+  const handleRetry = () => {
+    if (resolveTrialAsync) {
+      // Retry always reads the latest user state, variant, and locale, and never asserts "lead stayed the same".
+      runAsyncRequest(trialStateRef.current, localeRef.current, variantRef.current);
       return;
     }
-
-    const nextOutput = resolveTrial
-      ? resolveTrial(nextState, nextLocale, nextVariant)
-      : lookupPhase6cFixture(nextState, nextLocale, nextVariant);
-    const nextLead = nextOutput.lead ?? nextOutput.order[0] ?? null;
-
-    setLastTransition(
-      action === 'reset'
-        ? null
-        : {
-            action,
-            prevState: { ...prevState, liked: [...prevState.liked] },
-            nextState: { ...nextState, liked: [...nextState.liked] },
-            prevVariant,
-            nextVariant,
-            prevLead,
-            nextLead,
-            prevMode,
-            nextMode: nextOutput.preference_mode,
-          },
-    );
-    options?.afterResolved?.(nextOutput);
+    setSyncError((prev) => !prev);
   };
 
   // Scroll advisor log to the newest reply when quick actions append turns.
@@ -359,17 +466,13 @@ export function Phase6cPreview({
 
   const handleQuickPrompt = (promptId: Phase6cQuickPromptId) => {
     if (promptId === 'why') {
+      if (viewStatus !== 'ready') return;
       setBasisOpen(true);
-      appendTurn(
-        promptId,
-        labels.why,
-        output.reply ||
-          (isEn ? 'Updating explanation…' : '正在更新说明…'),
-        trialState.evidence,
-      );
+      appendTurn(promptId, labels.why, output.reply, trialState.evidence);
       return;
     }
     if (promptId === 'alternative') {
+      if (viewStatus !== 'ready') return;
       const altReply =
         output.alternative ??
         (isEn
@@ -410,11 +513,17 @@ export function Phase6cPreview({
   };
 
   const modeSummary = (() => {
+    if (viewStatus === 'loading') {
+      return isEn ? 'Updating…' : '本轮：正在更新';
+    }
+    if (viewStatus === 'error') {
+      return isEn ? 'Refresh failed' : '本轮：暂未更新';
+    }
     if (output.preference_mode === 'direct') {
       return isEn ? 'Using your note preference directly' : '本轮：直接按短评偏好生效';
     }
     if (output.preference_mode === 'reference') {
-      return isEn ? 'Using reference-film channel' : '本轮：结合喜欢与偏好生效';
+      return isEn ? 'Using your liked film & preference' : '本轮：结合喜欢与偏好生效';
     }
     if (tasteConfirmed && !trialState.evidence) {
       return isEn ? 'Not used (story notes paused)' : '本轮：未使用（资料已撤下）';
@@ -426,17 +535,25 @@ export function Phase6cPreview({
   })();
 
   const modeBadgeLabel =
-    output.preference_mode === 'direct'
+    viewStatus === 'loading'
       ? isEn
-        ? 'Direct preference'
-        : '按你的短评偏好'
-      : output.preference_mode === 'reference'
+        ? 'Updating…'
+        : '正在更新'
+      : viewStatus === 'error'
         ? isEn
-          ? 'Reference Like'
-          : '结合你的喜欢与偏好'
-        : isEn
-          ? 'Baseline'
-          : '基础片单';
+          ? 'Refresh failed'
+          : '刷新失败'
+        : output.preference_mode === 'direct'
+          ? isEn
+            ? 'Direct preference'
+            : '按你的短评偏好'
+          : output.preference_mode === 'reference'
+            ? isEn
+              ? 'Liked film & preference'
+              : '结合你的喜欢与偏好'
+            : isEn
+              ? 'Baseline'
+              : '基础片单';
 
   return (
     <div
@@ -495,23 +612,21 @@ export function Phase6cPreview({
                 className="p6c-btn"
                 data-testid="p6c-locale-toggle"
                 onClick={() => {
-                  const nextLocale: Phase6cLocale = locale === 'zh-CN' ? 'en' : 'zh-CN';
+                  const nextLocale: Phase6cLocale = localeRef.current === 'zh-CN' ? 'en' : 'zh-CN';
                   if (resolveTrialAsync) {
-                    const seq = ++requestSeqRef.current;
+                    const savedTransition = lastTransition;
+                    localeRef.current = nextLocale;
                     setLocale(nextLocale);
-                    setIsUpdating(true);
-                    void resolveTrialAsync(trialState, nextLocale, variant).then(
-                      (res) => {
-                        if (!mountedRef.current || seq !== requestSeqRef.current) return;
-                        setAsyncOutput(res);
-                        setIsUpdating(false);
-                      },
-                      () => {
-                        if (!mountedRef.current || seq !== requestSeqRef.current) return;
-                        setIsUpdating(false);
-                      },
-                    );
+                    runAsyncRequest(trialStateRef.current, nextLocale, variantRef.current, {
+                      action: savedTransition?.action ?? 'reset',
+                      prevState: savedTransition?.prevState ?? trialStateRef.current,
+                      prevVariant: savedTransition?.prevVariant ?? variantRef.current,
+                      prevLead: savedTransition?.prevLead ?? null,
+                      prevMode: savedTransition?.prevMode ?? 'none',
+                      keepTransitionDuringLoad: lastRevokeNoticeRef.current,
+                    });
                   } else {
+                    localeRef.current = nextLocale;
                     setLocale(nextLocale);
                   }
                 }}
@@ -769,6 +884,8 @@ export function Phase6cPreview({
               onToggleBasis={setBasisOpen}
               transitionReason={transitionReason}
               isUpdating={isUpdating}
+              viewStatus={viewStatus}
+              onRetry={handleRetry}
               tonightActive={trialState.tonight}
               onRelaxTonight={
                 !trialState.evidence && trialState.tonight
@@ -888,14 +1005,26 @@ export function Phase6cPreview({
             aria-live="polite"
             data-testid="p6c-advisor-log"
           >
+            <span className="p6c-chat-section-label">
+              {isEn ? 'Current reply' : '当前回复'}
+            </span>
             <div className="p6c-bubble" data-testid="p6c-advisor-current-reply">
-              {isUpdating
+              {viewStatus === 'loading'
                 ? isEn
                   ? 'Updating reply…'
                   : '正在更新顾问说明…'
-                : output.reply}
+                : viewStatus === 'error'
+                  ? isEn
+                    ? 'This reply couldn’t load yet. Please select Retry on the left.'
+                    : '本轮说明暂未加载，请点击左侧「重试」。'
+                  : output.reply}
             </div>
 
+            {history.length > 0 && (
+              <span className="p6c-chat-section-label">
+                {isEn ? 'Earlier conversation' : '历史记录'}
+              </span>
+            )}
             {history.map((entry) => (
               <div
                 key={entry.id}
@@ -929,7 +1058,7 @@ export function Phase6cPreview({
             <button
               type="button"
               className="p6c-btn"
-              disabled={isUpdating}
+              disabled={viewStatus !== 'ready'}
               data-testid="p6c-prompt-why"
               onClick={() => handleQuickPrompt('why')}
             >
@@ -938,7 +1067,7 @@ export function Phase6cPreview({
             <button
               type="button"
               className="p6c-btn"
-              disabled={isUpdating}
+              disabled={viewStatus !== 'ready'}
               data-testid="p6c-prompt-alternative"
               onClick={() => handleQuickPrompt('alternative')}
             >
@@ -947,7 +1076,7 @@ export function Phase6cPreview({
             <button
               type="button"
               className="p6c-btn"
-              disabled={!trialState.taste || isUpdating}
+              disabled={!trialState.taste}
               data-testid="p6c-prompt-withdraw-taste"
               onClick={() => handleQuickPrompt('withdraw_taste')}
             >
@@ -956,7 +1085,7 @@ export function Phase6cPreview({
             <button
               type="button"
               className="p6c-btn p6c-btn--primary"
-              disabled={!trialState.tonight || isUpdating}
+              disabled={!trialState.tonight}
               data-testid="p6c-prompt-relax-tonight"
               onClick={() => handleQuickPrompt('relax_tonight')}
             >

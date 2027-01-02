@@ -39,6 +39,10 @@ export interface Phase6cDisplayViewProps {
   transitionReason?: string | null;
   /** True while an injected async `resolveTrialAsync` request is still in flight. */
   isUpdating?: boolean;
+  /** Explicit view status so loading/error NEVER render stale output or fake empty-state. */
+  viewStatus?: 'ready' | 'loading' | 'error';
+  /** Retry handler rendered when `viewStatus === 'error'`. */
+  onRetry?: () => void;
   /** True when `tonight` pacing filter is active (used only for calm badge copy). */
   tonightActive?: boolean;
 }
@@ -104,6 +108,8 @@ export function Phase6cDisplayView({
   onRelaxTonight,
   transitionReason = null,
   isUpdating = false,
+  viewStatus,
+  onRetry,
   tonightActive = false,
 }: Phase6cDisplayViewProps) {
   const [internalBasisOpen, setInternalBasisOpen] = useState(false);
@@ -176,17 +182,78 @@ export function Phase6cDisplayView({
     );
   };
 
-  const statusNote = isUpdating ? (
-    <div className="p6c-updating-note" role="status" data-testid="p6c-updating-status">
-      {isEn ? 'Updating picks…' : '正在更新推荐…'}
-    </div>
-  ) : null;
+  const effectiveStatus: 'ready' | 'loading' | 'error' =
+    viewStatus ?? (isUpdating ? 'loading' : 'ready');
 
-  // Empty state (e.g., tonight on while story notes are paused).
+  // Loading state: NEVER show stale cards, mode, basis, spoilers, attribution, or fake empty-state.
+  if (effectiveStatus === 'loading') {
+    return (
+      <div className="p6c-stack" data-testid="p6c-display-view" data-preference-mode="none">
+        {transitionReason && (
+          <div className="p6c-transition-note" role="status" data-testid="p6c-transition-reason">
+            {transitionReason}
+          </div>
+        )}
+        <section className="p6c-card p6c-status-card" aria-live="polite" data-testid="p6c-loading-state">
+          <div className="p6c-row">
+            <span className="p6c-pill p6c-pill--accent" data-testid="p6c-updating-status">
+              <Info size={13} aria-hidden="true" />
+              <span>{isEn ? 'Updating picks…' : '正在更新推荐…'}</span>
+            </span>
+          </div>
+          <p className="p6c-muted">
+            {isEn
+              ? 'Waiting for the latest result before showing titles or reasons. Your selections are kept.'
+              : '正在等待最新结果返回，期间不显示上一轮片单或依据；你的选择均已保留。'}
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  // Error state: clear retry action, NEVER disguised as "no matching films", NEVER rolls back user state.
+  if (effectiveStatus === 'error') {
+    return (
+      <div className="p6c-stack" data-testid="p6c-display-view" data-preference-mode="none">
+        {transitionReason && (
+          <div className="p6c-transition-note" role="status" data-testid="p6c-transition-reason">
+            {transitionReason}
+          </div>
+        )}
+        <section className="p6c-error-card" role="alert" data-testid="p6c-error-state">
+          <div className="p6c-row">
+            <span className="p6c-pill p6c-pill--accent">
+              <Info size={13} aria-hidden="true" />
+              <span>{isEn ? 'Refresh failed' : '刷新失败'}</span>
+            </span>
+          </div>
+          <h2 className="p6c-lead-title">
+            {isEn ? 'Couldn’t refresh picks right now' : '暂时没能更新推荐结果'}
+          </h2>
+          <p className="p6c-body">
+            {isEn
+              ? 'Your confirmations, Like status, and 110-minute limit were kept. Nothing was relaxed or rolled back.'
+              : '你的偏好确认、喜欢状态和 110 分钟上限都已保留，没有自动放宽或回滚。'}
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              className="p6c-btn p6c-btn--primary"
+              data-testid="p6c-retry-btn"
+              onClick={onRetry}
+            >
+              <span>{isEn ? 'Retry' : '重试'}</span>
+            </button>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // Empty state (only when ready and order is genuinely empty, e.g., tonight on while story notes are paused).
   if (trial.order.length === 0 || !leadMeta) {
     return (
       <div className="p6c-stack" data-testid="p6c-display-view" data-preference-mode={trial.preference_mode}>
-        {statusNote}
         {transitionReason && (
           <div className="p6c-transition-note" role="status" data-testid="p6c-transition-reason">
             {transitionReason}
@@ -196,34 +263,18 @@ export function Phase6cDisplayView({
           <div className="p6c-row">
             <span className="p6c-pill p6c-pill--accent">
               <Info size={13} aria-hidden="true" />
-              <span>
-                {evidenceActive
-                  ? isEn
-                    ? 'Updating'
-                    : '正在准备'
-                  : isEn
-                    ? 'Pacing cannot be verified'
-                    : '节奏暂无法确认'}
-              </span>
+              <span>{isEn ? 'Pacing cannot be verified' : '节奏暂无法确认'}</span>
             </span>
           </div>
           <h2 className="p6c-lead-title">
-            {evidenceActive && isUpdating
-              ? isEn
-                ? 'Refreshing tonight’s list…'
-                : '正在更新今晚片单…'
-              : isEn
-                ? 'No picks can be verified right now'
-                : '当前没有可核验的候选影片'}
+            {isEn ? 'No picks can be verified right now' : '当前没有可核验的候选影片'}
           </h2>
-          {!isUpdating && (
-            <p className="p6c-body" data-testid="p6c-empty-copy">
-              {isEn
-                ? 'Story and pacing notes were paused, so I cannot confirm which films open briskly. Nothing was silently relaxed.'
-                : '剧情与节奏资料已撤下，暂时无法确认哪些影片开场利落。页面没有悄悄放宽你的限制。'}
-            </p>
-          )}
-          {onRelaxTonight && !isUpdating && (
+          <p className="p6c-body" data-testid="p6c-empty-copy">
+            {isEn
+              ? 'Story and pacing notes were paused, so I cannot confirm which films open briskly. Nothing was silently relaxed.'
+              : '剧情与节奏资料已撤下，暂时无法确认哪些影片开场利落。页面没有悄悄放宽你的限制。'}
+          </p>
+          {onRelaxTonight && (
             <button
               type="button"
               className="p6c-btn p6c-btn--primary"
@@ -244,7 +295,6 @@ export function Phase6cDisplayView({
       data-testid="p6c-display-view"
       data-preference-mode={trial.preference_mode}
     >
-      {statusNote}
       {transitionReason && (
         <div className="p6c-transition-note" role="status" data-testid="p6c-transition-reason">
           {transitionReason}

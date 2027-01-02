@@ -1065,3 +1065,35 @@
   - 仅使用本地合成夹具验证前端交互、展示与并发竞态；**待集成负责人将 Codex `01dca25` / 6C 与 Claude `render_trial` 实际 JSON 注入 `resolveTrial` 联调复验**。
   - 本试验仅限固定候选集内的会话内重排演示，**不代表候选召回、真实冷启动质量提升、开放式语言理解、真实资料许可获批、Linux 性能达标或可上线状态**。
   - 本轮仅在 `feature/frontend` **本地提交**（**不推送、不开新分支、不建 PR、不合并、不部署**）。
+
+
+## 36. Phase 6C · R1 修复：刷新失败绝不回显旧推荐 & 首位变化如实比较
+
+- **开发分支与基线**：`feature/frontend`（复验基线 `035859c`，远端 `origin/feature/frontend` 同步于 `035859c`，协调基线 `main a4171cb`；未修改 `contracts/`、`app/`、`backend/`、`ml/`、正式入口、默认排序、测试超时配置或预存未跟踪 `docs/frontend/HANDOFF.md`）。
+- **修前失败（TDD Red，未修改 `035859c` 上运行 `src/test/phase6cR1.test.tsx`）**：
+  - **10 failed / 10 total**（`2293ms`）：
+    1. `[async zh-CN/en]`：`0111 -> 0011`（撤回 `taste`）及 `1111 -> 0111`（取消 Like）在请求挂起或 reject 后，旧 `<article data-film-code="b3" data-preference-mode="direct">` / `reference` 卡片、依据和顾问回复仍可见。
+    2. `[async zh-CN/en]`：初始 `resolveTrialAsync` 同步抛错直接导致组件崩溃。
+    3. `[built-in/injected · zh-CN/en]`：`0101 → 1101` 首位实际从《失拍一秒》变为《静水索引》，过渡提示却误报「首位片名未变」/「The first pick stayed the same」（且含「参考片通道 / reference-film channel」技术词）。
+- **修复内容**：
+  - [Phase6cPreview.tsx](../../frontend/src/dev/phase6c/Phase6cPreview.tsx)：
+    - 将异步结果收口为 `AsyncEnvelope`（`phase: 'idle' | 'loading' | 'ready' | 'error'` + 完整输入键 `outputKey` + `output`）；仅当 `phase === 'ready'` 且 `outputKey === currentKey` 时渲染结果，其余情况（等待、reject、同步抛错、撤权）一律立即撤下旧顺序、卡片、模式、依据、当前回复、剧透与署名，保持用户最新选择与筛选不回滚、不自动放宽。
+    - 维持 `trialStateRef` / `variantRef` / `localeRef` 实时引用，保证 `handleRetry` 始终读取最新状态且绝不断言「首位仍是…」。
+    - 统一路由初始加载（兼容 `<StrictMode>` 双挂载）、切组、切语言、重置、撤权、撤回及重试到 `runAsyncRequest`（`requestSeqRef` + `liveKey` 双重守卫，覆盖同步抛错、reject 与 `A → B → A` 乱序迟到成功/失败）。
+    - 等待与失败期间禁用「为什么 / 另一部呢」并在 handler 内双守卫（避免过期文案进入历史）；允许随时点击「只撤回短评偏好 / 今晚可以慢一点」；顾问区显式标注「当前回复」与「历史记录」。
+    - 同步 `resolveTrial` 也包入 `try/catch` 降级至错误重试视图。
+  - [Phase6cDisplayView.tsx](../../frontend/src/dev/phase6c/Phase6cDisplayView.tsx) 与 [phase6c.css](../../frontend/src/dev/phase6c/phase6c.css)：新增 `viewStatus: 'ready' | 'loading' | 'error'` 与 `onRetry`；`loading` 与 `error` 绝不伪装成「无匹配影片」空状态；新增 `.p6c-error-card` 与 `.p6c-chat-section-label` 样式。
+  - [fixtures.ts](../../frontend/src/dev/phase6c/fixtures.ts)：`getPhase6cTransitionReason` 严格按 `prevLead !== null && nextLead !== null` 比较真实前后首位（`0101 ↔ 1101` 如实写出首位改变，`0111 ↔ 1111` 才写首位仍是，任一为空或失败后重试绝不断言首位不变）；将「参考片通道 / reference-film channel」改为更自然的「你喜欢过的电影 / a film you liked」。
+  - 测试与文档：[phase6cR1.test.tsx](../../frontend/src/test/phase6cR1.test.tsx)（11 项回归）、[phase6c.test.tsx](../../frontend/src/test/phase6c.test.tsx)（仅更新两处自然化文案断言）、[phase6c-preview.md](./phase6c-preview.md)。
+- **修后验证结果**：
+  - `npm --prefix frontend run typecheck`：**通过**（`tsc -b --pretty false`）
+  - `npm --prefix frontend test -- --maxWorkers=2 --minWorkers=1`（`task-1606`）：**33 个测试文件 / 195 项测试全部通过**（`66.18s`，含 `phase6cR1.test.tsx` **11/11**、`phase6c.test.tsx` **7/7**、`phase6aR3ChatRedaction.test.tsx` **2/2** `4420ms`；未改超时配置）
+  - `npm --prefix frontend run build`（默认）与 `$env:VITE_PRISM_API_MODE='http'; npm --prefix frontend run build`：**全部通过**，`frontend/dist/` 产物 4 个文件，6A/6B/6C 关键词扫描 **`hitCount: 0`**
+  - **真实 Chromium CDP 验收**（`http://127.0.0.1:5173/?preview=phase6c`，`1440×900` 与 `390×844` × `zh-CN` 深色 / `en` 浅色）：
+    - `0101 → 1101`：`首位从《失拍一秒》变为《静水索引》`（无「参考片通道」）
+    - `1101 → 0101`：`首位从《静水索引》变为《失拍一秒》`
+    - `0111 → 1111`（EN 浅色）：`First pick stayed “A Beat Missing”.`（无 `channel`）
+    - 窄屏 `390×844` 底栏 `barTop: 787`、`btnBottom: 676.08`、`hitInsideBtn: true`、`bgInert: true`、`Tab`（6 次）留存抽屉内、`Escape` 关闭归还焦点至 `p6c-mobile-advisor-btn`；`overflowX: false`、`localStorage`/`sessionStorage` 零写入、`apiRequests: []`、零控制台/页面错误。
+- **未测项与边界**：
+  - 仅使用本地合成预览与可控 Promise 验证；待负责人结合 Codex / Claude 实际输出离线复验（相对 `035859c` 的独立补丁已随完成报告导出）。
+  - 本轮仅在 `feature/frontend` **本地提交**（**不推送、不新建分支、不建 PR、不合并、不部署**）。

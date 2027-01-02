@@ -270,15 +270,15 @@ describe('Prism Phase 6C — Direct confirmed preference preview (/?preview=phas
         expect(readDisplayedOrder()).toEqual(['b3', 'b2']);
         expect(root).toHaveAttribute('data-preference-mode', 'reference');
         expect(screen.getByTestId('p6c-transition-reason').textContent ?? '').toMatch(
-          isEn ? /reference-film channel/i : /参考片通道/,
+          isEn ? /film you liked|your liked film/i : /你喜欢过的电影/,
         );
 
-        // Step 5: Unlike f2 (1111 -> 0111) -> lead stays b3, reason updates from reference to short note!
+        // Step 5: Unlike f2 (1111 -> 0111) -> lead stays b3, reason updates from liked film to confirmed preference!
         await user.click(screen.getByTestId('p6c-like-f2-btn'));
         expect(readDisplayedOrder()).toEqual(['b3', 'b2']);
         expect(root).toHaveAttribute('data-preference-mode', 'direct');
         expect(screen.getByTestId('p6c-transition-reason').textContent ?? '').toMatch(
-          isEn ? /from the reference film to your confirmed short-note/i : /由参考片改为你确认过的短评偏好/,
+          isEn ? /now uses your confirmed preference/i : /改为你确认过的偏好/,
         );
 
         // Quick prompts: Why (opens basis, no refs leaked) & Another option

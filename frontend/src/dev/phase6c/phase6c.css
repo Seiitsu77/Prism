@@ -524,8 +524,9 @@
   font-size: 14px;
 }
 
-/* Empty state */
-.p6c-empty {
+/* Empty & Error states */
+.p6c-empty,
+.p6c-error-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -534,6 +535,17 @@
   border-radius: 22px;
   background: var(--p6c-surface-strong);
   border: 1px dashed var(--p6c-border-strong);
+}
+
+.p6c-status-card {
+  gap: 8px;
+}
+
+.p6c-chat-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--p6c-ink-muted);
 }
 
 /* Advisor panel (desktop sticky rail) */

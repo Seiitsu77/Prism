@@ -479,8 +479,8 @@ function buildEntry(
       ['b3', 'b2'],
       'reference',
       isEn
-        ? 'Because you like Tide Archive and confirmed both “Enjoys setups & payoffs” and “No slow burn tonight”, A Beat Missing (98 min) leads through the reference-film channel. The live broadcast drops a second right away, and two faint opening noises matter later.'
-        : '你保留了对《潮汐档案》的喜欢，同时也确认了“喜欢伏笔回收”和“今晚不想慢热”，所以当前通过参考片通道把《失拍一秒》（98 分钟）排在前面：开场断了一秒立刻追查，开头两次杂音后面也派上用场。',
+        ? 'Because you liked Tide Archive and confirmed both “Enjoys setups & payoffs” and “No slow burn tonight”, A Beat Missing (98 min) leads based on that liked film and your confirmed preference. The live broadcast drops a second right away, and two faint opening noises matter later.'
+        : '你喜欢过《潮汐档案》，同时也确认了“喜欢伏笔回收”和“今晚不想慢热”，所以当前结合你喜欢过的电影和刚确认的偏好，把《失拍一秒》（98 分钟）排在前面：开场断了一秒立刻追查，开头两次杂音后面也派上用场。',
       isEn
         ? 'Midnight Dispatch (98 min) also opens briskly: at the first bell, a rider races after a misrouted mail truck. There is no evidence here to claim it lacks foreshadowing.'
         : '另一部《零点急件》（98 分钟）同样开场利落，发车铃一响骑手就追赶送错的邮车。当前没有证据断定它没有伏笔。',
@@ -488,8 +488,8 @@ function buildEntry(
         {
           kind: 'ranking',
           text: isEn
-            ? 'Ranked via your liked reference film Tide Archive together with your confirmed setups-and-payoffs preference (not double-counted).'
-            : '通过已点赞的参考片《潮汐档案》与已确认的“喜欢伏笔回收”一起参与排序（未重复叠加）。',
+            ? 'Ordered using Tide Archive—a film you liked—together with your confirmed setups-and-payoffs preference (not double-counted).'
+            : '结合你喜欢过的《潮汐档案》与你确认过的“喜欢伏笔回收”一起参与排序（未重复叠加）。',
           refs: ['like.f2', 'r9.taste', 'f2.narrative', 'b3.narrative'],
         },
         {
@@ -516,8 +516,8 @@ function buildEntry(
       ['b1', 'b3', 'b2', 'b5'],
       'reference',
       isEn
-        ? 'Guided by your Tide Archive Like and confirmed payoff preference—with no pacing limit tonight—Stillwater Index (98 min) leads. Misplaced page numbers in ferry letters gradually connect.'
-        : '结合你喜欢的《潮汐档案》和已确认的“喜欢伏笔回收”（今晚不限节奏），当前通过参考片通道推荐《静水索引》（98 分钟）：先前错位的页码会慢慢连起来。',
+        ? 'Guided by Tide Archive—a film you liked—and your confirmed payoff preference (with no pacing limit tonight), Stillwater Index (98 min) leads. Misplaced page numbers in ferry letters gradually connect.'
+        : '结合你喜欢过的《潮汐档案》和确认过的“喜欢伏笔回收”（今晚不限节奏），先推荐《静水索引》（98 分钟）：先前错位的页码会慢慢连起来。',
       isEn
         ? 'A Beat Missing (98 min) also carries early details that pay off later, and opens briskly when a live broadcast drops a second.'
         : '另一部《失拍一秒》（98 分钟）同样属于前后呼应类型，而且开场直播断了一秒就立刻追查，节奏更利落。',
@@ -525,8 +525,8 @@ function buildEntry(
         {
           kind: 'ranking',
           text: isEn
-            ? 'Ranked via your liked reference film Tide Archive together with your confirmed setups-and-payoffs preference (not double-counted).'
-            : '通过已点赞的参考片《潮汐档案》与已确认的“喜欢伏笔回收”一起参与排序（未重复叠加）。',
+            ? 'Ordered using Tide Archive—a film you liked—together with your confirmed setups-and-payoffs preference (not double-counted).'
+            : '结合你喜欢过的《潮汐档案》与你确认过的“喜欢伏笔回收”一起参与排序（未重复叠加）。',
           refs: ['like.f2', 'r9.taste', 'f2.narrative', 'b1.narrative', 'b3.narrative'],
         },
         {
@@ -757,11 +757,18 @@ export function getPhase6cTransitionReason(
   const isEn = locale === 'en';
   const { action, prevState, nextState, prevLead, nextLead, prevMode, nextMode } = transition;
   const hasLike = nextState.liked.includes('f2');
-  const leadChanged = prevLead !== nextLead && prevLead !== null && nextLead !== null;
+  const comparableLeads = prevLead !== null && nextLead !== null;
+  const leadChanged = comparableLeads && prevLead !== nextLead;
+  const leadSame = comparableLeads && prevLead === nextLead;
   const leadShift = leadChanged
     ? isEn
       ? ` First pick changed from ${titleOf(prevLead, locale)} to ${titleOf(nextLead, locale)}.`
       : ` 首位从${titleOf(prevLead, locale)}变为${titleOf(nextLead, locale)}。`
+    : '';
+  const leadSameSentence = leadSame
+    ? isEn
+      ? ` First pick stayed ${titleOf(nextLead, locale)}.`
+      : ` 首位仍是${titleOf(nextLead, locale)}。`
     : '';
 
   switch (action) {
@@ -773,8 +780,8 @@ export function getPhase6cTransitionReason(
       }
       if (prevMode !== nextMode) {
         return isEn
-          ? 'Switched to “Keep original order”. The candidate order stayed the same, and the explanation updated to reflect this mode.'
-          : '已切换为“沿用原排序”。候选顺序相同，依据已随当前方式更新。';
+          ? `Switched to “Keep original order”.${leadSameSentence} The explanation updated to reflect this option.`
+          : `已切换为“沿用原排序”。${leadSameSentence}推荐依据已随当前方式更新。`;
       }
       return isEn
         ? 'Switched to “Keep original order”. Your confirmations, Like, and 110-min limit are unchanged.'
@@ -788,8 +795,8 @@ export function getPhase6cTransitionReason(
       }
       if (prevMode === 'reference' && nextMode === 'reference') {
         return isEn
-          ? 'Switched to “Use confirmed preferences even without a Like”. Because Tide Archive is liked, the reference-film channel is already active (not double-counted).'
-          : '已切换为“没有点赞也参考已确认偏好”。因为你点赞了《潮汐档案》，当前沿用参考片通道，未重复叠加。';
+          ? 'Switched to “Use confirmed preferences even without a Like”. Because you liked Tide Archive, this list already uses that liked film (not double-counted).'
+          : '已切换为“没有点赞也参考已确认偏好”。因为你点赞了《潮汐档案》，当前已结合你喜欢过的电影，未重复叠加。';
       }
       return isEn
         ? 'Switched to “Use confirmed preferences even without a Like”. Your confirmations, Like, and 110-min limit are unchanged.'
@@ -848,19 +855,21 @@ export function getPhase6cTransitionReason(
 
     case 'like_f2':
       if (prevMode === 'direct' && nextMode === 'reference') {
+        const leadPart = leadChanged ? leadShift : leadSameSentence;
         return isEn
-          ? 'Liked “Tide Archive”. The first pick stayed the same, and the reason updated from your short-note preference to the reference-film channel.'
-          : '已点赞《潮汐档案》。首位片名未变，但推荐理由已由你的短评偏好切换为参考片通道。';
+          ? `Liked “Tide Archive”.${leadPart} The reason switched from your confirmed preference to a film you liked.`
+          : `已喜欢《潮汐档案》。${leadPart}推荐依据已从你刚确认的偏好，切换为结合你喜欢过的电影。`;
       }
       return isEn
         ? `Liked “Tide Archive” without changing your short-note confirmations.${leadShift}`
-        : `已点赞《潮汐档案》，未改变短评确认状态。${leadShift}`;
+        : `已喜欢《潮汐档案》，未改变短评确认状态。${leadShift}`;
 
     case 'unlike_f2':
       if (prevMode === 'reference' && nextMode === 'direct') {
+        const leadPart = leadChanged ? leadShift : leadSameSentence;
         return isEn
-          ? 'Removed your Like on “Tide Archive”. Your first pick stayed the same, and the reason switched from the reference film to your confirmed short-note preference.'
-          : '已取消《潮汐档案》的喜欢。首位片名没变，但推荐理由已由参考片改为你确认过的短评偏好。';
+          ? `Removed your Like on “Tide Archive”.${leadPart} The reason now uses your confirmed preference and each film’s own notes.`
+          : `已取消喜欢《潮汐档案》。${leadPart}推荐依据已改为你确认过的偏好和候选影片资料。`;
       }
       if (prevState.taste && nextState.taste && nextMode === 'none') {
         const reason = !nextState.evidence
@@ -872,11 +881,11 @@ export function getPhase6cTransitionReason(
             : '“沿用原排序”在无点赞时不使用它';
         return isEn
           ? `Removed your Like on “Tide Archive”. “Enjoys setups & payoffs” remains confirmed, though it is paused because ${reason}.${leadShift}`
-          : `已取消《潮汐档案》的喜欢。“喜欢伏笔回收”仍保持确认，但因${reason}，本轮未用它排序。${leadShift}`;
+          : `已取消喜欢《潮汐档案》。“喜欢伏笔回收”仍保持确认，但因${reason}，本轮未用它排序。${leadShift}`;
       }
       return isEn
         ? `Removed your Like on “Tide Archive” without changing your short-note confirmations.${leadShift}`
-        : `已取消《潮汐档案》的喜欢，未改变短评确认状态。${leadShift}`;
+        : `已取消喜欢《潮汐档案》，未改变短评确认状态。${leadShift}`;
 
     case 'revoke_evidence':
       return isEn
@@ -893,8 +902,20 @@ export function getPhase6cTransitionReason(
 
     case 'restore_evidence':
       return isEn
-        ? `Restored sample story notes.${hasLike && nextState.taste ? ' Reference channel is active again.' : nextState.taste && nextMode === 'direct' ? ' Your confirmed preference is active again.' : ''}${leadShift}`
-        : `已恢复示例剧情资料。${hasLike && nextState.taste ? '参考片通道已恢复生效。' : nextState.taste && nextMode === 'direct' ? '你已确认的偏好已恢复生效。' : ''}${leadShift}`;
+        ? `Restored sample story notes.${
+            hasLike && nextState.taste
+              ? ' Your liked film and confirmed preference apply again.'
+              : nextState.taste && nextMode === 'direct'
+                ? ' Your confirmed preference applies again.'
+                : ''
+          }${leadShift}`
+        : `已恢复示例剧情资料。${
+            hasLike && nextState.taste
+              ? '你喜欢过的电影与确认过的偏好已恢复生效。'
+              : nextState.taste && nextMode === 'direct'
+                ? '你确认过的偏好已恢复生效。'
+                : ''
+          }${leadShift}`;
 
     case 'reset':
     default:
